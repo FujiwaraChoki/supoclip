@@ -15,5 +15,14 @@
   },
   "lastUpdated": "Last updated:",
   "timezone": "(Zurich)",
-  "back": "Back to SupoClip"
+  "back": "Back to SupoClip",
+  "maintenance": {
+    "heading": "Scheduled maintenance",
+    "scheduled": "Scheduled",
+    "inProgress": "In progress",
+    "bannerLabel": "Scheduled maintenance",
+    "scheduledFor": "Scheduled maintenance: {range} (Zurich time)",
+    "activeUntil": "Maintenance in progress until {time} (Zurich time)",
+    "viewStatus": "View status page"
+  }
 }

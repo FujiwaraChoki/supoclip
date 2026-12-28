@@ -73,10 +73,20 @@ function diff(actual: unknown, expected: unknown, path = "$", out: string[] = []
   return out;
 }
 
-const fixtures: { file: string; fixture: SceneFixture }[] = existsSync(SCENE_DIR)
-  ? readdirSync(SCENE_DIR).filter((f) => f.endsWith(".json")).sort()
-    .map((file) => ({ file, fixture: JSON.parse(readFileSync(join(SCENE_DIR, file), "utf8")) as SceneFixture }))
-  : [];
+function loadFixtures(): { file: string; fixture: SceneFixture }[] {
+  if (!existsSync(SCENE_DIR)) return [];
+  const files = readdirSync(SCENE_DIR).filter((f) => f.endsWith(".json") && f !== "_inputs.json").sort();
+  if (!files.length) return [];
+  const shared = JSON.parse(readFileSync(join(SCENE_DIR, "_inputs.json"), "utf8"));
+  return files.map((file) => {
+    const fixture = JSON.parse(readFileSync(join(SCENE_DIR, file), "utf8"), (_, value) =>
+      value?.$input ? shared[value.$input] : value,
+    );
+    return { file, fixture };
+  });
+}
+
+const fixtures = loadFixtures();
 
 describe.skipIf(!fixtures.length && !REQUIRED)("studioScene parity with shared/fx/fixtures/scene", () => {
   it("has fixtures", () => {
@@ -306,5 +316,24 @@ describe("interview caption rows in the studio", () => {
     expect(studioCaptionRows(interview({ captions: { ...draft.captions, template: "highlighter_swipe", y: 0.5, enabled: false } }))).toEqual([]);
     expect(studioCaptionRows(interview({ captionRows: null }))).toEqual([]);   // sessions prepared before rows
     expect(studioCaptionStyle(interview({ captionRows: undefined }), looks, 1080)!.rows).toEqual([]);
+  });
+
+  it("reuses cached studioWords across repeated studioScene calls for an unchanged document", () => {
+    const doc = cutDoc({ fx: fxOf({ cues: [cue.zoom("z", 0, 1)] }) });
+    const first = studioScene(doc, looks, opts);
+    const second = studioScene(doc, looks, opts);
+    expect(second.words).toBe(first.words);
+
+    // Also reuses cached plan cues and studioWords when mapped cues exceed the 400-cue cap.
+    const oversized = cutDoc({
+      segments: [{ id: "s1", start: 0, end: 3 }],
+      fx: fxOf({
+        cues: Array.from({ length: 405 }, (_, i) => cue.zoom(`z${i}`, i * 0.005, i * 0.005 + 0.1)),
+      }),
+    });
+    const over1 = studioScene(oversized, looks, opts);
+    const over2 = studioScene(oversized, looks, opts);
+    expect(over1.cues).toHaveLength(400);
+    expect(over2.words).toBe(over1.words);
   });
 });

@@ -45,6 +45,27 @@ describe("caption chunks", () => {
     expect(spaced.w - plain.w).toBeCloseTo(0.04 * spaced.h * (Array.from(spaced.text).length - 1), 6);
   });
 
+  it("leaves no gap between words of a script written without spaces", () => {
+    const words = sampleWords("今 天 用 iPhone 拍 照", 0, 0.3);
+    const caption = captionStyle({ words_per_line: 4, uppercase: false });
+    const gaps = (scene: Partial<FxScene>) => prep({ words, ...scene }).chunks.map((chunk) =>
+      chunk.words.slice(1).map((w, i) => (w.line === chunk.words[i].line ? w.x - chunk.words[i].x - chunk.words[i].w : NaN)));
+    for (const look of ["template", "bold"] as const) {
+      const [first, second] = gaps({ template: "marker_circle", caption: { ...caption, look } });
+      const chars = look === "bold" ? first : [...first, ...second];
+      expect(chars[0]).toBeCloseTo(0, 6);
+      expect(chars[1]).toBeCloseTo(0, 6);
+      expect(Math.max(...chars)).toBeGreaterThan(10);   // iPhone keeps its space
+    }
+    for (const chunk of prep({ words, caption }).chunks) {
+      const lines = new Set(chunk.words.map((w) => w.line));
+      for (const line of lines) {
+        const on = chunk.words.filter((w) => w.line === line);
+        expect((on[0].x + on[on.length - 1].x + on[on.length - 1].w) / 2).toBeCloseTo(chunk.centerX, 6);
+      }
+    }
+  });
+
   it("bridges short gaps to the next chunk and never overlaps it", () => {
     const p = prep();
     for (let i = 0; i + 1 < p.chunks.length; i++) expect(p.chunks[i].end).toBeCloseTo(p.chunks[i + 1].start, 9);

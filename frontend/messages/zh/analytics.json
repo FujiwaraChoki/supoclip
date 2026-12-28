@@ -22,6 +22,7 @@
   "hookMeta": "{hook} 钩子 · ",
   "viewCount": "{count, plural, one {{formatted} 次观看} other {{formatted} 次观看}}",
   "openPost": "打开帖子",
+  "updated": "更新于{ago}",
   "byPlatform": "按平台",
   "platform": "平台",
   "posts": "帖子",

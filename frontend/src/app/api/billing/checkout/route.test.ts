@@ -4,6 +4,7 @@ import { POST } from "./route";
 import { auth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
 import { getStripeClient } from "@/lib/stripe";
+import { clearPixMandateCache } from "@/server/pix-mandate";
 import { captureServerEvent } from "@/server/analytics";
 
 vi.mock("next/headers", () => ({
@@ -95,9 +96,138 @@ describe("/api/billing/checkout", () => {
       expect.objectContaining({
         line_items: [{ price: "price_scale", quantity: 1 }],
         metadata: { app: "supoclip", userId: "user-1", plan: "scale", interval: "month" },
+        // The Stripe account is shared with Shiori, so SupoClip's branding rides on the session.
+        branding_settings: expect.objectContaining({
+          display_name: "SupoClip",
+          icon: { type: "url", url: "https://www.supoclip.com/logo.png" },
+        }),
       }),
     );
     await expect(response.json()).resolves.toEqual({ url: "https://checkout.example/scale" });
+  });
+
+  it("expires an unfinished checkout after an hour with a recovery link", async () => {
+    const stripe = {
+      checkout: {
+        sessions: {
+          create: vi.fn().mockResolvedValue({ url: "https://checkout.example/pro" }),
+        },
+      },
+      subscriptions: { list: vi.fn().mockResolvedValue({ data: [] }) },
+    };
+    vi.mocked(getStripeClient).mockReturnValue(stripe as never);
+    const before = Math.floor(Date.now() / 1000);
+
+    const response = await POST(
+      new Request("http://localhost/api/billing/checkout", {
+        method: "POST",
+        body: JSON.stringify({ plan: "pro" }),
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    const params = stripe.checkout.sessions.create.mock.calls[0][0];
+    expect(params.after_expiration).toEqual({ recovery: { enabled: true } });
+    expect(params.expires_at).toBeGreaterThanOrEqual(before + 3600);
+    expect(params.expires_at).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) + 3600);
+  });
+
+  describe("Pix mandate", () => {
+    beforeEach(() => clearPixMandateCache());
+
+    function stripeWithPrice(retrieve: ReturnType<typeof vi.fn>) {
+      return {
+        checkout: {
+          sessions: { create: vi.fn().mockResolvedValue({ url: "https://checkout.example/pro" }) },
+        },
+        prices: { retrieve },
+        subscriptions: { list: vi.fn().mockResolvedValue({ data: [] }) },
+      };
+    }
+
+    function checkout(body: Record<string, unknown>) {
+      return POST(
+        new Request("http://localhost/api/billing/checkout", {
+          method: "POST",
+          body: JSON.stringify(body),
+        }),
+      );
+    }
+
+    it("caps a monthly Pix mandate at twice the price's BRL amount", async () => {
+      const retrieve = vi.fn().mockResolvedValue({
+        currency: "usd",
+        unit_amount: 999,
+        currency_options: { usd: { unit_amount: 999 }, brl: { unit_amount: 5999 } },
+      });
+      const stripe = stripeWithPrice(retrieve);
+      vi.mocked(getStripeClient).mockReturnValue(stripe as never);
+
+      const response = await checkout({ plan: "pro" });
+
+      expect(response.status).toBe(200);
+      expect(retrieve).toHaveBeenCalledWith("price_pro", { expand: ["currency_options"] });
+      expect(stripe.checkout.sessions.create.mock.calls[0][0].payment_method_options).toEqual({
+        pix: { mandate_options: { amount: 11998, payment_schedule: "monthly" } },
+      });
+    });
+
+    it("uses a yearly schedule for annual prices", async () => {
+      const retrieve = vi.fn().mockResolvedValue({
+        currency: "usd",
+        unit_amount: 9990,
+        currency_options: { brl: { unit_amount: 59990 } },
+      });
+      const stripe = stripeWithPrice(retrieve);
+      vi.mocked(getStripeClient).mockReturnValue(stripe as never);
+
+      await checkout({ plan: "pro", interval: "year" });
+
+      expect(retrieve).toHaveBeenCalledWith("price_pro_annual", { expand: ["currency_options"] });
+      expect(stripe.checkout.sessions.create.mock.calls[0][0].payment_method_options).toEqual({
+        pix: { mandate_options: { amount: 119980, payment_schedule: "yearly" } },
+      });
+    });
+
+    it("reads each price once and reuses it for later checkouts", async () => {
+      const retrieve = vi.fn().mockResolvedValue({
+        currency: "usd",
+        unit_amount: 999,
+        currency_options: { brl: { unit_amount: 5999 } },
+      });
+      vi.mocked(getStripeClient).mockReturnValue(stripeWithPrice(retrieve) as never);
+
+      await checkout({ plan: "pro" });
+      await checkout({ plan: "pro" });
+
+      expect(retrieve).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves Pix out when the price has no BRL amount", async () => {
+      const retrieve = vi.fn().mockResolvedValue({
+        currency: "usd",
+        unit_amount: 999,
+        currency_options: { usd: { unit_amount: 999 } },
+      });
+      const stripe = stripeWithPrice(retrieve);
+      vi.mocked(getStripeClient).mockReturnValue(stripe as never);
+
+      await checkout({ plan: "pro" });
+
+      expect(stripe.checkout.sessions.create.mock.calls[0][0]).not.toHaveProperty("payment_method_options");
+    });
+
+    it("still opens checkout when the price can't be read", async () => {
+      const stripe = stripeWithPrice(vi.fn().mockRejectedValue(new Error("Stripe is down")));
+      vi.mocked(getStripeClient).mockReturnValue(stripe as never);
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+      const response = await checkout({ plan: "pro" });
+
+      expect(response.status).toBe(200);
+      expect(stripe.checkout.sessions.create.mock.calls[0][0]).not.toHaveProperty("payment_method_options");
+      warn.mockRestore();
+    });
   });
 
   it("uses the annual price when yearly billing is selected", async () => {
@@ -188,8 +318,9 @@ describe("/api/billing/checkout", () => {
       expect(params).toMatchObject({
         discounts: [{ promotion_code: "promo_maya" }],
         metadata: { app: "supoclip", userId: "user-1", plan: "pro", creator_code: "MAYA" },
+        // Commission follows the subscription after the 3-month discount ends.
+        subscription_data: { metadata: { userId: "user-1", creator_code: "MAYA" } },
       });
-      expect(params.subscription_data).toBeUndefined();
     });
 
     it("applies a typed code", async () => {
@@ -493,6 +624,40 @@ describe("/api/billing/checkout", () => {
       );
     });
 
+    it("returns a plan change to the page it started from", async () => {
+      const stripe = stripeWithSubscription("price_pro");
+      vi.mocked(getStripeClient).mockReturnValue(stripe as never);
+
+      await POST(
+        new Request("http://localhost/api/billing/checkout", {
+          method: "POST",
+          body: JSON.stringify({ plan: "scale", return_to: "/?resume=generation" }),
+        }),
+      );
+
+      const args = stripe.billingPortal.sessions.create.mock.calls[0][0];
+      expect(args.return_url).toBe("http://localhost:3107/?resume=generation");
+      expect(args.flow_data.after_completion.redirect.return_url).toBe(
+        "http://localhost:3107/?resume=generation&billing=upgraded",
+      );
+    });
+
+    it("returns a plan change to Settings by default and ignores outside addresses", async () => {
+      const stripe = stripeWithSubscription("price_pro");
+      vi.mocked(getStripeClient).mockReturnValue(stripe as never);
+
+      await POST(
+        new Request("http://localhost/api/billing/checkout", {
+          method: "POST",
+          body: JSON.stringify({ plan: "scale", return_to: "//evil.example/" }),
+        }),
+      );
+
+      const args = stripe.billingPortal.sessions.create.mock.calls[0][0];
+      expect(args.return_url).toBe("http://localhost:3107/settings");
+      expect(args.flow_data.after_completion.redirect.return_url).toBe("http://localhost:3107/settings?billing=upgraded");
+    });
+
     it("rejects switching to the plan they already have", async () => {
       const stripe = stripeWithSubscription("price_scale");
       vi.mocked(getStripeClient).mockReturnValue(stripe as never);
@@ -526,6 +691,253 @@ describe("/api/billing/checkout", () => {
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toEqual({ url: "https://portal.example/home" });
+    });
+  });
+
+  describe("during a sale", () => {
+    const duringSale = new Date("2026-11-28T12:00:00Z");
+    const afterSale = new Date("2026-12-07T08:00:00Z");
+
+    function stripeWithCoupon(coupon: unknown) {
+      return {
+        checkout: {
+          sessions: { create: vi.fn().mockResolvedValue({ url: "https://checkout.example/sale" }) },
+        },
+        coupons: {
+          retrieve: coupon instanceof Error ? vi.fn().mockRejectedValue(coupon) : vi.fn().mockResolvedValue(coupon),
+        },
+        promotionCodes: { list: vi.fn().mockResolvedValue({ data: [] }) },
+        subscriptions: { list: vi.fn().mockResolvedValue({ data: [] }) },
+      };
+    }
+
+    function checkout(body: Record<string, unknown>) {
+      return POST(
+        new Request("http://localhost/api/billing/checkout", {
+          method: "POST",
+          body: JSON.stringify(body),
+        }),
+      );
+    }
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("applies the sale coupon to a new subscription", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(duringSale);
+      const stripe = stripeWithCoupon({ id: "blackfriday-2026", valid: true, percent_off: 40 });
+      vi.mocked(getStripeClient).mockReturnValue(stripe as never);
+
+      const response = await checkout({ plan: "pro", interval: "year" });
+
+      expect(response.status).toBe(200);
+      expect(stripe.coupons.retrieve).toHaveBeenCalledWith("blackfriday-2026");
+      expect(stripe.checkout.sessions.create.mock.calls[0][0]).toMatchObject({
+        discounts: [{ coupon: "blackfriday-2026" }],
+        metadata: { plan: "pro", interval: "year", sale: "black-friday-2026" },
+      });
+    });
+
+    it("applies the sale to monthly plans too", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(duringSale);
+      const stripe = stripeWithCoupon({ id: "blackfriday-2026", valid: true, percent_off: 40 });
+      vi.mocked(getStripeClient).mockReturnValue(stripe as never);
+
+      const response = await checkout({ plan: "pro", interval: "month" });
+
+      expect(response.status).toBe(200);
+      expect(stripe.checkout.sessions.create.mock.calls[0][0]).toMatchObject({
+        discounts: [{ coupon: "blackfriday-2026" }],
+        metadata: { plan: "pro", interval: "month", sale: "black-friday-2026" },
+      });
+    });
+
+    it("prefers the sale over a creator code but keeps the creator's attribution", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(duringSale);
+      vi.mocked(prisma.affiliate.findUnique).mockResolvedValue(
+        { user_id: "creator-1", status: "approved", stripe_promotion_code_id: "promo_maya" } as never,
+      );
+      const stripe = stripeWithCoupon({ id: "blackfriday-2026", valid: true, percent_off: 40 });
+      vi.mocked(getStripeClient).mockReturnValue(stripe as never);
+
+      const response = await checkout({ plan: "scale", interval: "year", code: "MAYA" });
+
+      expect(response.status).toBe(200);
+      const params = stripe.checkout.sessions.create.mock.calls[0][0];
+      expect(params.discounts).toEqual([{ coupon: "blackfriday-2026" }]);
+      expect(params.subscription_data).toEqual({ metadata: { userId: "user-1", creator_code: "MAYA" } });
+    });
+
+    it.each([
+      ["is missing from the Stripe account", new Error("No such coupon")],
+      ["has been deleted or expired", { id: "blackfriday-2026", valid: false, percent_off: 40 }],
+      ["has a different discount", { id: "blackfriday-2026", valid: true, percent_off: 10 }],
+    ])("checks out at full price when the coupon %s", async (_label, coupon) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(duringSale);
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      const stripe = stripeWithCoupon(coupon);
+      vi.mocked(getStripeClient).mockReturnValue(stripe as never);
+
+      const response = await checkout({ plan: "pro", interval: "year" });
+
+      expect(response.status).toBe(200);
+      const params = stripe.checkout.sessions.create.mock.calls[0][0];
+      expect(params.discounts).toBeUndefined();
+      expect(params.metadata.sale).toBeUndefined();
+      error.mockRestore();
+    });
+
+    it("stops discounting when the sale ends", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(afterSale);
+      const stripe = stripeWithCoupon({ id: "blackfriday-2026", valid: true, percent_off: 40 });
+      vi.mocked(getStripeClient).mockReturnValue(stripe as never);
+
+      const response = await checkout({ plan: "pro", interval: "year" });
+
+      expect(response.status).toBe(200);
+      expect(stripe.coupons.retrieve).not.toHaveBeenCalled();
+      expect(stripe.checkout.sessions.create.mock.calls[0][0].discounts).toBeUndefined();
+    });
+  });
+
+  describe("plan change during a sale", () => {
+    const duringSale = new Date("2026-11-28T12:00:00Z");
+    const afterSale = new Date("2026-12-07T08:00:00Z");
+    const coupon = { id: "blackfriday-2026", valid: true, percent_off: 40 };
+
+    beforeEach(() => {
+      vi.mocked(prisma.user.findUnique).mockResolvedValue({
+        stripe_customer_id: "cus_123",
+        stripe_subscription_id: "sub_123",
+        subscription_provider: "stripe",
+        subscription_status: "active",
+      } as never);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    function stripeOnPrice(priceId: string, discounts: unknown[] = []) {
+      return {
+        checkout: { sessions: { create: vi.fn() } },
+        coupons: { retrieve: vi.fn().mockResolvedValue(coupon) },
+        subscriptions: {
+          retrieve: vi.fn().mockResolvedValue({ items: { data: [{ id: "si_1", price: { id: priceId } }] }, discounts }),
+        },
+        billingPortal: { sessions: { create: vi.fn().mockResolvedValue({ url: "https://portal.example/upgrade" }) } },
+      };
+    }
+
+    async function change(body: Record<string, unknown>, now: Date, stripe: ReturnType<typeof stripeOnPrice>) {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(now);
+      vi.mocked(getStripeClient).mockReturnValue(stripe as never);
+      const response = await POST(
+        new Request("http://localhost/api/billing/checkout", { method: "POST", body: JSON.stringify(body) }),
+      );
+      expect(response.status).toBe(200);
+      return stripe.billingPortal.sessions.create.mock.calls[0][0].flow_data.subscription_update_confirm;
+    }
+
+    it("puts the sale coupon on a Pro subscriber's switch to Creator", async () => {
+      const stripe = stripeOnPrice("price_pro");
+
+      const update = await change({ plan: "scale" }, duringSale, stripe);
+
+      expect(update).toEqual({
+        subscription: "sub_123",
+        items: [{ id: "si_1", price: "price_scale", quantity: 1 }],
+        discounts: [{ coupon: "blackfriday-2026" }],
+      });
+      expect(stripe.subscriptions.retrieve).toHaveBeenCalledWith("sub_123", { expand: ["discounts.source.coupon"] });
+    });
+
+    it("covers yearly subscribers and the grandfathered Pro price", async () => {
+      process.env.STRIPE_PRO_LEGACY_PRICE_IDS = "price_pro_old";
+      const yearly = await change({ plan: "scale", interval: "year" }, duringSale, stripeOnPrice("price_pro_annual"));
+      expect(yearly.items[0].price).toBe("price_scale_annual");
+      expect(yearly.discounts).toEqual([{ coupon: "blackfriday-2026" }]);
+
+      const legacy = await change({ plan: "scale" }, duringSale, stripeOnPrice("price_pro_old"));
+      expect(legacy.discounts).toEqual([{ coupon: "blackfriday-2026" }]);
+    });
+
+    it("replaces a smaller discount such as a creator code", async () => {
+      const twentyOff = { source: { coupon: { id: "creator-20-3mo", percent_off: 20 } } };
+
+      const update = await change({ plan: "scale" }, duringSale, stripeOnPrice("price_pro", [twentyOff]));
+
+      expect(update.discounts).toEqual([{ coupon: "blackfriday-2026" }]);
+    });
+
+    it("keeps a discount the subscription already has when it is the sale or better", async () => {
+      const sale = { source: { coupon: { id: "blackfriday-2026", percent_off: 40 } } };
+      const deeper = { source: { coupon: { id: "friends", percent_off: 60 } } };
+      const fixed = { source: { coupon: { id: "ten-off", percent_off: null, amount_off: 1000 } } };
+
+      for (const existing of [sale, deeper, fixed]) {
+        const update = await change({ plan: "scale" }, duringSale, stripeOnPrice("price_pro", [existing]));
+        expect(update.discounts).toBeUndefined();
+      }
+    });
+
+    it("gives nothing once the sale has ended", async () => {
+      const stripe = stripeOnPrice("price_pro");
+
+      const update = await change({ plan: "scale" }, afterSale, stripe);
+
+      expect(update.discounts).toBeUndefined();
+      expect(stripe.coupons.retrieve).not.toHaveBeenCalled();
+    });
+
+    it("does not discount other plan changes", async () => {
+      // Downgrade, switching Pro to yearly billing, and Creator to yearly billing.
+      const downgrade = await change({ plan: "pro" }, duringSale, stripeOnPrice("price_scale"));
+      expect(downgrade.discounts).toBeUndefined();
+
+      const yearlyPro = await change({ plan: "pro", interval: "year" }, duringSale, stripeOnPrice("price_pro"));
+      expect(yearlyPro.discounts).toBeUndefined();
+
+      const yearlyCreator = await change({ plan: "scale", interval: "year" }, duringSale, stripeOnPrice("price_scale"));
+      expect(yearlyCreator.discounts).toBeUndefined();
+    });
+
+    it("still opens the plan change at the regular price when the portal rejects the coupon", async () => {
+      const stripe = stripeOnPrice("price_pro");
+      stripe.billingPortal.sessions.create
+        .mockRejectedValueOnce(new Error("coupon cannot be applied"))
+        .mockResolvedValueOnce({ url: "https://portal.example/upgrade" });
+      vi.mocked(getStripeClient).mockReturnValue(stripe as never);
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(duringSale);
+
+      const response = await POST(
+        new Request("http://localhost/api/billing/checkout", { method: "POST", body: JSON.stringify({ plan: "scale" }) }),
+      );
+
+      await expect(response.json()).resolves.toEqual({ url: "https://portal.example/upgrade" });
+      const [first, second] = stripe.billingPortal.sessions.create.mock.calls.map((call) => call[0]);
+      expect(first.flow_data.subscription_update_confirm.discounts).toEqual([{ coupon: "blackfriday-2026" }]);
+      expect(second.flow_data.type).toBe("subscription_update_confirm");
+      expect(second.flow_data.subscription_update_confirm.discounts).toBeUndefined();
+    });
+
+    it("switches without the discount when the coupon is missing from the account", async () => {
+      const stripe = stripeOnPrice("price_pro");
+      stripe.coupons.retrieve.mockRejectedValue(new Error("No such coupon"));
+      vi.spyOn(console, "error").mockImplementation(() => {});
+
+      const update = await change({ plan: "scale" }, duringSale, stripe);
+
+      expect(update.discounts).toBeUndefined();
     });
   });
 });

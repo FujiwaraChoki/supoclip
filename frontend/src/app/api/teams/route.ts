@@ -1,16 +1,16 @@
+import { teamAccess } from "@/server/plan-grants";
 import { NextResponse } from "next/server";
+import { teamErrorResponse } from "@/app/api/teams/responses";
 import { monetizationEnabled } from "@/lib/monetization";
 import { teamPlanAvailable } from "@/server/billing-plans";
 import { getPrismaClient } from "@/server/prisma";
 import { getServerSession } from "@/server/session";
-import { createTeamForUser, TeamError } from "@/server/teams";
+import { createTeamForUser } from "@/server/teams";
 import {
   getActiveTeamIdFromCookies,
   getVerifiedActiveTeamId,
-  WORKSPACE_COOKIE,
+  setWorkspaceCookie,
 } from "@/server/workspace";
-
-const COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 365;
 
 export async function GET() {
   const session = await getServerSession();
@@ -43,20 +43,23 @@ export async function GET() {
     getVerifiedActiveTeamId(session.user.id),
   ]);
 
-  const teams = memberships.map((membership) => ({
-    id: membership.team.id,
-    name: membership.team.name,
-    slug: membership.team.slug,
-    ownerId: membership.team.owner_id,
-    role: membership.role,
-    plan: membership.team.plan,
-    subscriptionStatus: membership.team.subscription_status,
-    seatLimit: membership.team.seat_limit,
-    memberCount: membership.team._count.members,
-    pendingInviteCount: membership.team.invitations.length,
-    occupiedSeats:
-      membership.team._count.members + membership.team.invitations.length,
-  }));
+  const teams = memberships.map((membership) => {
+    const team = teamAccess(membership.team, now);
+    return {
+      id: team.id,
+      name: team.name,
+      slug: team.slug,
+      ownerId: team.owner_id,
+      role: membership.role,
+      plan: team.plan,
+      subscriptionStatus: team.subscription_status,
+      seatLimit: team.seat_limit,
+      memberCount: team._count.members,
+      pendingInviteCount: team.invitations.length,
+      occupiedSeats:
+        team._count.members + team.invitations.length,
+    };
+  });
 
   const response = NextResponse.json(
     { activeTeamId, teams, available: teamPlanAvailable(monetizationEnabled) },
@@ -65,13 +68,7 @@ export async function GET() {
   // A cookie left behind by a removed membership, a deleted team or another
   // account on this browser is dropped, so it is not carried for a year.
   if (!activeTeamId && (await getActiveTeamIdFromCookies())) {
-    response.cookies.set(WORKSPACE_COOKIE, "", {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      path: "/",
-      maxAge: 0,
-    });
+    setWorkspaceCookie(response, null);
   }
   return response;
 }
@@ -116,22 +113,9 @@ export async function POST(request: Request) {
       },
       { status: 201 },
     );
-    response.cookies.set(WORKSPACE_COOKIE, team.id, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      path: "/",
-      maxAge: COOKIE_MAX_AGE_SECONDS,
-    });
+    setWorkspaceCookie(response, team.id);
     return response;
   } catch (error) {
-    if (error instanceof TeamError) {
-      return NextResponse.json(
-        { error: error.message, code: error.code, ...(error.details ?? {}) },
-        { status: error.status },
-      );
-    }
-    console.error("Failed to create team", error);
-    return NextResponse.json({ error: "Failed to create team" }, { status: 500 });
+    return teamErrorResponse(error, "Failed to create team", { includeDetails: true });
   }
 }

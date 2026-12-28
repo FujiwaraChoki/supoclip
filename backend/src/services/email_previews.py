@@ -18,7 +18,7 @@ import cv2
 import numpy as np
 import requests
 
-from ..media.ffmpeg import parse_ffprobe_video_size
+from ..media.ffmpeg import clip_thumbnail_path, parse_ffprobe_video_size
 
 logger = logging.getLogger(__name__)
 
@@ -155,7 +155,17 @@ def source_still(
 
 
 def clip_still(video_path: Path, deadline: _Deadline, *, samples: int = 3) -> Optional[bytes]:
-    """A colorful frame from the hook-title seconds; 9:16 for vertical clips, else square."""
+    """A colorful frame from the hook-title seconds; 9:16 for vertical clips, else square.
+
+    Fast path: reuses the fused ``<clip_stem>.thumb.webp`` written during the
+    clip render pass (~0.5 ms in-memory decode instead of spawning ffprobe + 3x ffmpeg).
+    """
+    thumb_path = clip_thumbnail_path(video_path)
+    if thumb_path.is_file() and thumb_path.stat().st_size > 0:
+        image = cv2.imread(str(thumb_path), cv2.IMREAD_COLOR)
+        if image is not None and image.size > 0:
+            height, width = image.shape[:2]
+            return _encode(center_crop(image, 9 / 16 if height > width else 1.0), CLIP_WIDTH)
     probe = _probe(video_path, deadline)
     if not probe:
         return None

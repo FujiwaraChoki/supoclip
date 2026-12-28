@@ -19,6 +19,8 @@ import os
 import re
 import time
 import uuid
+import weakref
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
@@ -61,6 +63,35 @@ HTTP_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 _search_cache: Dict[tuple, tuple[float, List[Dict[str, Any]]]] = {}
 _rate_limited_until = 0.0
 _download_locks: Dict[str, asyncio.Lock] = {}
+_REAL_ASYNC_CLIENT = httpx.AsyncClient
+_HTTP_CLIENTS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, Dict[bool, httpx.AsyncClient]]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+@asynccontextmanager
+async def _http_client(*, follow_redirects: bool = False):
+    """Reuse a keep-alive HTTP client per running event loop for Pexels requests.
+
+    Falls back to a per-call client when ``httpx.AsyncClient`` is monkeypatched
+    in tests or no loop-bound client can be reused.
+    """
+    if httpx.AsyncClient is not _REAL_ASYNC_CLIENT:
+        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, follow_redirects=follow_redirects) as client:
+            yield client
+        return
+
+    loop = asyncio.get_running_loop()
+    per_loop = _HTTP_CLIENTS.setdefault(loop, {})
+    client = per_loop.get(follow_redirects)
+    if client is None or client.is_closed:
+        client = _REAL_ASYNC_CLIENT(
+            timeout=HTTP_TIMEOUT,
+            follow_redirects=follow_redirects,
+            limits=httpx.Limits(max_connections=16, max_keepalive_connections=8),
+        )
+        per_loop[follow_redirects] = client
+    yield client
 
 
 def broll_configured() -> bool:
@@ -101,7 +132,7 @@ async def search_pexels_videos(
         return []
 
     try:
-        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+        async with _http_client() as client:
             response = await client.get(
                 PEXELS_SEARCH_URL,
                 params={"query": query, "orientation": orientation, "per_page": per_page, "page": page},
@@ -402,7 +433,7 @@ async def _download(url: str, destination: Path) -> bool:
     partial = destination.with_name(f".{destination.name}.{uuid.uuid4().hex}.part")
     received = 0
     try:
-        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, follow_redirects=True) as client:
+        async with _http_client(follow_redirects=True) as client:
             async with client.stream("GET", url) as response:
                 if response.status_code != 200:
                     logger.warning("B-roll download returned HTTP %s", response.status_code)
@@ -563,6 +594,13 @@ class BRollSession:
 
     def __init__(self) -> None:
         self.used_ids: set[int] = set()
+        self._pruned: bool = False
+        self._lock: Optional[asyncio.Lock] = None
+
+    def lock(self) -> asyncio.Lock:
+        if self._lock is None:
+            self._lock = asyncio.Lock()
+        return self._lock
 
 
 async def _source_cue(
@@ -643,16 +681,25 @@ async def plan_clip_broll(
         logger.info("No B-roll moments in this clip")
         return []
 
-    await asyncio.to_thread(prune_broll_cache)
-    # Searches run in order so a later cue never takes the stock clip an
-    # earlier one picked; the downloads then run together.
+    if not session._pruned:
+        session._pruned = True
+        await asyncio.to_thread(prune_broll_cache)
+    # Pre-fetch primary Pexels queries concurrently to warm the search cache,
+    # then select in cue order under session lock so dedupe stays deterministic.
+    primary_queries = list(dict.fromkeys(cue["query"] for cue in cues if cue.get("query")))
+    if len(primary_queries) > 1:
+        await asyncio.gather(
+            *(search_pexels_videos(q, orientation) for q in primary_queries),
+            return_exceptions=True,
+        )
     sourced = []
-    for cue in cues:
-        placement = await _source_cue(cue, orientation, target_short_side, session)
-        if placement:
-            sourced.append(placement)
-        else:
-            logger.info("No stock footage found for B-roll query %r", cue["query"])
+    async with session.lock():
+        for cue in cues:
+            placement = await _source_cue(cue, orientation, target_short_side, session)
+            if placement:
+                sourced.append(placement)
+            else:
+                logger.info("No stock footage found for B-roll query %r", cue["query"])
     downloaded = await asyncio.gather(*(ensure_broll_file(p) for p in sourced))
     placements = [p for p, path in zip(sourced, downloaded) if path]
     logger.info(
@@ -665,10 +712,13 @@ async def plan_clip_broll(
 
 
 async def broll_overlays_for(placements: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Renderer overlays for stored placements, re-downloading evicted footage."""
+    """Renderer overlays for stored placements, re-downloading evicted footage concurrently."""
+    items = list(placements or [])
+    if not items:
+        return []
+    paths = await asyncio.gather(*(ensure_broll_file(p) for p in items))
     overlays = []
-    for placement in placements or []:
-        path = await ensure_broll_file(placement)
+    for placement, path in zip(items, paths):
         if path is None:
             logger.warning("B-roll footage %s unavailable; skipping it", placement.get("pexels_id"))
             continue
@@ -755,7 +805,7 @@ async def fetch_pexels_video(video_id: int) -> Optional[Dict[str, Any]]:
     if not api_key or time.time() < _rate_limited_until:
         return None
     try:
-        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+        async with _http_client() as client:
             response = await client.get(
                 PEXELS_VIDEO_URL.format(id=int(video_id)), headers={"Authorization": api_key}
             )

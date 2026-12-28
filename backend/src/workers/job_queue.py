@@ -12,9 +12,7 @@ from .redis_settings import arq_redis_settings, use_socket_options
 
 logger = logging.getLogger(__name__)
 
-# Queue names
 DEFAULT_QUEUE_NAME = "supoclip_tasks"
-FAST_QUEUE_NAME = "supoclip_fast"
 
 
 class DuplicateJobError(RuntimeError):
@@ -114,21 +112,3 @@ class JobQueue:
         return await cls.enqueue_job(
             function_name, *args, _queue_name=queue_name, **kwargs
         )
-
-    @classmethod
-    async def get_job_result(cls, job_id: str):
-        """Get the result of a completed job."""
-        pool = await cls.get_pool()
-        job = await pool.job(job_id)
-        if job:
-            return await job.result()
-        return None
-
-    @classmethod
-    async def get_job_status(cls, job_id: str) -> Optional[str]:
-        """Get the status of a job."""
-        pool = await cls.get_pool()
-        job = await pool.job(job_id)
-        if job:
-            return await job.status()
-        return None

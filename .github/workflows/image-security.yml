@@ -24,7 +24,7 @@ jobs:
             context: .
             options: --target runner
           - service: backend
-            context: ./backend
+            context: .
             options: --build-arg BACKEND_CPU_ONLY=true
           - service: mcp
             context: ./mcp

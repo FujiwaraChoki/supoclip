@@ -1,5 +1,5 @@
 "use client";
-import type { ComponentProps } from "react";
+import { memo, type ComponentProps } from "react";
 import { useTranslations } from "next-intl";
 import { cn } from "@/lib/utils";
 import { editDuration, fxWarp, mappedWords, type EditDocument } from "@/lib/editor/document";
@@ -29,7 +29,7 @@ export function musicEnvelope(doc: EditDocument): Breakpoint[] | null {
  * The music lane: the bed's level over the edit timeline, dipping under speech (the duck envelope), drawn as an
  * area. Times are edit seconds like every lane; the level at each is read at its final time.
  */
-export function MusicTrack({ doc, className, ...props }: { doc: EditDocument } & ComponentProps<"div">) {
+export const MusicTrack = memo(function MusicTrack({ doc, className, ...props }: { doc: EditDocument } & ComponentProps<"div">) {
   const t = useTranslations("editor");
   const music = doc.fx?.music;
   const points = musicEnvelope(doc);
@@ -70,4 +70,9 @@ export function MusicTrack({ doc, className, ...props }: { doc: EditDocument } &
       </span>
     </div>
   );
-}
+}, (prev, next) =>
+  prev.doc.segments === next.doc.segments &&
+  prev.doc.words === next.doc.words &&
+  prev.doc.fx === next.doc.fx &&
+  prev.className === next.className,
+);

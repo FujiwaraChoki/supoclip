@@ -399,3 +399,101 @@ async def test_an_empty_assessment_is_asked_for_again(monkeypatch):
     monkeypatch.setattr(judging, "_parse", parse)
     result = await judging.assess_case({"x": 1})
     assert result.summary == "Never used it." and len(prompts) == 2 and "non-empty summary" in prompts[1]
+
+
+async def test_classify_dedupes_reopened_migration_review_by_reported_at(monkeypatch):
+    from types import SimpleNamespace
+    from src.cancellation_reviews import runner
+
+    seen_sql = []
+
+    class FakeDB:
+        async def execute(self, stmt, params=None):
+            seen_sql.append((str(stmt), params))
+            return SimpleNamespace(first=lambda: SimpleNamespace(id="rev_source_old"))
+
+    async def fake_migration(db, account_id, sub_id):
+        return {
+            "user_id": "user_1",
+            "stage": "cancelled",
+            "cancellation_requested": True,
+            "review_reason": None,
+            "destination_subscription": "sub_dst_1",
+            "is_source": False,
+        }
+
+    monkeypatch.setattr(runner, "migration_for_subscription", fake_migration)
+    decision, detail, flags = await runner.classify(
+        FakeDB(), {"id": "rev_dst_new", "account_id": "acct_dst", "subscription_id": "sub_dst_1", "snapshot": {}}
+    )
+    assert decision == "merge" and detail == "rev_source_old"
+    assert "cancelled during the move between Stripe accounts" in flags
+    sql, params = seen_sql[0]
+    assert "COALESCE(reported_at, created_at)" in sql
+    assert params == {"user_id": "user_1", "id": "rev_dst_new"}
+
+
+async def test_classify_merges_source_into_pending_destination_review(monkeypatch):
+    from types import SimpleNamespace
+    from src.cancellation_reviews import runner
+
+    seen_sql = []
+
+    class FakeDB:
+        async def execute(self, stmt, params=None):
+            seen_sql.append((str(stmt), params))
+            return SimpleNamespace(first=lambda: SimpleNamespace(id="rev_dst_pending"))
+
+    async def fake_migration(db, account_id, sub_id):
+        return {
+            "user_id": "user_1",
+            "stage": "cancelled",
+            "cancellation_requested": True,
+            "review_reason": None,
+            "destination_subscription": "sub_dst_1",
+            "is_source": True,
+        }
+
+    monkeypatch.setattr(runner, "migration_for_subscription", fake_migration)
+    decision, detail, _flags = await runner.classify(
+        FakeDB(), {"id": "rev_src_old", "account_id": "acct_src", "subscription_id": "sub_src_1", "snapshot": {}}
+    )
+    assert decision == "merge" and detail == "rev_dst_pending"
+    sql, params = seen_sql[0]
+    assert "subscription_id = :dest_sub AND status = 'pending'" in sql
+    assert params["dest_sub"] == "sub_dst_1"
+
+
+async def test_reconcile_waits_for_settle_and_skips_when_destination_review_exists(monkeypatch):
+    from types import SimpleNamespace
+    from src.cancellation_reviews import runner
+
+    queries = []
+
+    class FakeDB:
+        async def execute(self, stmt, params=None):
+            queries.append((str(stmt), params))
+            return SimpleNamespace(all=lambda: [], rowcount=1)
+
+        async def commit(self):
+            pass
+
+    async def fake_account_column(_db):
+        return "u.stripe_account_id"
+
+    async def fake_has_table(_db, _name):
+        return True
+
+    async def fake_has_column(_db, _table, _column):
+        return True
+
+    monkeypatch.setattr(runner, "account_column", fake_account_column)
+    monkeypatch.setattr(runner, "has_table", fake_has_table)
+    monkeypatch.setattr(runner, "has_column", fake_has_column)
+
+    count = await runner.reconcile(FakeDB(), T0, "acct_src", timedelta(minutes=10))
+    assert count == 1
+    reopen_sql, reopen_params = queries[-1]
+    assert "GREATEST(:now, m.updated_at + make_interval(secs => :settle_seconds))" in reopen_sql
+    assert "d.subscription_id = m.destination_subscription" in reopen_sql
+    assert reopen_params["settle_seconds"] == 600

@@ -1,3 +1,4 @@
+import { isPebbleHintId } from "@/lib/pebble-hints";
 import type { Workflow } from "@/lib/workflows";
 
 /**
@@ -39,7 +40,7 @@ export type TourStep = {
 };
 
 /** Feature flags a tour can wait for (`GET /api/feature-flags`). */
-export type TourFlag = "dynamic_edits";
+export type TourFlag = "dynamic_edits" | "live_clipping";
 
 export type FeatureTour = {
   id: string;
@@ -82,6 +83,7 @@ export function crossesPages(tour: FeatureTour): boolean {
 }
 /** Never two tours close together, however many features ship. */
 export const TOUR_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+export const TOUR_LAST_SHOWN_KEY = "supoclip.featureTour.lastShown";
 
 /** First match wins, so put what matters most first. */
 export const FEATURE_TOURS: readonly FeatureTour[] = [
@@ -111,6 +113,30 @@ export const FEATURE_TOURS: readonly FeatureTour[] = [
       { path: "/settings", target: "settings-captions", message: "captions", side: "bottom" },
       { path: "/settings", requires: "usage", target: "settings-plan", message: "plan", side: "top" },
       { path: "/", target: "composer-source", message: "finish", side: "bottom" },
+    ],
+  },
+  {
+    // Live clipping for Creator plans. The hint it points at renders only for accounts that can
+    // clip live (Creator/Team, flag on), so nobody else is toured into an upsell.
+    // Released the day the live_clipping flag opened on web.
+    id: "live-clipping",
+    releasedAt: "2026-12-01T00:00:00Z",
+    requiresFlag: "live_clipping",
+    steps: [
+      { target: "live-hint", message: "intro", side: "bottom", intro: true },
+      { target: "live-hint", message: "follow", side: "bottom" },
+    ],
+  },
+  {
+    // The agent, in the Chat tab. Its targets exist only there, so it waits until someone opens Chat for the
+    // first time; people with chats already know it and skip it (app-shell). The calendar step needs social publishing.
+    id: "creator-agent",
+    releasedAt: "2026-11-24T00:00:00Z",
+    steps: [
+      { target: "agent-composer", message: "intro", side: "bottom", intro: true },
+      { target: "agent-composer", message: "talk", side: "bottom" },
+      { target: "agent-suggestions", message: "suggestions", side: "bottom" },
+      { target: "agent-calendar-link", message: "calendar", side: "left" },
     ],
   },
   {
@@ -158,6 +184,19 @@ export const FEATURE_TOURS: readonly FeatureTour[] = [
     ],
   },
   {
+    // The three things people fix most on a generated clip, on the studio's own controls. Its targets exist
+    // only in the studio, so it waits until someone opens a clip there.
+    // Placeholder: set to the day this reaches users.
+    id: "studio-editing",
+    releasedAt: "2026-12-18T00:00:00Z",
+    steps: [
+      { target: "studio-framing-tab", message: "intro", side: "left", intro: true, inspectorTab: "framing" },
+      { target: "studio-framing-tab", message: "framing", side: "left", inspectorTab: "framing" },
+      { target: "studio-cuts", message: "cuts", side: "top" },
+      { target: "studio-save-clip", message: "save", side: "bottom" },
+    ],
+  },
+  {
     id: "dynamic-edits-studio",
     releasedAt: "2026-11-21T00:00:00Z",
     requiresFlag: "dynamic_edits",
@@ -175,7 +214,7 @@ export const FEATURE_TOURS: readonly FeatureTour[] = [
 ];
 
 export function isFeatureTourId(value: unknown): value is string {
-  return FEATURE_TOURS.some((tour) => tour.id === value);
+  return FEATURE_TOURS.some((tour) => tour.id === value) || isPebbleHintId(value);
 }
 
 /** Whether a tour is meant for an account created at `created` (ms). */

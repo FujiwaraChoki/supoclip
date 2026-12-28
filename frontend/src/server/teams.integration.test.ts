@@ -36,6 +36,8 @@ describe("teams schema, migrations, constraints & pooled SQL (real Postgres)", (
     await db.exec("ALTER TABLE social_accounts ALTER COLUMN user_id SET NOT NULL");
     await db.exec(read("../../prisma/migrations/20261121100000_team_social_account_owner/migration.sql"));
     await db.exec(read("../../../backend/src/migrations/sql/20261121_0004_team_social_account_owner.sql"));
+    await db.exec(read("../../prisma/migrations/20261225000200_plan_grants/migration.sql"));
+    await db.exec(read("../../../backend/src/migrations/sql/20261225_0002_plan_grants.sql"));
     await db.exec(read("../../../scripts/selfhost-schema-repair.sql"));
   });
 

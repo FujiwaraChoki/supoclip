@@ -65,6 +65,10 @@
   "signInBody": "Kamu perlu masuk untuk melihat generasimu.",
   "signIn": "Masuk",
   "loadError": "Gagal memuat tugas",
+  "loadMore": "Muat lebih banyak",
+  "loadingMore": "Memuat…",
+  "showing": "Menampilkan {shown} dari {total}",
+  "loadMoreError": "Tidak dapat memuat generasi lainnya. Coba lagi.",
   "refreshError": "Aksi massal selesai, tapi daftar tidak bisa disegarkan.",
   "cancel": {
     "empty": "Tidak ada generasi yang sedang berjalan di pilihan untuk dibatalkan.",

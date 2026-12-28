@@ -25,6 +25,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional
 
+from .segment_edges import EDGE_KEY, EDGE_OFFSET_KEY, finite_number, reviewed_edges, stored_edges
+
 logger = logging.getLogger(__name__)
 
 METADATA_KEY = "source_range"
@@ -74,6 +76,14 @@ class SourceRange:
     start: int
     end: float
     source_duration: Optional[float] = None
+    # Captured from a stream that was still live (live_source.py): the recording
+    # kept growing after ``source_duration`` was measured, so that length is a
+    # floor, never the end of the video.
+    live: bool = False
+    # Continuous live clipping: the part overlaps the previous one a little so a
+    # moment at the boundary isn't cut in half. Moments that end before this
+    # second were already in the previous part and are dropped.
+    fresh_after: Optional[float] = None
 
     @property
     def length(self) -> float:
@@ -83,6 +93,10 @@ class SourceRange:
         payload: Dict[str, Any] = {"start_seconds": self.start, "end_seconds": self.end}
         if self.source_duration:
             payload["source_duration_seconds"] = self.source_duration
+        if self.live:
+            payload["live"] = True
+        if self.fresh_after is not None:
+            payload["fresh_after_seconds"] = self.fresh_after
         return payload
 
     @classmethod
@@ -102,7 +116,12 @@ class SourceRange:
             duration = float(duration) if duration is not None else None
         except (TypeError, ValueError):
             duration = None
-        return cls(start, end, duration)
+        fresh_after = raw.get("fresh_after_seconds")
+        try:
+            fresh_after = float(fresh_after) if fresh_after is not None else None
+        except (TypeError, ValueError):
+            fresh_after = None
+        return cls(start, end, duration, live=raw.get("live") is True, fresh_after=fresh_after)
 
     def cache_suffix(self) -> str:
         """Appended to cache and checkpoint inputs; whole-video keys never carry it."""
@@ -155,11 +174,15 @@ def resolve_source_range(
     requested: Optional[RequestedRange],
     duration: float,
     max_duration: Optional[float],
+    *,
+    keep_whole: bool = False,
 ) -> Optional[SourceRange]:
     """Validate a requested part against the real duration and the plan limit.
 
     Returns None when nothing was requested or the part is the whole video
     (which then processes exactly like a request without a range).
+    ``keep_whole`` keeps the range even then: a live recording keeps growing,
+    so "everything so far" is still a fixed part of it.
     """
     if requested is None:
         return None
@@ -190,7 +213,7 @@ def resolve_source_range(
             f"{_minutes(max_duration)} minutes per video. Pick a shorter part. No minutes were used.",
             **detail,
         )
-    if start <= 0 and end >= duration - 0.5:
+    if start <= 0 and end >= duration - 0.5 and not keep_whole:
         return None
     return SourceRange(start, end, float(duration))
 
@@ -242,11 +265,76 @@ def shift_segment(segment: Dict[str, Any], offset: float) -> Dict[str, Any]:
             shifted[key] = parsed + offset
         else:
             shifted[key] = seconds_to_mmss(parsed + offset)
+    # Reviewed edges are word times on the same timeline as the labels and move with them. How far they
+    # moved is recorded, so a plan read back later (``restored_segment``) knows they are on the source's.
+    edges = reviewed_edges(segment, parse_clock(segment.get("start_time")), parse_clock(segment.get("end_time")))
+    moved_before = finite_number(segment.get(EDGE_OFFSET_KEY, 0.0))
+    shifted.pop(EDGE_KEY, None)
+    shifted.pop(EDGE_OFFSET_KEY, None)
+    if edges is not None and moved_before is not None:
+        shifted[EDGE_KEY] = [edges[0] + offset, edges[1] + offset]
+        shifted[EDGE_OFFSET_KEY] = moved_before + offset
     for key in ("keep_ranges", "source_ranges"):
         ranges = segment.get(key)
         if ranges:
             shifted[key] = [[float(start) + offset, float(end) + offset] for start, end in ranges]
     return shifted
+
+
+# A review that moves an edge writes the label from it: the whole second its word time falls in. The stored
+# time is rounded to the millisecond, so it can read a millisecond outside that second.
+_LABEL_ROUNDING_SECONDS = 0.001
+
+
+def _labelled_from(edge: float, label: Optional[float]) -> bool:
+    return label is not None and -_LABEL_ROUNDING_SECONDS <= edge - label <= 1.0 + _LABEL_ROUNDING_SECONDS
+
+
+def restored_segment(segment: Dict[str, Any], offset: float) -> Dict[str, Any]:
+    """A segment read back from a part's final plan, with reviewed edges only when they are on the source's timeline.
+
+    The plan is saved after ``shift_segment``, and a retry or a preview unlock renders it without shifting
+    again. Plans saved before the edges moved with the labels hold source labels next to edges on the
+    part's own timeline; resolved as they are, such a clip opens on whatever is said ``offset`` seconds
+    earlier. So a pair is used only with the record that it moved by ``offset``. A pair without any record
+    is moved now only when the labels prove where it is (a review that moved an edge wrote both labels
+    from the pair), and dropped otherwise: the render then resolves the labels, and nothing is moved twice.
+    """
+    from .youtube_source import parse_clock
+
+    if not offset or not isinstance(segment, dict) or not (EDGE_KEY in segment or EDGE_OFFSET_KEY in segment):
+        return segment
+    edges = stored_edges(segment)
+    recorded = segment.get(EDGE_OFFSET_KEY)
+    moved = finite_number(recorded)
+    if edges is not None and moved is not None and abs(moved - offset) < _LABEL_ROUNDING_SECONDS:
+        return segment
+    restored = dict(segment)
+    restored.pop(EDGE_KEY, None)
+    restored.pop(EDGE_OFFSET_KEY, None)
+    if edges is not None and recorded is None and (
+        _labelled_from(edges[0] + offset, parse_clock(segment.get("start_time")))
+        and _labelled_from(edges[1] + offset, parse_clock(segment.get("end_time")))
+    ):
+        restored[EDGE_KEY] = [edges[0] + offset, edges[1] + offset]
+        restored[EDGE_OFFSET_KEY] = float(offset)
+    else:
+        logger.info(
+            "Dropped reviewed edges of clip %s-%s: not known to be on the source's timeline",
+            segment.get("start_time"), segment.get("end_time"),
+        )
+    return restored
+
+
+def segment_end_seconds(segment: Dict[str, Any]) -> float:
+    """Where a selected segment ends, in seconds (its last kept range, else ``end_time``)."""
+    from .youtube_source import parse_clock
+
+    ends = [float(end) for key in ("keep_ranges", "source_ranges") for _start, end in (segment.get(key) or [])]
+    if ends:
+        return max(ends)
+    parsed = parse_clock(segment.get("end_time"))
+    return float(parsed) if parsed is not None else 0.0
 
 
 def cut_audio_range(source: Path, dest: Path, source_range: SourceRange, *, offset: float = 0.0) -> Path:
@@ -301,24 +389,30 @@ def public_range_fields(metadata: Optional[Mapping[str, Any]]) -> Dict[str, Any]
 
 
 async def range_transcript(db, task_id: str, metadata: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:
-    """A picked part's word timings on the source's timeline, or None.
+    """Read this task's own timings, expressed on the original source timeline.
 
-    A part's transcript is never stored beside a shared download, so a file
-    fetched later for editing has none. The task's own checkpoint keeps it.
+    Shared footage can have been transcribed in another language since this task ran.
+    Text-only providers retain their empty word list to avoid inheriting someone else's.
     """
     from sqlalchemy import text
 
     source_range = SourceRange.from_metadata(metadata)
-    if source_range is None:
-        return None
     result = await db.execute(
         text("SELECT payload->'transcript_data' FROM task_processing_checkpoints WHERE task_id = :task_id"),
         {"task_id": task_id},
     )
     payload = result.scalar_one_or_none()
-    if not isinstance(payload, dict) or not payload.get("words"):
+    if not isinstance(payload, dict) or not (payload.get("words") or payload.get("transcription_profile")):
         return None
-    return original_transcript(payload, source_range)
+    return original_transcript(payload, source_range) if source_range else payload
+
+
+def needs_task_timings(saved: Optional[Dict], shared: Optional[Dict]) -> bool:
+    """Prefer the task checkpoint when shared timings are absent or belong to a different profile."""
+    return bool(saved) and (
+        not (shared or {}).get("words")
+        or shared.get("transcription_profile") != saved.get("transcription_profile")
+    )
 
 
 def transcript_on_media(original: Dict[str, Any], media_path: Path) -> Dict[str, Any]:

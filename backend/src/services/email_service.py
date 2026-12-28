@@ -134,10 +134,17 @@ class SesEmailService:
         ):
             raise ValueError("Send product updates through ProductUpdateEmailService")
         if not is_full_document(content.html):
+            operator_notice = ""
+            if not getattr(self.config, "self_host", True):
+                operator_notice = "SupoClip is operated by Yves Computer Company LLC."
             content = replace(
-                content, html=render_email_html(
-                    content.html, app_url=getattr(self.config, "app_base_url", "")
-                )
+                content,
+                html=render_email_html(
+                    content.html,
+                    app_url=getattr(self.config, "app_base_url", ""),
+                    operator_notice=operator_notice,
+                ),
+                text=f"{content.text}\n\n{operator_notice}" if operator_notice else content.text,
             )
 
         response = await asyncio.to_thread(self._send, recipient, content)

@@ -1,7 +1,7 @@
 // Test fixtures shared by the WP9 drawer tests (picture, overlays, retention, grades). Not imported by fx-core itself.
-import type { DrawOp } from "../host";
-import type { FaceTrack, FxCue, FxScene } from "../types";
-import { makeScene } from "../test-utils/fake-host";
+import type { DrawOp } from "../host.ts";
+import type { FaceTrack, FxCue, FxScene } from "../types.ts";
+import { makeScene } from "../test-utils/fake-host.ts";
 
 export const ASPECTS = [[1080, 1920], [1080, 1080], [1920, 1080]] as const;
 export const cueBase = { seed: 11, beat: "b0", origin: "auto" as const };

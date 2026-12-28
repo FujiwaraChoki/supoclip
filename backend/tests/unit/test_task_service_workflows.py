@@ -120,7 +120,8 @@ async def test_highlights_without_instructions_is_unchanged(row):
 
     await _run(service, clip_length="medium")
 
-    source_key = TaskService._build_cache_key(URL, "upload", "fast")
+    media_key = TaskService._build_cache_key(URL, "upload", "fast")
+    source_key = TaskService._build_transcript_cache_key(media_key, service.config, "fast")
     analysis_key = TaskService._build_analysis_cache_key(source_key, "medium")
     assert [call.args[1] for call in service.cache_repo.get_cache.await_args_list] == [source_key, analysis_key]
     kwargs = service.video_service.process_video_complete.await_args.kwargs
@@ -142,7 +143,8 @@ async def test_series_uses_derived_plan_and_outline_keys():
 
     await _run(service, clip_length="short", cleanup_settings=cleanup)
 
-    source_key = TaskService._build_cache_key(URL, "upload", "fast")
+    media_key = TaskService._build_cache_key(URL, "upload", "fast")
+    source_key = TaskService._build_transcript_cache_key(media_key, service.config, "fast")
     spec = WorkflowSpec("series", WorkflowOptions(part_count=2), "short")
     config = service.config
     lengths = json.dumps([True, 600, True, []])
@@ -206,7 +208,8 @@ async def test_highlights_with_instructions_derives_its_key_and_keeps_metrics():
     kwargs = service.video_service.process_video_complete.await_args.kwargs
     assert kwargs["workflow_spec"].options.instructions == "Only the funny bits"
     service._load_performance_context.assert_awaited_once()
-    source_key = TaskService._build_cache_key(URL, "upload", "fast")
+    media_key = TaskService._build_cache_key(URL, "upload", "fast")
+    source_key = TaskService._build_transcript_cache_key(media_key, service.config, "fast")
     assert service.cache_repo.get_cache.await_args_list[1].args[1] != source_key
 
 

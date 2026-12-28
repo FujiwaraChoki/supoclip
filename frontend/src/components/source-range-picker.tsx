@@ -7,10 +7,12 @@ import { useTranslations } from "next-intl";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import {
+  coversWholeSource,
   formatClock,
   moveSourceRange,
   shiftStart,
   parseClock,
+  presetSeconds,
   sourceRangeProblem,
   type SourceRange,
   type SourceRangeLimits,
@@ -24,7 +26,7 @@ type SourceRangePickerProps = SourceRangeLimits & {
 };
 
 /**
- * Picks the part of a long video to clip: a two-thumb slider for a rough pick and
+ * Picks the part of a video to clip: a two-thumb slider for a rough pick and
  * start/end fields for an exact one. Arrow keys move a thumb by a step, Page Up/Down
  * by ten, and the window never grows past the plan's per-video limit.
  */
@@ -37,7 +39,8 @@ export function SourceRangePicker({ durationSeconds, maxSeconds, minSeconds, val
   const step = duration > 1800 ? 60 : 5;
   const problem = sourceRangeProblem(value, limits);
   const maxMinutes = Math.round(maxSeconds / 60);
-  const lastStart = Math.max(0, duration - Math.min(duration, maxSeconds));
+  const preset = presetSeconds(limits);
+  const presetMinutes = Math.round((preset ?? 0) / 60);
 
   return (
     <div className={cn("space-y-4", className)}>
@@ -49,7 +52,11 @@ export function SourceRangePicker({ durationSeconds, maxSeconds, minSeconds, val
           step={step}
           minStepsBetweenThumbs={1}
           value={[value.start, value.end]}
-          onValueChange={([start, end]) => onChange(moveSourceRange(value, { start, end }, limits))}
+          onValueChange={([start, end]) => {
+            // Steps rarely land on the last second: dragged as far as it goes, the end is the video's end.
+            const reachesEnd = end > value.end && duration - end < step;
+            onChange(moveSourceRange(value, { start, end: reachesEnd ? duration : end }, limits));
+          }}
           disabled={disabled}
         >
           <SliderPrimitive.Track className="relative h-2 w-full grow overflow-hidden rounded-full bg-muted">
@@ -77,19 +84,23 @@ export function SourceRangePicker({ durationSeconds, maxSeconds, minSeconds, val
           onCommit={(end) => onChange({ start: value.start, end })} invalidHint={t("format")} />
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        <PresetButton disabled={disabled} onClick={() => onChange({ start: 0, end: Math.min(duration, maxSeconds) })}>
-          {t("first", { minutes: maxMinutes })}
-        </PresetButton>
-        <PresetButton disabled={disabled} onClick={() => onChange({ start: lastStart, end: duration })}>
-          {t("last", { minutes: maxMinutes })}
-        </PresetButton>
-      </div>
+      {preset !== null && (
+        <div className="flex flex-wrap gap-2">
+          <PresetButton disabled={disabled} onClick={() => onChange({ start: 0, end: preset })}>
+            {t("first", { minutes: presetMinutes })}
+          </PresetButton>
+          <PresetButton disabled={disabled} onClick={() => onChange({ start: duration - preset, end: duration })}>
+            {t("last", { minutes: presetMinutes })}
+          </PresetButton>
+        </div>
+      )}
 
       <p className={cn("text-sm", problem ? "text-red-600 dark:text-red-400" : "text-muted-foreground")} role={problem ? "alert" : "status"} aria-live="polite">
         {problem
           ? t(`problems.${problem}`, { max: maxMinutes, min: Math.round((minSeconds ?? 60) / 60), duration: formatClock(duration) })
-          : t("selected", { length: formatClock(value.end - value.start), minutes: Math.ceil((value.end - value.start) / 60) })}
+          : coversWholeSource(value, limits)
+            ? t("whole")
+            : t("selected", { length: formatClock(value.end - value.start), minutes: Math.ceil((value.end - value.start) / 60) })}
       </p>
     </div>
   );

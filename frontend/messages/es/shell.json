@@ -2,12 +2,14 @@
   "nav": {
     "create": "Crear",
     "library": "Biblioteca",
+    "chat": "Chat",
     "social": "Redes",
     "analytics": "Analíticas",
     "agents": "Agentes y API",
     "settings": "Ajustes",
     "admin": "Administración",
-    "newGeneration": "Nueva generación"
+    "newGeneration": "Nueva generación",
+    "calendar": "Calendario"
   },
   "search": {
     "generations": "Buscar generaciones",
@@ -27,15 +29,17 @@
     "analyticsHint": "Cómo rinden tus clips publicados",
     "agentsHint": "Claves de API y MCP",
     "team": "Equipo y espacios",
-    "teamHint": "Administra miembros, puestos y horas compartidas"
+    "teamHint": "Administra miembros, puestos y horas compartidas",
+    "calendarHint": "Todo lo programado y publicado",
+    "chatHint": "Pídele a tu agente que recorte, edite o publique"
   },
   "usage": {
     "pickPlan": "Elige un plan para empezar a recortar",
     "moreWith": "Consigue más con {name}",
     "left": "{count} restantes en este período",
     "videosThisPeriod": "videos en este período",
-    "minutesOf": "{used} / {limit} min",
-    "minutes": "{used} min",
+    "minutesOf": "{used} / {limit} min usados",
+    "minutes": "{used} min usados",
     "minutesLeft": "quedan {count} min este mes",
     "minutesThisMonth": "minutos de vídeo este mes",
     "activateTeam": "Activar plan de Equipo",
@@ -99,5 +103,13 @@
     "theme": "Tema",
     "themeLight": "Claro",
     "themeDark": "Oscuro"
+  },
+  "chatMoved": {
+    "title": "Tu agente se mudó a Chat",
+    "body": "El inicio ahora es solo para crear clips. Tu agente está aquí, con todos tus chats y todo lo que recuerda.",
+    "recent": "Sigue donde lo dejaste",
+    "untitled": "Chat nuevo",
+    "gotIt": "Entendido",
+    "open": "Abrir Chat"
   }
 }

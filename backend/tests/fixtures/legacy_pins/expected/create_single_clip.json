@@ -23,7 +23,7 @@
           "args": [
             "<TMP>/source.mp4",
             9.9,
-            19,
+            19.078,
             "<TMP>/clips/clip_1_0010-0019_<UUID>.mp4",
             true,
             null,
@@ -34,7 +34,7 @@
             [
               [
                 9.9,
-                19.0
+                19.078
               ]
             ],
             "I lost forty grand in one night"
@@ -49,7 +49,8 @@
               }
             ],
             "extend_to_sentence": false,
-            "layout_report": []
+            "layout_report": [],
+            "max_short_side": 720
           }
         }
       ],
@@ -60,7 +61,7 @@
             [
               [
                 9.9,
-                19.0
+                19.078
               ]
             ],
             "vertical",
@@ -73,7 +74,7 @@
     },
     "info": {
       "clip_id": 1,
-      "duration": 9.1,
+      "duration": 9.177999999999999,
       "end_time": "00:19",
       "engagement_score": 20,
       "filename": "clip_1_0010-0019_<UUID>.mp4",
@@ -84,7 +85,7 @@
       "keep_ranges": [
         [
           9.9,
-          19.0
+          19.078
         ]
       ],
       "output_offsets": null,
@@ -116,7 +117,7 @@
       ],
       "source_ranges": [
         {
-          "end": 19.0,
+          "end": 19.078,
           "start": 9.9
         }
       ],
@@ -148,7 +149,7 @@
           "args": [
             "<TMP>/source.mp4",
             9.9,
-            19,
+            19.078,
             "<TMP>/clips/clip_1_0010-0019_<UUID>.mp4",
             true,
             null,
@@ -159,7 +160,7 @@
             [
               [
                 9.9,
-                19.0
+                19.078
               ]
             ],
             "I lost forty grand in one night"
@@ -185,7 +186,7 @@
             [
               [
                 9.9,
-                19.0
+                19.078
               ]
             ],
             "vertical",
@@ -198,7 +199,7 @@
     },
     "info": {
       "clip_id": 1,
-      "duration": 9.1,
+      "duration": 9.177999999999999,
       "end_time": "00:19",
       "engagement_score": 20,
       "filename": "clip_1_0010-0019_<UUID>.mp4",
@@ -209,7 +210,7 @@
       "keep_ranges": [
         [
           9.9,
-          19.0
+          19.078
         ]
       ],
       "output_offsets": null,
@@ -228,7 +229,7 @@
       ],
       "source_ranges": [
         {
-          "end": 19.0,
+          "end": 19.078,
           "start": 9.9
         }
       ],
@@ -250,7 +251,7 @@
           "args": [
             "<TMP>/source.mp4",
             9.9,
-            19,
+            19.078,
             "<TMP>/clips/clip_1_0010-0019_<UUID>.mp4",
             true,
             null,
@@ -261,7 +262,7 @@
             [
               [
                 9.9,
-                19.0
+                19.078
               ]
             ],
             "I lost forty grand in one night"
@@ -276,7 +277,7 @@
     },
     "info": {
       "clip_id": 1,
-      "duration": 9.1,
+      "duration": 9.177999999999999,
       "end_time": "00:19",
       "engagement_score": 20,
       "filename": "clip_1_0010-0019_<UUID>.mp4",
@@ -287,7 +288,7 @@
       "keep_ranges": [
         [
           9.9,
-          19.0
+          19.078
         ]
       ],
       "output_offsets": null,
@@ -306,7 +307,7 @@
       ],
       "source_ranges": [
         {
-          "end": 19.0,
+          "end": 19.078,
           "start": 9.9
         }
       ],
@@ -328,7 +329,7 @@
           "args": [
             "<TMP>/source.mp4",
             9.9,
-            19,
+            19.078,
             "<TMP>/clips/clip_1_0010-0019_<UUID>.mp4",
             true,
             "Poppins-ExtraBold",
@@ -339,7 +340,7 @@
             [
               [
                 9.9,
-                19.0
+                19.078
               ]
             ],
             "I lost forty grand in one night"
@@ -354,7 +355,7 @@
     },
     "info": {
       "clip_id": 1,
-      "duration": 9.1,
+      "duration": 9.177999999999999,
       "end_time": "00:19",
       "engagement_score": 20,
       "filename": "clip_1_0010-0019_<UUID>.mp4",
@@ -365,7 +366,7 @@
       "keep_ranges": [
         [
           9.9,
-          19.0
+          19.078
         ]
       ],
       "output_offsets": null,
@@ -388,17 +389,26 @@
       ],
       "source_ranges": [
         {
-          "end": 19.0,
+          "end": 19.078,
           "start": 9.9
         }
       ],
-      "version": 1
+      "version": 1,
+      "vertical_layout": {
+        "duration": 9.0,
+        "height": 1080,
+        "kind": "speaker",
+        "mode": "vf",
+        "video_filter": "crop=608:1080:656:0,scale=1080:1920:flags=lanczos,setsar=1",
+        "width": 1920
+      }
     },
     "sidecar_keys": [
       "caption_settings",
       "output_offsets",
       "source_ranges",
-      "version"
+      "version",
+      "vertical_layout"
     ]
   },
   "original_no_subtitles": {
@@ -411,7 +421,7 @@
           "args": [
             "<TMP>/source.mp4",
             9.9,
-            19,
+            19.078,
             "<TMP>/clips/clip_1_0010-0019_<UUID>.mp4",
             false,
             null,
@@ -422,7 +432,7 @@
             [
               [
                 9.9,
-                19.0
+                19.078
               ]
             ],
             "I lost forty grand in one night"
@@ -437,7 +447,7 @@
     },
     "info": {
       "clip_id": 1,
-      "duration": 9.1,
+      "duration": 9.177999999999999,
       "end_time": "00:19",
       "engagement_score": 20,
       "filename": "clip_1_0010-0019_<UUID>.mp4",
@@ -448,7 +458,7 @@
       "keep_ranges": [
         [
           9.9,
-          19.0
+          19.078
         ]
       ],
       "output_offsets": null,
@@ -467,7 +477,7 @@
       ],
       "source_ranges": [
         {
-          "end": 19.0,
+          "end": 19.078,
           "start": 9.9
         }
       ],

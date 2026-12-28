@@ -24,37 +24,6 @@ export function Panel({ className, ...props }: ComponentProps<"section">) {
   );
 }
 
-export function PanelHeader({
-  title,
-  meta,
-  children,
-  className,
-}: {
-  title: ReactNode;
-  meta?: ReactNode;
-  children?: ReactNode;
-  className?: string;
-}) {
-  return (
-    <div
-      className={cn(
-        "flex min-h-11 flex-wrap items-center justify-between gap-3 px-4 py-2",
-        className,
-      )}
-    >
-      <div className="flex min-w-0 items-baseline gap-2">
-        <h2 className="shrink-0 text-sm font-semibold">{title}</h2>
-        {meta && (
-          <span className="truncate text-xs text-muted-foreground tabular-nums">
-            {meta}
-          </span>
-        )}
-      </div>
-      {children && <div className="flex flex-wrap items-center gap-2 lg:shrink-0 lg:flex-nowrap">{children}</div>}
-    </div>
-  );
-}
-
 export function Section({
   title,
   description,
@@ -114,6 +83,8 @@ export function Range({
   max,
   step = 1,
   unit = "",
+  disabled = false,
+  hint,
   onChange,
 }: {
   label: string;
@@ -122,11 +93,14 @@ export function Range({
   max: number;
   step?: number;
   unit?: string;
+  /** The control has nothing to change right now; `hint` says why. */
+  disabled?: boolean;
+  hint?: ReactNode;
   onChange: (value: number) => void;
 }) {
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-between text-xs">
+      <div className={cn("flex items-center justify-between text-xs", disabled && "opacity-50")}>
         <span className="text-muted-foreground">{label}</span>
         <span className="rounded-md bg-muted px-1.5 py-0.5 font-medium tabular-nums">
           {Number(value.toFixed(2))}
@@ -139,8 +113,10 @@ export function Range({
         min={min}
         max={max}
         step={step}
+        disabled={disabled}
         onValueChange={(v) => onChange(v[0])}
       />
+      {hint && <p className="text-xs leading-relaxed text-muted-foreground">{hint}</p>}
     </div>
   );
 }
@@ -166,11 +142,14 @@ export function Keys({
 /** Icon button with a tooltip that doubles as shortcut documentation. */
 export function ToolButton({
   label,
+  hint,
   shortcut,
   children,
   ...props
 }: ComponentProps<typeof Button> & {
   label: string;
+  /** What the button does, when its name alone doesn't say; shown in the tooltip instead of the name. */
+  hint?: string;
   shortcut?: string | string[];
 }) {
   return (
@@ -180,8 +159,8 @@ export function ToolButton({
           {children}
         </Button>
       </TooltipTrigger>
-      <TooltipContent className="flex items-center gap-2">
-        {label}
+      <TooltipContent className="flex max-w-64 items-center gap-2">
+        {hint ?? label}
         {shortcut && <Keys keys={shortcut} />}
       </TooltipContent>
     </Tooltip>

@@ -93,9 +93,15 @@ export interface FxAudioProgram {
 
 export const EMPTY_PROGRAM: FxAudioProgram = { outDuration: 0, sfx: [], tones: [], mutes: [], music: null, loopCrossfade: 0 };
 
-/** True when the program adds or removes any sound (SFX, tone, music or a voice mute). */
+/** True when the program adds or removes any sound (SFX, tone, music, voice mute, or loop crossfade). */
 export const hasFxAudio = (program: FxAudioProgram | null | undefined): boolean =>
-  !!program && (program.sfx.length > 0 || program.tones.length > 0 || program.mutes.length > 0 || !!program.music);
+  !!program && (
+    program.sfx.length > 0 ||
+    program.tones.length > 0 ||
+    program.mutes.length > 0 ||
+    !!program.music ||
+    program.loopCrossfade > 0
+  );
 
 /** fx_audio._ticker_end_e: the end (E) of a counter's count span, from the lock sound or the counter accent. */
 export function tickerEndE(cue: SfxCue, cues: readonly FxCue[]): number | null {

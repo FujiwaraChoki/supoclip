@@ -50,7 +50,7 @@ def test_plain_layouts_fall_back_to_the_editor_crop(monkeypatch, tmp_path, kind)
     assert editor_preserved_layout(clip, "vertical") is None
 
 
-@pytest.mark.parametrize("kind", ["stack", "reaction", "overlap", "interview"])
+@pytest.mark.parametrize("kind", ["stack", "reaction", "overlap", "interview", "presentation"])
 def test_stacked_layouts_are_kept(monkeypatch, tmp_path, kind):
     clip = tmp_path / "clean.mp4"
     clip.write_bytes(b"")
@@ -390,7 +390,9 @@ def _prepare(monkeypatch, tmp_path, source: Path, output_format: str):
 
     @asynccontextmanager
     async def sessions():
-        yield SimpleNamespace(close=AsyncMock())
+        yield SimpleNamespace(
+            close=AsyncMock(), execute=AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: None)),
+        )
 
     monkeypatch.setattr("src.database.AsyncSessionLocal", sessions)
     monkeypatch.setattr("src.services.task_service.TaskService", lambda _db: service)

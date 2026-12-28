@@ -480,6 +480,25 @@ async def test_a_topic_the_video_only_shares_a_word_with_is_not_found(monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_translated_rerank_cannot_replace_a_local_title(monkeypatch):
+    data = story_data(1, texts={1: "Ми виграли гру в останню секунду."}, language="uk")
+    pi = plan_input(plan_context("topic", data, topic="Games"), make_outline(chapters=[chapter(1)]), language="uk")
+    candidate = _candidate(1, 1, 90)
+    candidate.hook_title = "Перемога в останню секунду"
+    ranking = _ranking([0], [85])
+    ranking.ranking[0].title = "A last second win"
+    ScriptedModel({"TopicRanking": [ranking]}).install(monkeypatch)
+
+    ranked = await topic_module._rerank(pi, "Ігри", [candidate])
+
+    assert ranked == [candidate] and candidate.subtotal == 85
+    assert candidate.hook_title == "Перемога в останню секунду"
+    candidate.hook_title = "A last second win"
+    segment = topic_module._segment(pi, candidate, "Ігри", clip_budget("auto"), reserve=False)
+    assert segment["hook_title"] == "Ми виграли гру в останню секунду"
+
+
+@pytest.mark.asyncio
 async def test_the_rerank_titles_the_final_cut_and_sends_repeats_to_the_reserve(monkeypatch):
     data = story_data(160, texts=PRICING)
     outline = make_outline(chapters=[chapter(160)])

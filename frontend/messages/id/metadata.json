@@ -1,8 +1,8 @@
 {
-  "title": "SupoClip – AI Video Clipper Open Source",
+  "title": "SupoClip – Ubah Video Panjang Jadi Shorts & TikTok Bersubtitle",
   "titleTemplate": "%s | SupoClip",
-  "description": "Ubah video panjang jadi clip pendek ber-caption dengan AI clipping open source, skor viral, dan crop vertikal yang mengikuti wajah.",
-  "openGraphDescription": "Ubah video panjang jadi clip pendek ber-caption dengan AI clipping open source.",
-  "twitterDescription": "AI clipping open source, skor viral, caption, dan crop vertikal yang mengikuti wajah.",
+  "description": "Tempel tautan YouTube, Twitch, atau Kick, atau unggah video Anda. SupoClip memotong klip vertikal 9:16 yang mengikuti pembicara, subtitle kata per kata, dan tanpa watermark. Klip pertama gratis.",
+  "openGraphDescription": "Ubah video panjang YouTube, VOD Twitch/Kick, dan file unggahan jadi klip 9:16 bersubtitle tanpa watermark. Klip pertama gratis, atau host sendiri dengan Docker.",
+  "twitterDescription": "Ubah video panjang jadi Shorts dan TikTok 9:16 bersubtitle tanpa watermark. Klip pertama gratis, atau host sendiri dengan Docker.",
   "category": "perangkat lunak video"
 }

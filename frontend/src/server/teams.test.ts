@@ -259,12 +259,16 @@ describe("team lifecycle & seat cap enforcement", () => {
     });
   });
 
-  it("creates an invitation with a hashed token when a seat is available", async () => {
+  it.each(["subscription", "grant"])("creates an invitation with a hashed token for a %s", async (source) => {
     prismaMock.teamMember.findUnique.mockResolvedValue({ role: "admin" });
-    prismaMock.team.findUnique.mockResolvedValue({ id: "team-1", name: "Demo Studio", seat_limit: 5, ...SUBSCRIBED });
+    const access = source === "subscription" ? SUBSCRIBED : {
+      plan: "free", subscription_status: "inactive", grant_plan: "team",
+      grant_start: new Date(Date.now() - 60_000), grant_end: new Date(Date.now() + 60_000),
+    };
+    prismaMock.team.findUnique.mockResolvedValue({ id: "team-1", name: "Demo Studio", seat_limit: 5, ...access });
     prismaMock.teamMember.findFirst.mockResolvedValue(null);
     prismaMock.teamInvitation.findFirst.mockResolvedValue(null);
-    prismaMock.teamMember.count.mockResolvedValue(2);
+    prismaMock.teamMember.count.mockResolvedValue(1);
     prismaMock.teamInvitation.count.mockResolvedValue(1);
     prismaMock.teamInvitation.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
       id: "inv-1",

@@ -53,7 +53,9 @@ async def test_editor_preparation_removes_its_download(tmp_path, monkeypatch, re
 
     @asynccontextmanager
     async def sessions():
-        yield SimpleNamespace(close=AsyncMock())
+        yield SimpleNamespace(
+            close=AsyncMock(), execute=AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: None)),
+        )
 
     def render(*args, **kwargs):
         if render_succeeds:
@@ -77,9 +79,9 @@ async def test_editor_preparation_removes_its_download(tmp_path, monkeypatch, re
     assert state["status"] == ("ready" if render_succeeds else "failed")
 
 
-@pytest.mark.parametrize("render_succeeds", [True, False])
+@pytest.mark.parametrize("render_succeeds,partial", [(True, False), (False, False), (True, True)])
 async def test_regeneration_removes_its_download(
-    isolated_clip_edits, tmp_path, monkeypatch, render_succeeds
+    isolated_clip_edits, tmp_path, monkeypatch, render_succeeds, partial
 ):
     config = Config()
     config.temp_dir = str(tmp_path)
@@ -101,7 +103,15 @@ async def test_regeneration_removes_its_download(
         side_effect=None if render_succeeds else RuntimeError("render failed"),
     )
 
-    if render_succeeds:
+    if partial:
+        from src.youtube_source import SourceCoverageError, build_time_map, save_time_map
+
+        save_time_map(source, build_time_map([(8, 12)]))
+        with pytest.raises(SourceCoverageError, match="unchanged"):
+            await service.regenerate_all_clips_for_task("task", None, None, None, "default")
+        service.video_service.create_video_clips.assert_not_awaited()
+        service.clip_repo.create_clip.assert_not_awaited()
+    elif render_succeeds:
         await service.regenerate_all_clips_for_task("task", None, None, None, "default")
     else:
         with pytest.raises(RuntimeError, match="render failed"):
@@ -188,7 +198,9 @@ async def test_editor_preparation_reports_why_the_youtube_download_failed(tmp_pa
 
     @asynccontextmanager
     async def sessions():
-        yield SimpleNamespace(close=AsyncMock())
+        yield SimpleNamespace(
+            close=AsyncMock(), execute=AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: None)),
+        )
 
     monkeypatch.setattr("src.database.AsyncSessionLocal", sessions)
     monkeypatch.setattr("src.services.task_service.TaskService", lambda _: service)
@@ -211,3 +223,32 @@ def test_youtube_download_failure_messages():
     assert "private or no longer available" in message(["ERROR: Private video"])
     assert "rate limiting" in message(["HTTP Error 429: Too Many Requests"])
     assert message([]).endswith("Retry later.")
+
+
+async def test_caption_edit_replaces_partial_cache_and_rejects_incomplete_download(
+    isolated_clip_edits, tmp_path
+):
+    from src.youtube_source import SourceCoverageError, build_time_map, save_time_map
+
+    config = Config()
+    config.temp_dir = str(tmp_path)
+    service = TaskService(db=None, config=config)
+    cached, fresh, clip = (tmp_path / name for name in ("cached.mp4", "fresh.mp4", "clip.mp4"))
+    for path in (cached, fresh, clip):
+        path.touch()
+    for path in (cached, fresh):
+        save_time_map(path, build_time_map([(7, 19)]))
+    service.clip_repo.get_clip_by_id = AsyncMock(return_value={
+        "id": "clip", "task_id": "task", "file_path": str(clip),
+        "start_time": "00:00", "end_time": "00:10", "duration": 10,
+    })
+    service.clip_repo.update_clip = AsyncMock()
+    service.task_repo.get_task_by_id = AsyncMock(return_value={"source_url": SOURCE_URL, "source_type": "youtube"})
+    service.cache_repo.get_cache = AsyncMock(return_value={"video_path": str(cached)})
+    service.video_service.download_video = AsyncMock(return_value=fresh)
+    service.video_service.prepare_source = AsyncMock(return_value=fresh)
+    service._load_task_source_settings = AsyncMock(return_value={})
+    with pytest.raises(SourceCoverageError, match="unchanged"):
+        await service.update_clip_captions("task", "clip", "hello", "bottom", [])
+    service.video_service.download_video.assert_awaited_once()
+    service.clip_repo.update_clip.assert_not_awaited()

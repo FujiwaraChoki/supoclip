@@ -50,7 +50,7 @@ export function VideoDownloadStatus() {
       controller = request;
       try {
         const response = await fetch("/api/service-status/video-downloads", {
-          cache: "no-store",
+          cache: "no-cache",
           signal: request.signal,
         });
         // 502/503/504 and network errors keep the last incident and are retried
@@ -67,7 +67,10 @@ export function VideoDownloadStatus() {
     };
 
     void refresh();
-    const interval = window.setInterval(() => { void refresh(); }, 60_000);
+    const interval = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void refresh();
+    }, 60_000);
     const onVisibilityChange = () => {
       if (document.visibilityState === "visible") void refresh();
     };

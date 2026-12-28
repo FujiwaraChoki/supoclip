@@ -29,6 +29,11 @@ overrides:
   minimatch@>=7 <11.0.1: 11.0.1
   ws@>=8 <8.21.0: 8.21.0
 
+patchedDependencies:
+  distortion-waves@0.1.0:
+    hash: 865254eb0f20b800a6ba17b51bfeb0c474fc38d262db23be829906a8f9a63c06
+    path: patches/distortion-waves@0.1.0.patch
+
 importers:
 
   .:
@@ -69,6 +74,9 @@ importers:
       '@radix-ui/react-switch':
         specifier: ^1.2.6
         version: 1.2.6(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.1.10(react@19.1.10))(react@19.1.10)
+      '@tanstack/react-query':
+        specifier: ^5.108.3
+        version: 5.108.3(@types/react@19.2.14)(react@19.1.10)
       better-auth:
         specifier: 1.7.17
         version: 1.7.17(@prisma/client@6.19.3(prisma@6.19.3(magicast@0.3.5)(typescript@5.9.3))(typescript@5.9.3))(next@15.5.29(@babel/core@7.29.6)(@playwright/test@1.59.1)(@types/node@20.19.39)(react-dom@19.1.10(react@19.1.10))(react@19.1.10))(prisma@6.19.3(magicast@0.3.5)(typescript@5.9.3))(react-dom@19.1.10(react@19.1.10))(react@19.1.10)(vitest@4.1.12)
@@ -78,6 +86,9 @@ importers:
       clsx:
         specifier: ^2.1.1
         version: 2.1.1
+      distortion-waves:
+        specifier: 0.1.0
+        version: 0.1.0(patch_hash=865254eb0f20b800a6ba17b51bfeb0c474fc38d262db23be829906a8f9a63c06)(react-dom@19.1.10(react@19.1.10))(react@19.1.10)
       lucide-react:
         specifier: ^0.532.0
         version: 0.532.0(react@19.1.10)
@@ -2359,6 +2370,18 @@ packages:
   '@tailwindcss/postcss@4.2.4':
     resolution: {integrity: sha512-wgAVj6nUWAolAu8YFvzT2cTBIElWHkjZwFYovF+xsqKsW2ADxM/X2opxj5NsF/qVccAOjRNe8X2IdPzMsWyHTg==}
 
+  '@tanstack/query-core@5.108.3':
+    resolution: {integrity: sha512-Lh8fyLDlHOdZXfUB+G1M5bKxfQ1Y0/mfydFP+pMjFKweAU4OUiC4MyIBTcW7Ck+Iwt6K3/pzvADrJi2Dc1lwuQ==}
+
+  '@tanstack/react-query@5.108.3':
+    resolution: {integrity: sha512-dd9eDuqr6hvoTycO+wwuIgdA10S9gRA5EYsJCByhiATp/Xy0D51XgJUCRYJONgKs3URKApbBfNl8mgAe5wI0+Q==}
+    peerDependencies:
+      '@types/react': ^18 || ^19
+      react: ^18 || ^19
+    peerDependenciesMeta:
+      '@types/react':
+        optional: true
+
   '@testing-library/dom@10.4.1':
     resolution: {integrity: sha512-o4PXJQidqJl82ckFaXUeoAW+XysPLauYI43Abki5hABd853iMhitooc6znOnczgbTYmEP6U6/y1ZyKAIsvMKGg==}
     engines: {node: '>=18'}
@@ -3135,6 +3158,12 @@ packages:
 
   detect-node-es@1.1.0:
     resolution: {integrity: sha512-ypdmJU/TbBby2Dxibuv7ZLW3Bs1QEmM7nHjEANfohJLvE0XVujisn1qPJcZxg+qDucsr+bP6fLD1rPS3AhJ7EQ==}
+
+  distortion-waves@0.1.0:
+    resolution: {integrity: sha512-Y+UgvTq+KtvPOp26piB940ikKKWIf3MOMA8PoaFrSwOskbCDjNSwWW8vo0x6UvB2a9IjNGLBgu+f9+ORm0/sYg==}
+    peerDependencies:
+      react: '>=18.0.0'
+      react-dom: '>=18.0.0'
 
   doctrine@2.1.0:
     resolution: {integrity: sha512-35mSku4ZXK0vfCuHEDAwt55dg2jNajHZ1odvF+8SSr82EsZY4QmXfuWso8oEd8zRhVObSN18aM0CjSdoBX7zIw==}
@@ -6990,6 +7019,15 @@ snapshots:
       postcss: 8.5.32
       tailwindcss: 4.2.4
 
+  '@tanstack/query-core@5.108.3': {}
+
+  '@tanstack/react-query@5.108.3(@types/react@19.2.14)(react@19.1.10)':
+    dependencies:
+      '@tanstack/query-core': 5.108.3
+      react: 19.1.10
+    optionalDependencies:
+      '@types/react': 19.2.14
+
   '@testing-library/dom@10.4.1':
     dependencies:
       '@babel/code-frame': 7.29.7
@@ -7812,6 +7850,11 @@ snapshots:
   detect-libc@2.1.2: {}
 
   detect-node-es@1.1.0: {}
+
+  distortion-waves@0.1.0(patch_hash=865254eb0f20b800a6ba17b51bfeb0c474fc38d262db23be829906a8f9a63c06)(react-dom@19.1.10(react@19.1.10))(react@19.1.10):
+    dependencies:
+      react: 19.1.10
+      react-dom: 19.1.10(react@19.1.10)
 
   doctrine@2.1.0:
     dependencies:

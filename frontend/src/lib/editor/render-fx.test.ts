@@ -5,10 +5,10 @@ import { createCanvas, type Canvas, type SKRSContext2D } from "@napi-rs/canvas";
 import { beforeAll, describe, expect, it } from "vitest";
 import { registerFxFonts } from "@/lib/fx/core/test-utils/napi-host";
 import type { FxCue } from "@/lib/fx/core/types";
-import { DEFAULT_DOC_FX, type DocFx, type EditDocument } from "./document";
+import { DEFAULT_DOC_FX, trimHook, type DocFx, type EditDocument } from "./document";
 import { draft } from "./document.test-fixture";
 import { hookLayout } from "@/lib/fx/core/hook";
-import { drawEditorFrame, drawEditorTextLayer, editorFxScene, formatHookEditorText, fxCaptionBounds, fxCaptionRowShift, textEditorLayout, textLayerBounds } from "./render";
+import { drawEditorFrame, drawEditorTextLayer, editorFxScene, formatHookEditorText, fxCaptionBounds, fxCaptionRowShift, hookDragTransform, textEditorLayout, textLayerBounds } from "./render";
 
 beforeAll(() => {
   registerFxFonts();
@@ -184,6 +184,36 @@ describe("text layers with dynamic edits", () => {
     const late = canvas(1080, 1920);
     drawEditorTextLayer(late.ctx, doc, 1080, 1920, 2.9, undefined, "hook");
     expect(pixel(late.ctx, Math.round(box.x + box.width / 2), Math.round(box.y + 6))[3]).toBeLessThan(255);
+  });
+
+  it("a dragged title starts exactly where it is drawn, and stays there when faces are analysed later", () => {
+    const row = (y: number, h: number) => [0.15, y, 0.7, h, 0.97, 0.36, y + 0.38 * h, 0.64, y + 0.38 * h, 0.5, y + 0.55 * h, 0.4, y + 0.75 * h, 0.6, y + 0.75 * h];
+    const session = (y: number, h: number) => ({ base: "clean" as const, faceTrack: { base: "clean" as const, track:
+      { version: 1 as const, space: "picture" as const, fps: 6, samples: Array.from({ length: 19 }, (_, i) => [i / 6, [row(y, h)]] as [number, number[][]]) } } });
+    const fx = (y: number, h: number) => ({ session: session(y, h), sourceWidth: 1080, sourceHeight: 1920 });
+    const { ctx } = canvas(1080, 1920);
+    const at = (d: EditDocument, hookFx?: ReturnType<typeof fx>) => textLayerBounds(ctx, d, 1080, 1920, 1, "hook", undefined, undefined, hookFx)!;
+    const fresh = withFx({}, { hookTitle: "The big secret", captions: { ...draft.captions, template: "highlighter_swipe", y: 0.62 } });
+    const old = { ...fresh, textTransforms: { hook: { x: 0, y: 0.2, scale: 1 } } };   // saved before anchors
+    const closeUp = fx(-0.05, 0.5);
+    expect(at(fresh, closeUp).y / 1920).toBeGreaterThan(0.3);                  // placed off the face
+    expect(at(old, closeUp).y / 1920).toBeCloseTo(0.31, 3);                    // where it always was
+    for (const doc of [fresh, old]) {
+      const start = at(doc, closeUp), transform = hookDragTransform(doc, 1080, 1920, closeUp);
+      const moved = { ...doc, textTransforms: { hook: { ...transform, y: transform.y + 1 / 1920 } } };
+      for (const later of [closeUp, fx(0.3, 0.6), undefined]) {
+        expect(at(moved, later).y - start.y).toBeCloseTo(1, 6);
+        expect(at(moved, later).width).toBeCloseTo(start.width, 6);
+      }
+    }
+    // Reset: without a transform the title is automatic again.
+    expect(at({ ...fresh, textTransforms: {} }, closeUp)).toEqual(at(fresh, closeUp));
+    // A classic title has one fixed place: its offsets are never tied to one.
+    const classic = { ...draft, hookTitle: "The big secret", textTransforms: { hook: { x: 0, y: 0.1, scale: 1, anchor: { top: 0.5, scale: 1 } } } };
+    expect(hookDragTransform(classic, 1080, 1920)).toEqual({ x: 0, y: 0.1, scale: 1 });
+    // New timing wins over the early end the title was dragged with.
+    const early = { ...fresh, textTransforms: { hook: { x: 0, y: 0.1, scale: 1, anchor: { top: 0.5, scale: 1, end: 2.3 } } } };
+    expect(trimHook(early, "end", 2.8).textTransforms?.hook?.anchor).toEqual({ top: 0.5, scale: 1 });
   });
 
   it("moving, scaling and retyping the hook title follow the card", () => {

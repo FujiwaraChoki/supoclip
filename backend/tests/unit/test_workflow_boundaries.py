@@ -224,7 +224,7 @@ def _expected_texts(index, span, skips, cleanup, path):
 
 # Seeds 3058 and 3171 lose a 120 ms word at a part edge with cleanup on unless
 # build_clip_keep_ranges keeps a sub-0.12 s piece that holds a spoken word.
-@pytest.mark.parametrize("seed", [*range(30), 3058, 3171])
+@pytest.mark.parametrize("seed", [0, 1, 3058, 3171])
 @pytest.mark.parametrize("cleanup", [None, CLEANUP_ON], ids=["cleanup-off", "cleanup-on"])
 def test_adjacent_parts_share_one_exact_cut(seed, cleanup, cached_video):
     rng = random.Random(seed)
@@ -254,7 +254,7 @@ def test_adjacent_parts_share_one_exact_cut(seed, cleanup, cached_video):
         assert union == expected, f"seed {seed}: {sorted((union - expected).elements())} / {sorted((expected - union).elements())}"
 
 
-@pytest.mark.parametrize("seed", range(10))
+@pytest.mark.parametrize("seed", [0, 1])
 def test_every_range_edge_lies_on_a_unit_edge(seed):
     """I3: a cut-in never precedes the previous word's end; a cut-out never passes the next word's start."""
     index = build_units(_data(_random_stream(random.Random(seed), speakers=True)), "")

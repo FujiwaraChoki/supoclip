@@ -185,3 +185,74 @@ def test_refine_without_word_timings_penalises_from_text():
     VideoService._refine_segment_openings([segment], None, "auto")
     assert segment["virality_score"] == 77 - OPENING_HOOK_PENALTY
     assert segment["start_time"] == "01:09"
+
+
+# --- other languages (synthetic fragments) ----------------------------------------------------
+
+
+def _spoken_words(text, start=10.0, pace=0.35):
+    """Words for a transcript that has one earlier sentence, then ``text``, from ``start`` seconds."""
+    words = [{"text": token, "start": 8.0 + position * 0.3, "end": 8.0 + position * 0.3 + 0.25}
+             for position, token in enumerate("Antes disso nada.".split())]
+    for position, token in enumerate(text.split()):
+        begin = start + position * pace
+        words.append({"text": token, "start": begin, "end": begin + pace * 0.8})
+    return words
+
+
+LONG_TAIL = " ".join(["Depois vem uma frase completa que fecha a ideia toda."] * 8)
+
+
+def test_a_conjunction_opening_is_recognised_in_the_transcripts_language():
+    for language, opening in (
+        ("pt", "Mas isso muda tudo o que a gente pensava antes."),
+        ("es", "Pero eso cambia todo lo que pensábamos antes."),
+        ("ro", "Dar asta schimbă tot ce credeam noi înainte."),
+        ("id", "Tapi itu mengubah semua yang kami pikirkan sebelumnya."),
+        ("fr", "Mais cela change tout ce que nous pensions avant."),
+    ):
+        words = _spoken_words(f"{opening} {LONG_TAIL}")
+        end = words[-1]["end"]
+        # Without the language only English and German conjunctions are known.
+        assert review_opening(words, 10.0, end, 15).issue is None
+        review = review_opening(words, 10.0, end, 15, language=language)
+        assert (review.issue, review.penalise, review.start) == ("dangling", True, None), language
+        assert opening_text_issue(opening, language) == "dangling"
+
+
+def test_a_short_conjunction_sentence_is_trimmed_in_the_transcripts_language():
+    words = _spoken_words(f"Mas não foi assim. {LONG_TAIL}")
+    review = review_opening(words, 10.0, words[-1]["end"], 15, language="pt_br")
+    assert review.issue == "dangling"
+    assert review.skipped_text == "Mas não foi assim."
+    assert review.start is not None and review.start > 10
+
+
+def test_a_word_that_is_a_conjunction_in_another_language_is_left_alone():
+    # Portuguese "O" is "the"; Spanish "o" is "or".
+    portuguese = "O mercado mudou muito depressa neste ano inteiro."
+    assert opening_text_issue(portuguese, "pt") is None
+    assert opening_text_issue("O cambiamos el plan entero ahora mismo.", "es") == "dangling"
+    # English and German keep their own words, with or without the language.
+    english = "But the main reason you might want to use it is the ecosystem."
+    assert opening_text_issue(english, "en") == opening_text_issue(english) == "dangling"
+    assert opening_text_issue("Aber der Hauptgrund ist ein ganz anderer gewesen.", "de") == "dangling"
+
+
+def test_refine_reads_the_transcripts_language():
+    opening = "Mas isso muda tudo o que a gente pensava antes."
+    words = _spoken_words(f"{opening} {LONG_TAIL}")
+    rows = [(int(word["start"] * 1000), int(word["end"] * 1000), word["text"]) for word in words]
+    end = f"00:{int(words[-1]['end']):02d}"
+
+    def segment():
+        return {"start_time": "00:10", "end_time": end, "text": opening, "virality_score": 70, "hook_score": 20}
+
+    known = segment()
+    VideoService._refine_segment_openings([known], {**_transcript(rows), "language_code": "pt"}, "auto")
+    assert known["hook_score"] == 20 - OPENING_HOOK_PENALTY
+    assert known["start_time"] == "00:10"
+
+    unknown = segment()
+    VideoService._refine_segment_openings([unknown], _transcript(rows), "auto")
+    assert unknown["hook_score"] == 20

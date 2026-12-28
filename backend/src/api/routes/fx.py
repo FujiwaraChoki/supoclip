@@ -13,8 +13,10 @@ import logging
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from ..conditional import conditional_json_response
 
 from ...auth_headers import resolve_authenticated_user_id
 from ...config import get_config
@@ -54,7 +56,7 @@ async def get_fx_assets(request: Request, db: AsyncSession = Depends(get_db, sco
     except Exception:
         logger.exception("fx_assets_manifest_failed")
         raise HTTPException(status_code=500, detail="Edit assets are unavailable") from None
-    return JSONResponse(manifest, headers={"Cache-Control": MANIFEST_CACHE})
+    return conditional_json_response(request, manifest, cache_control=MANIFEST_CACHE)
 
 
 @router.get("/assets/{filename}")

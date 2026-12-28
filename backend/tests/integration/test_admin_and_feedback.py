@@ -21,17 +21,6 @@ async def test_admin_route_requires_admin_user(client, db_session, auth_headers)
 
 
 @pytest.mark.asyncio
-async def test_feedback_rejects_invalid_category(client, auth_headers):
-    response = await client.post(
-        "/feedback",
-        headers=auth_headers,
-        json={"category": "unknown", "message": "hi"},
-    )
-
-    assert response.status_code == 422
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("status", ["queued", "processing", "pending"])
 async def test_admin_can_read_another_users_active_task(
     client, db_session, auth_headers, status

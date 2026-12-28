@@ -7,6 +7,9 @@
 //
 // Exit codes: 0 ok, 2 bad job file, 3 render error, 4 stdout closed early.
 
+import * as coreSource from "../../../frontend/src/lib/fx/core/index.ts";
+import type { FxClock } from "../../../frontend/src/lib/fx/core/frame.ts";
+export type { FxClock };
 import type { Canvas } from "@napi-rs/canvas";
 import { createCanvas } from "@napi-rs/canvas";
 import { cssFont, type Ctx, DenoFxHost, type PictureOp } from "./host.ts";
@@ -39,12 +42,6 @@ export interface FxCore {
   FX_CORE_VERSION?: string;
 }
 
-export interface FxClock {
-  e: number; // edit seconds
-  o: number; // final seconds
-  frame: number; // final frame index
-}
-
 export interface RenderIO {
   stdin: ByteSource;
   stdout: ByteSink;
@@ -65,9 +62,7 @@ export class RenderError extends Error {
   override name = "RenderError";
 }
 
-export async function loadCore(): Promise<FxCore> {
-  return (await import("./fx-core.js")) as unknown as FxCore;
-}
+export const defaultCore: FxCore = coreSource as unknown as FxCore;
 
 function resetContext(ctx: Ctx, w: number, h: number): void {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -196,7 +191,7 @@ export async function main(args: string[], core?: FxCore): Promise<number> {
   const [command, jobPath] = args;
   if (command === "selftest") {
     try {
-      return (await runSelftest(core ?? (await loadCore()), emitStderr)) ? EXIT_OK : EXIT_RENDER;
+      return (await runSelftest(core ?? defaultCore, emitStderr)) ? EXIT_OK : EXIT_RENDER;
     } catch (error) {
       emitStderr({ ev: "error", message: `selftest: ${(error as Error).stack ?? error}` });
       return EXIT_RENDER;
@@ -216,7 +211,7 @@ export async function main(args: string[], core?: FxCore): Promise<number> {
   }
 
   try {
-    await runRender(job, core ?? (await loadCore()), {
+    await runRender(job, core ?? defaultCore, {
       stdin: Deno.stdin,
       stdout: Deno.stdout,
       emit: emitStderr,
@@ -240,7 +235,7 @@ export async function main(args: string[], core?: FxCore): Promise<number> {
 // ------------------------------------------------------------------------------------------------------- selftest
 // `main.ts selftest`: no stdin. Checks the native canvas, ctx.filter colour maths, font registration, the emoji atlas
 // (when the image ships one), the alpha → matte split, and renders 3 synthetic frames of every cue kind through the
-// real fx-core bundle with the same loop as `render`. One JSON line {"ev":"selftest",...} on stderr; exit 0 when all
+// shared fx-core module with the same loop as `render`. One JSON line {"ev":"selftest",...} on stderr; exit 0 when all
 // checks pass.
 
 const SELFTEST_W = 540;
@@ -637,7 +632,7 @@ export async function runSelftest(core: FxCore, emit: (event: FxEvent) => void):
     if (!alphaOk) ok = false;
   }
 
-  // 5. Three synthetic frames of every cue kind through the bundled core, pass-through decision bypassed so the
+  // 5. Three synthetic frames of every cue kind through the shared core, pass-through decision bypassed so the
   //    full draw path runs, then the same frames through the `render` loop.
   {
     const w = SELFTEST_W;

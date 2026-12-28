@@ -29,6 +29,9 @@ services:
         run_worker(WorkerSettings,max_jobs=n,job_completion_wait=10800,poll_delay=d)
     network_mode: host
     env_file:
+      # Render tuning (CLIP_RENDER_CONCURRENCY, FFMPEG_ENCODE_THREADS, FINAL_VIDEO_PRESET,
+      # FINAL_VIDEO_CRF, FINAL_X264_PARAMS, OPENROUTER_FAST_REASONING) lives in WORKER_ENV_FILE
+      # so new cloud workers inherit the operator's tuned template without compose overrides.
       - path: ${WORKER_ENV_FILE:?Set WORKER_ENV_FILE}
         format: raw
     environment:

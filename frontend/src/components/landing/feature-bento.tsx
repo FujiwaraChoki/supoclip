@@ -180,7 +180,7 @@ function ExportVisual({ labels }: { labels: { shorts: string; tiktok: string; re
             style={{ transitionDelay: `${i * 60}ms` }}
           >
             <div className="flex aspect-[9/16] w-12 items-center justify-center rounded-lg bg-muted">
-              <SocialProviderIcon provider={preset.provider} className="size-5" />
+              <SocialProviderIcon provider={preset.provider} href={null} className="size-5 text-[10px]" />
             </div>
             <span className="text-center text-xs font-medium">{preset.label}</span>
             <span className="font-mono text-[10px] text-muted-foreground">9:16 · H.264</span>

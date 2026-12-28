@@ -37,7 +37,7 @@ const MOMENTS = DEMO_CLIPS.map((clip) => {
 
 // Where a source can come from, fanned out like stickers above the hero headline.
 const SOURCE_STICKERS = [
-  { source: "youtube", className: "bg-[#ff0033] text-white", rotate: "-rotate-12", delay: "0s" },
+  { source: "youtube", className: "bg-white text-black", rotate: "", delay: "0s" },
   { source: "twitch", className: "bg-[#9146ff] text-white", rotate: "rotate-3", delay: "0.6s" },
   { source: "kick", className: "bg-[#53fc18] text-black", rotate: "-rotate-6", delay: "1.2s" },
   { source: "upload", className: "bg-foreground text-background", rotate: "rotate-12", delay: "1.8s" },
@@ -61,6 +61,9 @@ export function SourceStickers({ className }: { className?: string }) {
         >
           {sticker.source === "upload" ? (
             <Upload className="size-5 sm:size-7" aria-label={VIDEO_SOURCE_LABELS.upload} />
+          ) : sticker.source === "youtube" ? (
+            // Too small for the official icon (YouTube brand guidelines), so the name instead.
+            <VideoSourceIcon source="youtube" className="text-[9px] sm:text-[11px]" />
           ) : (
             <VideoSourceIcon source={sticker.source} className="size-5 sm:size-7" />
           )}
@@ -165,7 +168,7 @@ export function HeroStage() {
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src="/clips/source.jpg" alt="" className="size-full object-cover" />
               <span className="absolute bottom-2 left-2 flex items-center gap-1 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white backdrop-blur">
-                <SocialProviderIcon provider="youtube" className="size-3" />
+                <SocialProviderIcon provider="youtube" href={null} />
                 {t("longForm")}
               </span>
             </div>
@@ -291,7 +294,7 @@ export function HeroStage() {
         <div className="w-full max-w-[320px] shrink-0">
           <div className="rounded-2xl border bg-background p-4 shadow-[0_20px_50px_-30px_rgb(28_25_23/0.35)]">
             <div className="flex items-center gap-2 text-[13px] font-medium">
-              <SocialProviderIcon provider="youtube" className="size-4 text-[#ff0033]" />
+              <SocialProviderIcon provider="youtube" labelled />
               <span className="flex-1">{t("youtubeShorts")}</span>
               <span className="flex size-4 items-center justify-center rounded-full bg-foreground text-background">
                 <Check className="size-2.5" strokeWidth={3} />

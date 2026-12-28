@@ -27,6 +27,27 @@
               "caption_y": 0.71,
               "vertical_layout": {
                 "duration": 18.4,
+                "framing": {
+                  "canvas": [
+                    1080,
+                    1920
+                  ],
+                  "gaming_mode": "off",
+                  "output_format": "vertical",
+                  "shots": [
+                    {
+                      "end": 18.4,
+                      "foreground_height": 1920,
+                      "foreground_share": 1.0,
+                      "kind": "speaker",
+                      "reason": "speaker",
+                      "start": 0
+                    }
+                  ],
+                  "tiny_foreground_seconds": 0,
+                  "tiny_seconds_by_reason": {},
+                  "worker_revision": "fixture"
+                },
                 "height": 1080,
                 "kind": "speaker",
                 "mode": "vf",
@@ -114,6 +135,30 @@
           ],
           "kwargs": {}
         }
+      ],
+      "stream_copy": [
+        {
+          "args": [
+            [
+              "ffprobe",
+              "-v",
+              "error",
+              "-select_streams",
+              "v:0",
+              "-count_packets",
+              "-show_entries",
+              "stream=nb_read_packets,avg_frame_rate",
+              "-of",
+              "csv=p=0",
+              "<RENDER>/source.mp4"
+            ]
+          ],
+          "kwargs": {
+            "capture_output": true,
+            "text": true,
+            "timeout": 120
+          }
+        }
       ]
     },
     "layout_report": {
@@ -121,6 +166,27 @@
       "caption_y": 0.71,
       "vertical_layout": {
         "duration": 18.4,
+        "framing": {
+          "canvas": [
+            1080,
+            1920
+          ],
+          "gaming_mode": "off",
+          "output_format": "vertical",
+          "shots": [
+            {
+              "end": 18.4,
+              "foreground_height": 1920,
+              "foreground_share": 1.0,
+              "kind": "speaker",
+              "reason": "speaker",
+              "start": 0
+            }
+          ],
+          "tiny_foreground_seconds": 0,
+          "tiny_seconds_by_reason": {},
+          "worker_revision": "fixture"
+        },
         "height": 1080,
         "kind": "speaker",
         "mode": "vf",
@@ -201,6 +267,61 @@
           ],
           "kwargs": {}
         }
+      ],
+      "stream_copy": [
+        {
+          "args": [
+            [
+              "ffprobe",
+              "-v",
+              "error",
+              "-select_streams",
+              "v:0",
+              "-count_packets",
+              "-show_entries",
+              "stream=nb_read_packets,avg_frame_rate",
+              "-of",
+              "csv=p=0",
+              "<RENDER>/source.mp4"
+            ]
+          ],
+          "kwargs": {
+            "capture_output": true,
+            "text": true,
+            "timeout": 120
+          }
+        },
+        {
+          "args": [
+            [
+              "ffmpeg",
+              "-v",
+              "error",
+              "-nostdin",
+              "-t",
+              "4.500",
+              "-i",
+              "<RENDER>/source.mp4",
+              "-an",
+              "-sn",
+              "-threads",
+              "4",
+              "-filter_complex",
+              "[0:v]fps=8[tprobe];[tprobe]null,fps=4,scale=640:360:flags=bilinear,format=bgr24[title_probe]",
+              "-map",
+              "[title_probe]",
+              "-frames:v",
+              "16",
+              "-f",
+              "rawvideo",
+              "-"
+            ]
+          ],
+          "kwargs": {
+            "capture_output": true,
+            "timeout": 120
+          }
+        }
       ]
     },
     "layout_report": {
@@ -280,6 +401,27 @@
               "caption_y": 0.71,
               "vertical_layout": {
                 "duration": 18.4,
+                "framing": {
+                  "canvas": [
+                    1080,
+                    1920
+                  ],
+                  "gaming_mode": "off",
+                  "output_format": "vertical",
+                  "shots": [
+                    {
+                      "end": 18.4,
+                      "foreground_height": 1920,
+                      "foreground_share": 1.0,
+                      "kind": "speaker",
+                      "reason": "speaker",
+                      "start": 0
+                    }
+                  ],
+                  "tiny_foreground_seconds": 0,
+                  "tiny_seconds_by_reason": {},
+                  "worker_revision": "fixture"
+                },
                 "height": 1080,
                 "kind": "speaker",
                 "mode": "vf",
@@ -406,6 +548,30 @@
           ],
           "kwargs": {}
         }
+      ],
+      "stream_copy": [
+        {
+          "args": [
+            [
+              "ffprobe",
+              "-v",
+              "error",
+              "-select_streams",
+              "v:0",
+              "-count_packets",
+              "-show_entries",
+              "stream=nb_read_packets,avg_frame_rate",
+              "-of",
+              "csv=p=0",
+              "<RENDER>/source.mp4"
+            ]
+          ],
+          "kwargs": {
+            "capture_output": true,
+            "text": true,
+            "timeout": 120
+          }
+        }
       ]
     },
     "layout_report": {
@@ -413,6 +579,27 @@
       "caption_y": 0.71,
       "vertical_layout": {
         "duration": 18.4,
+        "framing": {
+          "canvas": [
+            1080,
+            1920
+          ],
+          "gaming_mode": "off",
+          "output_format": "vertical",
+          "shots": [
+            {
+              "end": 18.4,
+              "foreground_height": 1920,
+              "foreground_share": 1.0,
+              "kind": "speaker",
+              "reason": "speaker",
+              "start": 0
+            }
+          ],
+          "tiny_foreground_seconds": 0,
+          "tiny_seconds_by_reason": {},
+          "worker_revision": "fixture"
+        },
         "height": 1080,
         "kind": "speaker",
         "mode": "vf",
@@ -451,17 +638,39 @@
           ],
           "kwargs": {
             "avoid_band": [
-              0.66,
-              0.78
+              0.7,
+              0.82
             ],
             "caption_layout_report": {
               "caption_y": 0.71,
               "source_caption_band": [
-                0.66,
-                0.78
+                0.7,
+                0.82
               ],
+              "source_captions": "avoid",
               "vertical_layout": {
                 "duration": 18.4,
+                "framing": {
+                  "canvas": [
+                    1080,
+                    1920
+                  ],
+                  "gaming_mode": "off",
+                  "output_format": "vertical",
+                  "shots": [
+                    {
+                      "end": 18.4,
+                      "foreground_height": 1920,
+                      "foreground_share": 1.0,
+                      "kind": "speaker",
+                      "reason": "speaker",
+                      "start": 0
+                    }
+                  ],
+                  "tiny_foreground_seconds": 0,
+                  "tiny_seconds_by_reason": {},
+                  "worker_revision": "fixture"
+                },
                 "height": 1080,
                 "kind": "speaker",
                 "mode": "vf",
@@ -511,30 +720,6 @@
           "kwargs": {
             "report": {}
           }
-        }
-      ],
-      "caption_probe_plan": [
-        {
-          "args": [
-            "<RENDER>/source.mp4",
-            "vertical",
-            [
-              "crop=608:1080:656:0,scale=1080:1920:flags=lanczos,setsar=1",
-              "vf"
-            ]
-          ],
-          "kwargs": {}
-        }
-      ],
-      "detect_rendered_caption_band": [
-        {
-          "args": [
-            "<RENDER>/source.mp4",
-            "crop=608:1080:656:0,scale=1080:1920:flags=lanczos,setsar=1",
-            "vf",
-            18.4
-          ],
-          "kwargs": {}
         }
       ],
       "render_reframed_clip_ffmpeg": [
@@ -588,17 +773,94 @@
           ],
           "kwargs": {}
         }
+      ],
+      "stream_copy": [
+        {
+          "args": [
+            [
+              "ffprobe",
+              "-v",
+              "error",
+              "-select_streams",
+              "v:0",
+              "-count_packets",
+              "-show_entries",
+              "stream=nb_read_packets,avg_frame_rate",
+              "-of",
+              "csv=p=0",
+              "<RENDER>/source.mp4"
+            ]
+          ],
+          "kwargs": {
+            "capture_output": true,
+            "text": true,
+            "timeout": 120
+          }
+        },
+        {
+          "args": [
+            [
+              "ffmpeg",
+              "-v",
+              "error",
+              "-nostdin",
+              "-t",
+              "4.500",
+              "-i",
+              "<RENDER>/source.mp4",
+              "-an",
+              "-sn",
+              "-threads",
+              "4",
+              "-filter_complex",
+              "[0:v]fps=8[tprobe];[tprobe]crop=608:1080:656:0,scale=1080:1920:flags=lanczos,setsar=1,fps=4,scale=360:640:flags=bilinear,format=bgr24[title_probe]",
+              "-map",
+              "[title_probe]",
+              "-frames:v",
+              "16",
+              "-f",
+              "rawvideo",
+              "-"
+            ]
+          ],
+          "kwargs": {
+            "capture_output": true,
+            "timeout": 120
+          }
+        }
       ]
     },
     "layout_report": {
       "broll_applied": true,
       "caption_y": 0.71,
       "source_caption_band": [
-        0.66,
-        0.78
+        0.7,
+        0.82
       ],
+      "source_captions": "avoid",
       "vertical_layout": {
         "duration": 18.4,
+        "framing": {
+          "canvas": [
+            1080,
+            1920
+          ],
+          "gaming_mode": "off",
+          "output_format": "vertical",
+          "shots": [
+            {
+              "end": 18.4,
+              "foreground_height": 1920,
+              "foreground_share": 1.0,
+              "kind": "speaker",
+              "reason": "speaker",
+              "start": 0
+            }
+          ],
+          "tiny_foreground_seconds": 0,
+          "tiny_seconds_by_reason": {},
+          "worker_revision": "fixture"
+        },
         "height": 1080,
         "kind": "speaker",
         "mode": "vf",
@@ -693,6 +955,30 @@
           ],
           "kwargs": {}
         }
+      ],
+      "stream_copy": [
+        {
+          "args": [
+            [
+              "ffprobe",
+              "-v",
+              "error",
+              "-select_streams",
+              "v:0",
+              "-count_packets",
+              "-show_entries",
+              "stream=nb_read_packets,avg_frame_rate",
+              "-of",
+              "csv=p=0",
+              "<RENDER>/source.mp4"
+            ]
+          ],
+          "kwargs": {
+            "capture_output": true,
+            "text": true,
+            "timeout": 120
+          }
+        }
       ]
     },
     "layout_report": {
@@ -700,6 +986,27 @@
       "caption_y": 0.71,
       "vertical_layout": {
         "duration": 18.4,
+        "framing": {
+          "canvas": [
+            1080,
+            1920
+          ],
+          "gaming_mode": "off",
+          "output_format": "vertical",
+          "shots": [
+            {
+              "end": 18.4,
+              "foreground_height": 1920,
+              "foreground_share": 1.0,
+              "kind": "speaker",
+              "reason": "speaker",
+              "start": 0
+            }
+          ],
+          "tiny_foreground_seconds": 0,
+          "tiny_seconds_by_reason": {},
+          "worker_revision": "fixture"
+        },
         "height": 1080,
         "kind": "speaker",
         "mode": "vf",
@@ -742,6 +1049,27 @@
               "caption_y": 0.71,
               "vertical_layout": {
                 "duration": 18.4,
+                "framing": {
+                  "canvas": [
+                    1080,
+                    1920
+                  ],
+                  "gaming_mode": "off",
+                  "output_format": "vertical",
+                  "shots": [
+                    {
+                      "end": 18.4,
+                      "foreground_height": 1920,
+                      "foreground_share": 1.0,
+                      "kind": "speaker",
+                      "reason": "speaker",
+                      "start": 0
+                    }
+                  ],
+                  "tiny_foreground_seconds": 0,
+                  "tiny_seconds_by_reason": {},
+                  "worker_revision": "fixture"
+                },
                 "height": 1080,
                 "kind": "speaker",
                 "mode": "vf",
@@ -861,6 +1189,61 @@
             ]
           }
         }
+      ],
+      "stream_copy": [
+        {
+          "args": [
+            [
+              "ffprobe",
+              "-v",
+              "error",
+              "-select_streams",
+              "v:0",
+              "-count_packets",
+              "-show_entries",
+              "stream=nb_read_packets,avg_frame_rate",
+              "-of",
+              "csv=p=0",
+              "<RENDER>/source.mp4"
+            ]
+          ],
+          "kwargs": {
+            "capture_output": true,
+            "text": true,
+            "timeout": 120
+          }
+        },
+        {
+          "args": [
+            [
+              "ffmpeg",
+              "-v",
+              "error",
+              "-nostdin",
+              "-t",
+              "4.500",
+              "-i",
+              "<RENDER>/source.mp4",
+              "-an",
+              "-sn",
+              "-threads",
+              "4",
+              "-filter_complex",
+              "[0:v]fps=8[tprobe];[tprobe]crop=608:1080:656:0,scale=1080:1920:flags=lanczos,setsar=1,fps=4,scale=360:640:flags=bilinear,format=bgr24[title_probe]",
+              "-map",
+              "[title_probe]",
+              "-frames:v",
+              "16",
+              "-f",
+              "rawvideo",
+              "-"
+            ]
+          ],
+          "kwargs": {
+            "capture_output": true,
+            "timeout": 120
+          }
+        }
       ]
     },
     "layout_report": {
@@ -868,6 +1251,27 @@
       "caption_y": 0.71,
       "vertical_layout": {
         "duration": 18.4,
+        "framing": {
+          "canvas": [
+            1080,
+            1920
+          ],
+          "gaming_mode": "off",
+          "output_format": "vertical",
+          "shots": [
+            {
+              "end": 18.4,
+              "foreground_height": 1920,
+              "foreground_share": 1.0,
+              "kind": "speaker",
+              "reason": "speaker",
+              "start": 0
+            }
+          ],
+          "tiny_foreground_seconds": 0,
+          "tiny_seconds_by_reason": {},
+          "worker_revision": "fixture"
+        },
         "height": 1080,
         "kind": "speaker",
         "mode": "vf",
@@ -913,6 +1317,18 @@
           }
         }
       ],
+      "build_vertical_filter_plan": [
+        {
+          "args": [
+            "<RENDER>/source.mp4",
+            1920,
+            1080,
+            [],
+            []
+          ],
+          "kwargs": {}
+        }
+      ],
       "render_reframed_clip_ffmpeg": [
         {
           "args": [
@@ -926,7 +1342,10 @@
             "speaker_turns": [],
             "speaker_words": [],
             "subtitle_ass_path": "<RENDER>/captions.ass",
-            "vertical_plan": null
+            "vertical_plan": [
+              "crop=608:1080:656:0,scale=1080:1920:flags=lanczos,setsar=1",
+              "vf"
+            ]
           }
         }
       ],
@@ -947,6 +1366,80 @@
             "<RENDER>/source.mp4"
           ],
           "kwargs": {}
+        }
+      ],
+      "stream_copy": [
+        {
+          "args": [
+            [
+              "ffprobe",
+              "-v",
+              "error",
+              "-select_streams",
+              "v:0",
+              "-count_packets",
+              "-show_entries",
+              "stream=nb_read_packets,avg_frame_rate",
+              "-of",
+              "csv=p=0",
+              "<RENDER>/source.mp4"
+            ]
+          ],
+          "kwargs": {
+            "capture_output": true,
+            "text": true,
+            "timeout": 120
+          }
+        },
+        {
+          "args": [
+            [
+              "ffprobe",
+              "-v",
+              "error",
+              "-show_format",
+              "-show_streams",
+              "-of",
+              "json",
+              "<RENDER>/source.mp4"
+            ]
+          ],
+          "kwargs": {
+            "capture_output": true,
+            "text": true,
+            "timeout": 60
+          }
+        },
+        {
+          "args": [
+            [
+              "ffmpeg",
+              "-v",
+              "error",
+              "-nostdin",
+              "-t",
+              "4.500",
+              "-i",
+              "<RENDER>/source.mp4",
+              "-an",
+              "-sn",
+              "-threads",
+              "4",
+              "-filter_complex",
+              "[0:v]fps=8[tprobe];[tprobe]crop=608:1080:656:0,scale=1080:1920:flags=lanczos,setsar=1,fps=4,scale=360:640:flags=bilinear,format=bgr24[title_probe]",
+              "-map",
+              "[title_probe]",
+              "-frames:v",
+              "16",
+              "-f",
+              "rawvideo",
+              "-"
+            ]
+          ],
+          "kwargs": {
+            "capture_output": true,
+            "timeout": 120
+          }
         }
       ]
     },

@@ -5,10 +5,10 @@
 // inside a baseline push). The anchor is the smoothed face centre (anchor "face"), the frame centre (anchor
 // "center"), or (0.5, 0.38) when the cue has no face near t; frame.ts raises the scale to coverScale and clamps the
 // anchor so no picture edge ever shows.
-import { easeInOutSine, progress } from "../easing";
-import { registerPicture, type PictureState } from "../registry";
-import type { PreparedScene } from "../scene";
-import type { CueOf } from "../types";
+import { easeInOutSine, progress } from "../easing.ts";
+import { registerPicture, type PictureState } from "../registry.ts";
+import type { PreparedScene } from "../scene.ts";
+import type { CueOf } from "../types.ts";
 
 /** Where a face-anchored zoom aims when no face is tracked at t: where faces sit in vertical framing. */
 export const NO_FACE_ANCHOR: readonly [number, number] = [0.5, 0.38];

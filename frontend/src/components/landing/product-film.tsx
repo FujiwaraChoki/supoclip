@@ -217,7 +217,7 @@ function CreateScene({ frame }: { frame: Frame }) {
         >
           <div className="flex items-start gap-3 p-4 pb-2">
             <span className="mt-0.5 flex size-11 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">
-              {typed.includes("youtu") ? <VideoSourceIcon source="youtube" className="size-5" aria-hidden /> : <Link2 className="size-5" aria-hidden />}
+              {typed.includes("youtu") ? <VideoSourceIcon source="youtube" href={null} className="size-5 text-[10px]" aria-hidden /> : <Link2 className="size-5" aria-hidden />}
             </span>
             <div data-film="url" className="flex h-11 min-w-0 flex-1 items-center text-base">
               {hasSource ? (
@@ -315,7 +315,7 @@ function TaskScene({ frame }: { frame: Frame }) {
           <h1 className={cn("min-w-0 font-display text-3xl font-bold tracking-tight", !frame.complete && "title-sheen")}>{DEMO_SOURCE.title}</h1>
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-muted-foreground">
             {frame.complete && <StatusBadge status={status} />}
-            <span className="flex items-center gap-1.5"><VideoSourceIcon source="youtube" className="size-3.5" aria-hidden />YouTube</span>
+            <span className="flex items-center gap-1.5"><VideoSourceIcon source="youtube" className="size-3.5" aria-hidden labelled />YouTube</span>
             <span className="flex items-center gap-1.5"><Clock className="size-3.5" />{new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(0, "minute")}</span>
             {frame.complete && <span className="tabular-nums">{t("clipsTotal", { count: 2, duration: formatClipDuration(total) })}</span>}
           </div>
@@ -470,7 +470,7 @@ function PublishSheet({ frame }: { frame: Frame }) {
           <div className="space-y-2">
             <Label>{t("account")}</Label>
             <span className="flex h-9 w-full items-center gap-2 rounded-md border border-input px-3 text-sm shadow-xs">
-              <SocialProviderIcon provider="youtube" />
+              <SocialProviderIcon provider="youtube" labelled />
               <span className="flex-1">YouTube · {tFilm("channel")}</span>
               <ChevronDown className="size-4 opacity-50" />
             </span>

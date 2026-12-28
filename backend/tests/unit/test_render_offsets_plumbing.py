@@ -59,7 +59,7 @@ def render_spies(monkeypatch, tmp_path):
     monkeypatch.setattr(video_utils, "ffprobe_video_size", lambda _path: (1920, 1080))
     monkeypatch.setattr(video_utils, "build_clip_speaker_turns", record("speakers", ([], [])))
     monkeypatch.setattr(video_utils, "build_vertical_filter_plan", lambda *_a, **_k: ("crop", "fill", None))
-    monkeypatch.setattr(video_utils, "detect_burned_caption_band", lambda _path: None)
+    monkeypatch.setattr(video_utils, "_resolve_source_captions", lambda *_a, **_k: (None, "none"))
     monkeypatch.setattr(video_utils, "build_assemblyai_ass_subtitles", record("captions", True))
     monkeypatch.setattr(video_utils, "render_reframed_clip_ffmpeg", render_final)
     return calls
@@ -233,6 +233,9 @@ def test_the_vertical_plan_is_reported_for_the_editor(video_path, tmp_path, rend
         video_path, 19.9, 31.95, tmp_path / "out.mp4", True, None, None, None, "default", "vertical",
         RANGES, "A hook", extend_to_sentence=False, layout_report=report,
     )
+    framing = report["vertical_layout"].pop("framing")
+    assert framing["worker_revision"] and framing["output_format"] == "vertical"
+    assert framing["tiny_foreground_seconds"] == 0
     assert report["vertical_layout"] == {
         "kind": "speaker",
         "video_filter": "crop=606:1080:10:0,scale=1080:1920",
@@ -241,3 +244,37 @@ def test_the_vertical_plan_is_reported_for_the_editor(video_path, tmp_path, rend
         "height": 1080,
         "duration": 12.0,
     }
+
+
+@pytest.mark.parametrize("applied", [True, False])
+async def test_single_and_batch_save_the_same_clip_metadata(video_path, tmp_path, monkeypatch, applied):
+    placements = [{"start": 0.1, "duration": 0.5}]
+
+    async def plan(*args, **kwargs):
+        return placements
+
+    async def overlays(_placements):
+        return []
+
+    def render(*args, layout_report, **kwargs):
+        args[3].touch()
+        layout_report.update(caption_y=0, broll_applied=applied)
+        return True
+
+    monkeypatch.setattr(VideoService, "plan_broll", staticmethod(plan))
+    monkeypatch.setattr(video_service, "broll_overlays_for", overlays)
+    monkeypatch.setattr(video_service, "create_optimized_clip", render)
+    monkeypatch.setattr(video_utils, "create_optimized_clip", render)
+    segment = _planned_segment(broll=placements, hook_score=7)
+    single = await VideoService.create_single_clip(video_path, segment, 0, tmp_path, include_broll=True)
+    batch, = video_utils.create_clips_from_segments(video_path, [segment], tmp_path)
+
+    def metadata(info):
+        path = (tmp_path / info["filename"]).with_suffix(".source_map.json")
+        return json.loads(path.read_text())
+
+    assert metadata(single) == metadata(batch)
+    assert metadata(single).get("broll", []) == (placements if applied else [])
+    assert metadata(single)["caption_settings"] == {"position_y": 0, "position_is_center": True}
+    assert single["filename"] != batch["filename"]
+    assert single == {**batch, "filename": single["filename"], "path": single["path"]}

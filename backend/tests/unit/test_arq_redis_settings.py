@@ -5,6 +5,7 @@ start with arq's one-second default; arq re-raised it and the worker exited.
 """
 
 import asyncio
+from unittest.mock import AsyncMock
 
 import pytest
 from arq import create_pool
@@ -27,22 +28,12 @@ def _all_settings():
     }
 
 
-@pytest.mark.parametrize("name", ["video worker", "cron worker", "ai worker", "enqueue"])
-def test_every_arq_process_waits_and_retries_when_opening_a_connection(name):
-    settings = _all_settings()[name]
-    assert settings.conn_timeout >= 10
-    assert settings.conn_retries >= 3
-    assert settings.retry_on_timeout is True
-    assert settings.retry is not None
-    assert settings.retry._retries >= 3
-
-
-@pytest.mark.parametrize("name", ["video worker", "cron worker", "ai worker", "enqueue"])
-def test_every_arq_process_reconnects_when_redis_closes_the_connection(name):
-    """redis-py re-raises any error not in retry_on_error, so without
-    ConnectionError there a Redis restart ends the worker."""
-    settings = _all_settings()[name]
-    assert RedisConnectionError in (settings.retry_on_error or [])
+@pytest.fixture
+def retry_delays(monkeypatch):
+    # Keep the socket failures and retry policy real, skip only the backoff waits.
+    delays = AsyncMock()
+    monkeypatch.setattr("redis.asyncio.retry.sleep", delays)
+    return delays
 
 
 def test_connect_timeout_and_retries_come_from_the_environment(monkeypatch):
@@ -63,7 +54,7 @@ def test_connect_timeout_and_retries_come_from_the_environment(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_slow_connect_on_a_running_worker_is_retried_not_raised(monkeypatch):
+async def test_a_slow_connect_on_a_running_worker_is_retried_not_raised(monkeypatch, retry_delays):
     """The production crash: the first command of a job opens a new connection
     and that connect times out once. It must be retried, not surface."""
     settings = WorkerSettings.redis_settings
@@ -86,12 +77,13 @@ async def test_a_slow_connect_on_a_running_worker_is_retried_not_raised(monkeypa
             pipe.delete("arq-conn-timeout-probe")
             await pipe.execute()
         assert attempts == 2
+        retry_delays.assert_awaited_once_with(1)
     finally:
         await pool.aclose()
 
 
 @pytest.mark.asyncio
-async def test_a_connection_closed_by_redis_is_retried_not_raised(monkeypatch):
+async def test_closed_connections_are_retried_and_logged(monkeypatch, caplog, retry_delays):
     """When Redis restarts, the next command on a pooled connection fails with
     'Connection closed by server.' It must reconnect and retry, not surface."""
     settings = WorkerSettings.redis_settings
@@ -111,7 +103,13 @@ async def test_a_connection_closed_by_redis_is_retried_not_raised(monkeypatch):
 
         monkeypatch.setattr(Connection, "read_response", closed_once)
         close_next = True
-        assert await pool.ping() is True
+        with caplog.at_level("WARNING", logger="src.workers.redis_settings"):
+            assert await pool.ping() is True
+        messages = [r.getMessage() for r in caplog.records if r.name == "src.workers.redis_settings"]
+        assert len(messages) == 1
+        assert "Connection closed by server." in messages[0]
+        assert "retry 1 of" in messages[0]
+
         close_next = True
         async with pool.pipeline(transaction=True) as pipe:
             pipe.incr("arq-conn-closed-probe")
@@ -120,15 +118,6 @@ async def test_a_connection_closed_by_redis_is_retried_not_raised(monkeypatch):
         assert closes == 2
     finally:
         await pool.aclose()
-
-
-def test_arq_defaults_would_have_raised():
-    """Guard the premise: arq's own defaults don't retry a timed-out connect."""
-    from arq.connections import RedisSettings
-
-    default = RedisSettings()
-    assert default.conn_timeout == 1
-    assert default.retry_on_timeout is False and default.retry is None
 
 
 class _BlackholeProxy:
@@ -201,15 +190,22 @@ async def _run_startup(name, pool, monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name", ["video worker", "cron worker", "ai worker", "enqueue"])
-async def test_every_arq_process_bounds_reads_and_keeps_connections_alive(name, monkeypatch):
+async def test_every_arq_process_retries_and_bounds_socket_operations(name, monkeypatch):
     """A connection that dies silently must not hang the worker's poll."""
     from src.workers.job_queue import JobQueue
+
+    settings = _all_settings()[name]
+    assert settings.conn_timeout >= 10
+    assert settings.conn_retries >= 3
+    assert settings.retry_on_timeout is True
+    assert settings.retry._retries >= 3
+    assert RedisConnectionError in settings.retry_on_error
 
     if name == "enqueue":
         monkeypatch.setattr(JobQueue, "_pool", None)
         pool = await JobQueue.get_pool()
     else:
-        pool = await create_pool(_all_settings()[name])
+        pool = await create_pool(settings)
         await _run_startup(name, pool, monkeypatch)
     try:
         kwargs = pool.connection_pool.connection_kwargs
@@ -235,13 +231,13 @@ def test_socket_timeout_comes_from_the_environment(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_silently_dead_connection_times_out_and_reconnects():
+async def test_a_silently_dead_connection_times_out_and_reconnects(retry_delays):
     """Redis restarted behind a proxy: the pooled connection stays open but
     nothing comes back. The worker's next poll must give up and reconnect
     instead of waiting until the OS drops the socket."""
     config = _config()
     proxy = _BlackholeProxy(config.redis_port)
-    proxied = _config(redis_host="127.0.0.1", redis_port=await proxy.start(), redis_socket_timeout_seconds=1)
+    proxied = _config(redis_host="127.0.0.1", redis_port=await proxy.start(), redis_socket_timeout_seconds=0.2)
     pool = await create_pool(arq_redis_settings(proxied))
     try:
         await use_socket_options(pool, proxied)
@@ -253,32 +249,6 @@ async def test_a_silently_dead_connection_times_out_and_reconnects():
         await pool.delete("arq-dead-conn-probe")
         await pool.aclose()
         await proxy.close()
-
-
-@pytest.mark.asyncio
-async def test_each_reconnect_is_logged(monkeypatch, caplog):
-    """An outage the worker rides out must still show up in its logs."""
-    pool = await create_pool(WorkerSettings.redis_settings)
-    try:
-        real_read = Connection.read_response
-        close_next = True
-
-        async def closed_once(self, *args, **kwargs):
-            nonlocal close_next
-            if close_next:
-                close_next = False
-                raise RedisConnectionError("Connection closed by server.")
-            return await real_read(self, *args, **kwargs)
-
-        monkeypatch.setattr(Connection, "read_response", closed_once)
-        with caplog.at_level("WARNING", logger="src.workers.redis_settings"):
-            assert await pool.ping() is True
-        messages = [r.getMessage() for r in caplog.records if r.name == "src.workers.redis_settings"]
-        assert len(messages) == 1
-        assert "Connection closed by server." in messages[0]
-        assert "retry 1 of" in messages[0]
-    finally:
-        await pool.aclose()
 
 
 def _interrupt_transactions(monkeypatch, *, after_exec: bool):
@@ -374,14 +344,14 @@ def test_the_api_enqueue_pool_has_a_request_sized_budget():
 
 
 @pytest.mark.asyncio
-async def test_an_api_command_fails_within_seconds_once_redis_is_gone(monkeypatch):
+async def test_api_stops_retrying_when_redis_is_gone(monkeypatch, retry_delays):
     """Redis goes away behind the API's pooled connection: the next enqueue
     errors out quickly instead of hanging the request."""
     from src.workers.job_queue import JobQueue
 
     config = _config()
     proxy = _BlackholeProxy(config.redis_port)
-    proxied = _config(redis_host="127.0.0.1", redis_port=await proxy.start(), redis_socket_timeout_seconds=1)
+    proxied = _config(redis_host="127.0.0.1", redis_port=await proxy.start(), redis_socket_timeout_seconds=0.2)
     monkeypatch.setattr("src.workers.job_queue.get_config", lambda: proxied)
     monkeypatch.setattr(JobQueue, "_pool", None)
     monkeypatch.setattr(JobQueue, "serving_requests", True)
@@ -390,10 +360,10 @@ async def test_an_api_command_fails_within_seconds_once_redis_is_gone(monkeypatc
         await pool.ping()
         proxy.go_silent()
         await proxy.close()  # reconnects are now refused
-        started = asyncio.get_running_loop().time()
-        with pytest.raises((RedisConnectionError, asyncio.TimeoutError, OSError)):
-            await asyncio.wait_for(pool.zrangebyscore("arq-api-budget-probe", 0, 1), 20)
-        assert asyncio.get_running_loop().time() - started < 6
+        async with asyncio.timeout(5):
+            with pytest.raises(RedisConnectionError):
+                await pool.zrangebyscore("arq-api-budget-probe", 0, 1)
+        assert [call.args[0] for call in retry_delays.await_args_list] == [1, 1]
     finally:
         await pool.aclose()
         monkeypatch.setattr(JobQueue, "_pool", None)
@@ -403,7 +373,6 @@ async def test_an_api_command_fails_within_seconds_once_redis_is_gone(monkeypatc
 async def test_the_api_builds_its_queue_pool_with_the_request_budget(monkeypatch):
     import contextlib
     from types import SimpleNamespace
-    from unittest.mock import AsyncMock
 
     import src.main as main
     from src.config import Config, set_config_override

@@ -1,8 +1,8 @@
 {
-  "title": "SupoClip – 开源 AI 视频切片工具",
+  "title": "SupoClip – 把长视频快速剪成带字幕的竖屏短视频",
   "titleTemplate": "%s | SupoClip",
-  "description": "用开源 AI 切片、传播潜力评分和人脸居中的竖屏裁剪，把长视频变成带字幕的短视频。",
-  "openGraphDescription": "用开源 AI 切片，把长视频变成带字幕的短视频。",
-  "twitterDescription": "开源 AI 切片、传播潜力评分、字幕，以及人脸居中的竖屏裁剪。",
+  "description": "粘贴 YouTube、Twitch 或 Kick 链接，或直接上传视频。SupoClip 自动识别精彩片段，按说话人裁成 9:16 竖屏，加上逐词字幕，全程无水印。首个短片免费体验。",
+  "openGraphDescription": "把 YouTube 长视频、Twitch/Kick 直播回放和本地录像剪成带逐词字幕的 9:16 竖屏短片，全程无水印。首个短片免费，也可通过 Docker 自托管。",
+  "twitterDescription": "把长视频剪成带字幕的 9:16 Shorts 和 TikTok 短片，无水印。首个短片免费，支持 Docker 自托管。",
   "category": "视频软件"
 }

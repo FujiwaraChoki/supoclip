@@ -122,6 +122,7 @@
     "shareability": "分享性"
   },
   "openInEditor": "在编辑器中打开",
+  "editHint": "构图或剪切点不合适？打开编辑器重新构图、修剪或修改字幕，然后保存片段。",
   "steps": {
     "fetching": "获取视频",
     "transcribing": "转录中",
@@ -306,5 +307,48 @@
     "approxTiming": "该视频没有逐字时间，字幕和效果使用近似时间。",
     "simplified": "此片段的部分效果已简化。"
   },
-  "sourceRange": "片段 {start}–{end}"
+  "sourceRange": "片段 {start}–{end}",
+  "liveFrom": "来自 {channel} 的直播",
+  "liveSource": "直播剪辑",
+  "liveSession": {
+    "title": "正在直播剪辑 {channel}",
+    "titleStopped": "已直播剪辑 {channel}",
+    "nextPart": "下一部分约在 {time}",
+    "nextPartSoon": "下一部分马上就到",
+    "part": "第 {number} 部分",
+    "thisStream": "这场直播",
+    "stopReason": {
+      "user": "已由你停止",
+      "ended": "直播已结束",
+      "minutes": "本月分钟数已用完",
+      "max_hours": "已达 12 小时上限",
+      "plan": "需要 Creator",
+      "errors": "无法访问直播",
+      "error": "下一部分无法开始",
+      "disabled": "已暂停"
+    },
+    "stop": "停止",
+    "stopped": "直播剪辑已停止",
+    "stopFailed": "无法停止直播剪辑，请重试。",
+    "partsLabel": "这场直播的各部分",
+    "partsSoFar": "目前的部分：",
+    "recording": {
+      "title": "正在把整个视频分成 {total} 段剪辑",
+      "titleDone": "已把整个视频分成 {total} 段剪辑",
+      "progress": "已开始 {created}/{total} 段",
+      "parts": "分段：",
+      "partsLabel": "这个视频的分段",
+      "stop": "停止添加分段",
+      "stopped": "不会再添加新的分段",
+      "stopReason": {
+        "complete": "所有分段都已开始",
+        "user": "已由你停止",
+        "minutes": "本月分钟数已用完",
+        "plan": "需要 Creator",
+        "errors": "无法访问视频",
+        "error": "下一段无法开始",
+        "disabled": "已暂停"
+      }
+    }
+  }
 }

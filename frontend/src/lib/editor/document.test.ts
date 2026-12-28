@@ -1,11 +1,19 @@
 import { describe, expect, it } from "vitest";
 import {
+  activeWordIdAt,
   activeWordIndex,
+  beyondFootage,
+  captionAt,
   captionGroups,
+  captionPhraseAt,
   editDuration,
   frameRect,
+  framingRoom,
+  locate,
+  manualFraming,
   mappedWords,
   outputSize,
+  outputTime,
   replaceWords,
   replaceCaptionGroup,
   captionKey,
@@ -13,6 +21,8 @@ import {
   setCaptionVisualSize,
   renderSegments,
   splitSegment,
+  trimSegment,
+  usesGeneratedLayout,
 } from "./document";
 import { draft } from "./document.test-fixture";
 
@@ -122,6 +132,17 @@ describe("non-destructive edits", () => {
       end: 1.5,
     });
   });
+  it("edits Chinese captions word by word without spaces between them", () => {
+    const words = ["今天", "很", "好。", "OK", "走", "吧"].map((text, i) => ({ id: `z${i}`, start: i, end: i + 0.8, text, highlight: i === 1 }));
+    expect(replaceWords(words, "今天很好。OK 走吧", 6)).toEqual(words);
+    expect(replaceWords(words, "今天 很 好。 OK 走 吧", 6)).toEqual(words);
+    const next = replaceWords(words, "今天很冷。OK 走吧", 6);
+    expect(next.map((w) => w.text)).toEqual(["今天", "很", "冷。", "OK", "走", "吧"]);
+    expect(next.filter((w) => w.text !== "冷。")).toEqual(words.filter((w) => w.text !== "好。"));
+    expect(next[2]).toMatchObject({ start: 2, end: 2.8 });
+    const doc = { ...draft, words, segments: [{ id: "s", start: 0, end: 6 }] };
+    expect(replaceCaptionGroup(doc, words.map((w) => w.id), "今天很好。OK 走吧", 6)).toBe(doc);
+  });
   it("positions crop anchors and preserves original dimensions", () => {
     expect(
       frameRect({ ...draft.framing, x: 0 }, 1920, 1080, 1080, 1920).x,
@@ -143,4 +164,102 @@ describe("non-destructive edits", () => {
     expect(activeWordIndex(group, 1)).toBe(1);
     expect(activeWordIndex(group, 2.4)).toBe(2);
   });
+  it("finds active words, captions, and segment locations accurately across sorted and overlapping timings", () => {
+    const manyWords = Array.from({ length: 120 }, (_, i) => ({
+      id: `w${i}`,
+      start: i * 0.5,
+      end: i * 0.5 + 0.4,
+      text: `word${i}`,
+      highlight: false,
+    }));
+    const longDoc = {
+      ...draft,
+      segments: [
+        { id: "s1", start: 0, end: 25 },
+        { id: "s2", start: 30, end: 60 },
+      ],
+      words: manyWords,
+    };
+    expect(activeWordIdAt(longDoc, 0.1)).toBe("w0");
+    expect(activeWordIdAt(longDoc, 0.45)).toBeNull();
+    expect(activeWordIdAt(longDoc, 30.2)).toBe("w60");
+    expect(captionAt(longDoc, 25.1)?.map((w) => w.id)).toContain("w60");
+    expect(locate(longDoc, 25.2)).toEqual({ index: 1, source: 30.2 });
+    expect(outputTime(longDoc, 1, 30.2)).toBeCloseTo(25.2, 5);
+
+    const overlapping = {
+      ...draft,
+      words: [
+        { id: "a", start: 0, end: 2.0, text: "long", highlight: false },
+        { id: "b", start: 0.5, end: 1.0, text: "inner", highlight: false },
+      ],
+    };
+    expect(activeWordIdAt(overlapping, 0.7)).toBe("a");
+    expect(captionAt(overlapping, 0.7)?.[0].id).toBe("a");
+  });
+});
+
+describe("framing a generated clip by hand", () => {
+  // A landscape source whose generated 9:16 layout is kept beside it, as a clip opens in the studio.
+  const asset = { hasLayout: true, width: 1920, height: 1080 };
+  const generated = { ...draft, framing: { ...draft.framing, fit: "auto" as const } };
+
+  it("knows when the clip still plays its generated layout", () => {
+    expect(usesGeneratedLayout(generated, asset)).toBe(true);
+    expect(usesGeneratedLayout(generated, { hasLayout: false })).toBe(false);
+    expect(usesGeneratedLayout({ framing: { ...generated.framing, aspect: "square" } }, asset)).toBe(false);
+    expect(usesGeneratedLayout(draft, asset)).toBe(false);
+  });
+
+  it("finds no room to move the generated layout until it is zoomed", () => {
+    // The layout is already the size of the frame: x and y change nothing, so the studio must not offer them.
+    expect(framingRoom(generated, asset)).toEqual({ x: false, y: false });
+    expect(framingRoom({ framing: { ...generated.framing, zoom: 1.2 } }, asset)).toEqual({ x: true, y: true });
+  });
+
+  it("gives the whole source back, with room to drag sideways, when the framing is taken over", () => {
+    const manual = { framing: manualFraming({ ...generated.framing, zoom: 1.4, x: 0.1, y: 0.9 }) };
+    expect(manual.framing).toEqual({ aspect: "vertical", fit: "cover", zoom: 1, x: 0.5, y: 0.5 });
+    expect(usesGeneratedLayout(manual, asset)).toBe(false);
+    // A landscape video filling a vertical frame overflows left and right only.
+    expect(framingRoom(manual, asset)).toEqual({ x: true, y: false });
+    // Fitted whole, it has bars above and below and nothing to move until zoomed.
+    expect(framingRoom({ framing: { ...manual.framing, fit: "contain" } }, asset)).toEqual({ x: false, y: true });
+    expect(framingRoom({ framing: { ...manual.framing, fit: "contain", zoom: 1.5 } }, asset)).toEqual({ x: true, y: true });
+  });
+});
+
+describe("cut boundaries and the clip's own footage", () => {
+  it("names the end of the footage a requested cut lies beyond", () => {
+    expect(beyondFootage(-2, 30)).toBe("start");
+    expect(beyondFootage(33, 30)).toBe("end");
+    // Inside, at the ends, and within rounding of them: nothing to report.
+    for (const value of [0, 12.5, 30, 30.004, -0.004]) expect(beyondFootage(value, 30)).toBeNull();
+    expect(beyondFootage(Number.NaN, 30)).toBeNull();
+    // A drag reports only a clear pull past the end.
+    expect(beyondFootage(30.15, 30, 0.2)).toBeNull();
+    expect(beyondFootage(30.25, 30, 0.2)).toBe("end");
+  });
+
+  it("keeps a cut inside the footage however far it is asked to go", () => {
+    const doc = { ...draft, segments: [{ id: "s", start: 4, end: 20 }] };
+    expect(trimSegment(doc, "s", "end", 33, 30).segments[0]).toEqual({ id: "s", start: 4, end: 30 });
+    expect(trimSegment(doc, "s", "start", -2, 30).segments[0]).toEqual({ id: "s", start: 0, end: 20 });
+  });
+});
+
+it("clears the preview through a pause while preserving the editable caption and its placement", () => {
+  const doc = {
+    ...draft,
+    segments: [{ id: "s", start: 0, end: 12 }],
+    words: draft.words.map((w, i) => i ? { ...w, start: w.start + 8, end: w.end + 8 } : w),
+  };
+  const first = captionAt(doc, 0.1)!;
+  const last = captionAt(doc, 9)!;
+  expect(captionAt(doc, 0.5)).toBeUndefined();
+  expect(captionAt(doc, 8.99)).toBeUndefined();
+  expect(captionKey(doc, first)).toBe(captionKey(doc, last));
+  expect(captionPhraseAt(first, 0.1)).toEqual(doc.words.slice(0, 1));
+  expect(captionPhraseAt(last, 9)).toEqual(doc.words.slice(1));
+  expect(captionPhraseAt(draft.words, 1.1)).toBe(draft.words);
 });

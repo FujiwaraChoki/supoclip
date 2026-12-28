@@ -10,12 +10,12 @@ from typing import Any, Callable, Dict, Iterable, List, Optional
 import subprocess
 import tempfile
 import threading
-import unicodedata
 import uuid
 
 from .caption_templates import get_template
-from .workflows.language import is_no_space
-from .media.ffmpeg import audio_fade_out_filter, ffmpeg_escape_filter_path, ffprobe_video_size
+from .word_spacing import split_words
+from .workflows.language import is_no_space_char
+from .media.ffmpeg import audio_edge_fades, ffprobe_video_size, subtitles_filter_fragment
 from .media.source_limits import FPS_EPSILON, MAX_OUTPUT_FPS, probe_video_geometry
 from .video_utils import (
     ass_fonts_dir,
@@ -108,30 +108,6 @@ def _encode_args(audio_bitrate: str = "256k") -> list[str]:
     ]
 
 
-def _ass_timestamp(seconds: float) -> str:
-    seconds = max(0.0, seconds)
-    hours = int(seconds // 3600)
-    minutes = int((seconds % 3600) // 60)
-    secs = seconds - (hours * 3600) - (minutes * 60)
-    return f"{hours}:{minutes:02d}:{secs:05.2f}"
-
-
-def _ass_color(hex_color: str) -> str:
-    value = (hex_color or "#FFFFFF").strip().lstrip("#")
-    if len(value) != 6:
-        value = "FFFFFF"
-    red, green, blue = value[0:2], value[2:4], value[4:6]
-    return f"&H00{blue}{green}{red}&"
-
-
-def _escape_ass_text(value: str) -> str:
-    return value.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
-
-
-def _escape_filter_path(path: Path) -> str:
-    return ffmpeg_escape_filter_path(path)
-
-
 def trim_clip_file(
     input_path: Path, output_dir: Path, start_offset: float, end_offset: float
 ) -> Path:
@@ -154,7 +130,7 @@ def trim_clip_file(
             f"{end - start:.3f}",
             # The new end is wherever the user cut; fade it so it cannot click.
             "-af",
-            audio_fade_out_filter(end - start),
+            audio_edge_fades(end - start),
             *_encode_args(),
             str(output_path),
         ]
@@ -180,7 +156,7 @@ def split_clip_file(
             "-t",
             f"{split_at:.3f}",
             "-af",
-            audio_fade_out_filter(split_at),
+            audio_edge_fades(split_at),
             *_encode_args(),
             str(first_path),
         ]
@@ -196,7 +172,7 @@ def split_clip_file(
             "-t",
             f"{duration - split_at:.3f}",
             "-af",
-            audio_fade_out_filter(duration - split_at),
+            audio_edge_fades(duration - split_at),
             *_encode_args(),
             str(second_path),
         ]
@@ -300,6 +276,7 @@ def overlay_custom_captions(
         font_color=font_color,
         caption_template=caption_template,
         caption_words=caption_words,
+        follow_speech=True,
         position_y_override=position_y,
         highlight_words=highlight_words,
     ):
@@ -310,9 +287,7 @@ def overlay_custom_captions(
             font_family or get_template(caption_template)["font_family"]
         )
         fonts_dir = ass_fonts_dir(effective_font_family)
-        subtitle_filter = f"subtitles=filename={_escape_filter_path(ass_path)}"
-        if fonts_dir:
-            subtitle_filter += f":fontsdir={_escape_filter_path(fonts_dir)}"
+        subtitle_filter = subtitles_filter_fragment(ass_path, fonts_dir)
         _run(
             [
                 "ffmpeg",
@@ -336,23 +311,17 @@ def caption_tokens(text: str, timed_words: List[Dict[str, Any]]) -> List[str]:
 
     Chinese, Japanese and Thai clips store text without spaces, which would
     otherwise read as a single word held for the whole clip. Unedited text gets
-    the transcript's own words back; edited text is split by character.
+    the transcript's own words back; edited text is split by character, and a
+    word in another script between them stays whole.
     """
     tokens = text.split()
-    if not is_no_space(None, "".join(tokens)):
+    if not any(is_no_space_char(char) for char in text):
         return tokens
     spoken = [str(word.get("text", "")).strip() for word in timed_words]
     spoken = [word for word in spoken if word]
     if "".join(spoken) == "".join(tokens):
         return spoken
-    characters: List[str] = []
-    for character in "".join(tokens):
-        # Combining marks (Thai vowels and tones) stay on their base character.
-        if characters and unicodedata.category(character).startswith("M"):
-            characters[-1] += character
-        else:
-            characters.append(character)
-    return characters
+    return split_words(text)
 
 
 def _caption_words_with_timings(
@@ -361,6 +330,8 @@ def _caption_words_with_timings(
     duration: float,
 ) -> List[Dict[str, Any]]:
     """Apply edited text to source timings, or evenly split when none exist."""
+    if not words:
+        return []
     if timed_words:
         source_count = len(timed_words)
         edited_count = len(words)

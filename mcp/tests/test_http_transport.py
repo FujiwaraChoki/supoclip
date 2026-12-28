@@ -249,7 +249,7 @@ def test_real_clients_list_tools_over_both_transports(settings, monkeypatch):
         async with transport as streams:
             async with ClientSession(streams[0], streams[1]) as session:
                 await session.initialize()
-                return {tool.name for tool in (await session.list_tools()).tools}
+                return {tool.name: tool.annotations for tool in (await session.list_tools()).tools}
 
     async def run():
         async with httpx.AsyncClient(headers=headers) as http:
@@ -266,6 +266,11 @@ def test_real_clients_list_tools_over_both_transports(settings, monkeypatch):
         uv.should_exit = True
         thread.join(timeout=10)
 
-    assert "supoclip_create_clip_task" in streamable
+    assert streamable["supoclip_list_tasks"].readOnlyHint
+    assert not streamable["supoclip_create_clip_task"].readOnlyHint
+    assert not streamable["supoclip_create_clip_task"].idempotentHint
+    for name in ("supoclip_cancel_task", "supoclip_delete_task"):
+        assert streamable[name].destructiveHint
+        assert streamable[name].idempotentHint
     assert streamable == legacy == redirected
     assert refused.status_code == 401

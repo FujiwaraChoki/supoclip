@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from src.transcription_profile import transcription_profile
 from src.ai import TranscriptAnalysis, TranscriptSegment, ViralityAnalysis
 from src.services import video_service as video_service_module
 from src.services.video_service import VideoService
@@ -83,7 +84,7 @@ def _legacy_environment(monkeypatch, tmp_path, *, analysis=None, max_clips=10):
     source = tmp_path / "source.mp4"
     source.touch()
     source.with_suffix(".transcript_cache.json").write_text(
-        json.dumps({"version": 2, "words": WORDS, "utterances": []}), encoding="utf-8"
+        json.dumps({"version": 2, "transcription_profile": transcription_profile(None), "words": WORDS, "utterances": []}), encoding="utf-8"
     )
     config = SimpleNamespace(max_video_duration=5400, clip_duration=30, max_clips=max_clips, fast_mode_max_clips=4)
     monkeypatch.setattr(video_service_module, "get_config", lambda: config)
@@ -94,7 +95,7 @@ def _legacy_environment(monkeypatch, tmp_path, *, analysis=None, max_clips=10):
     monkeypatch.setattr(VideoService, "_drop_static_segments", staticmethod(lambda _path, segments: segments))
     calls = []
 
-    async def fake_analyze(transcript, clip_signals=None, performance_context=None, clip_length="auto"):
+    async def fake_analyze(transcript, clip_signals=None, performance_context=None, clip_length="auto", *, source_duration=None, spoken_words=None):
         calls.append({"transcript": transcript, "performance_context": performance_context, "clip_length": clip_length})
         return analysis or _analysis_object()
 
@@ -163,6 +164,23 @@ async def test_highlights_from_cached_analysis_match_the_golden_output(monkeypat
         "summary": "Cached summary", "key_topics": ["cached"], "most_relevant_segments": GOLDEN_CACHED_SEGMENTS,
     }
     assert "workflow_plan" not in result
+
+
+@pytest.mark.asyncio
+async def test_cached_highlight_uses_the_spoken_words_for_a_translated_title(monkeypatch, tmp_path):
+    source, calls = _legacy_environment(monkeypatch, tmp_path)
+    words = _words(("Ми", 20.1, 20.5), ("виграли", 20.6, 21.0), ("гру!", 21.1, 21.5))
+    source.with_suffix(".transcript_cache.json").write_text(
+        json.dumps({"version": 2, "transcription_profile": transcription_profile(None), "words": words, "utterances": []}),
+        encoding="utf-8",
+    )
+    cached = {**CACHED_SEGMENTS[0], "text": "Ми виграли гру!", "hook_title": "How we won", "opening_reviewed": True}
+    result = await VideoService.process_video_complete(
+        "upload://source.mp4", "video_url", cached_transcript="Ми виграли гру!",
+        cached_analysis_json=json.dumps({"most_relevant_segments": [cached]}),
+    )
+    assert calls == []
+    assert result["segments_to_render"][0]["hook_title"] == "Ми виграли гру!"
 
 
 @pytest.mark.asyncio
@@ -321,6 +339,22 @@ async def test_cached_plan_for_the_same_words_skips_the_planner(monkeypatch, tmp
 
 
 @pytest.mark.asyncio
+async def test_cached_series_checks_the_title_without_the_localized_label(monkeypatch, tmp_path):
+    plan = {"version": "wf-v1", "workflow": "series"}
+    part = _planned([[20.0, 26.95]], "part", title="How we won")
+    part.update(text="Ми виграли гру!", hook_title="Частина 1: How we won")
+    fresh = {**part, "hook_title": "Частина 1: Ми виграли гру!",
+             "workflow_meta": {**part["workflow_meta"], "title": "Ми виграли гру!"}}
+    source, planned = _workflow_environment(monkeypatch, tmp_path, _result([fresh], plan))
+    fingerprint = units_module.units_fingerprint(
+        json.loads(source.with_suffix(".transcript_cache.json").read_text()), "[00:20 - 00:26] A: Most people"
+    )
+    result = await _run_workflow(SERIES, cached=_result([part], plan, fingerprint).to_cache_json())
+    assert len(planned) == 1
+    assert result["segments_to_render"][0]["hook_title"] == fresh["hook_title"]
+
+
+@pytest.mark.asyncio
 async def test_a_plan_cached_for_other_words_is_replanned(monkeypatch, tmp_path):
     segments = [_planned([[20.0, 26.95]], "part")]
     plan = {"version": "wf-v1", "workflow": "series"}
@@ -446,7 +480,7 @@ async def test_highlights_with_instructions_steer_the_analysis(monkeypatch, tmp_
     _legacy_environment(monkeypatch, tmp_path)
     seen = {}
 
-    async def analyze(transcript, clip_signals=None, performance_context=None, clip_length="auto", instructions=None):
+    async def analyze(transcript, clip_signals=None, performance_context=None, clip_length="auto", instructions=None, *, source_duration=None, spoken_words=None):
         seen["instructions"] = instructions
         return _analysis_object()
 

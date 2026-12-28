@@ -39,7 +39,7 @@ from .youtube_proxy import (
     redact_secrets,
     video_format_selector,
 )
-from .rapidapi_youtube_downloader import RapidAPIDownloadError, download_video_via_rapidapi
+from .rapidapi_youtube_downloader import download_video_via_rapidapi
 
 logger = logging.getLogger(__name__)
 
@@ -154,6 +154,7 @@ def _empty_video_info(video_id: Optional[str] = None) -> Dict[str, Any]:
         "fps": None,
         "filesize": None,
         "age_restricted": False,
+        "live_status": None,
     }
 
 
@@ -318,6 +319,18 @@ def validate_youtube_url(url: str) -> bool:
     return video_id is not None
 
 
+# The Data API's liveBroadcastContent, as yt-dlp's live_status. "none" is a finished
+# video or a past broadcast; the API has no word for "ended, still processing".
+_DATA_API_LIVE_STATUS = {"live": "is_live", "upcoming": "is_upcoming"}
+
+
+def _ytdlp_live_status(info: Dict[str, Any]) -> Optional[str]:
+    status = info.get("live_status")
+    if isinstance(status, str) and status:
+        return status
+    return "is_live" if info.get("is_live") is True else None
+
+
 def _fetch_video_info_with_ytdlp(
     url: str, task_id: Optional[str] = None, *,
     budget: Optional[ByteBudget] = None, deadline: Optional[float] = None,
@@ -356,6 +369,7 @@ def _fetch_video_info_with_ytdlp(
         "fps": info.get("fps"),
         "filesize": info.get("filesize"),
         "age_restricted": (_parse_optional_int(info.get("age_limit")) or 0) >= 18,
+        "live_status": _ytdlp_live_status(info),
     }
 
 
@@ -387,7 +401,7 @@ def _fetch_video_info_with_youtube_data_api(
             "key": api_key,
             "fields": (
                 "items(id,"
-                "snippet(title,description,channelTitle,publishedAt,"
+                "snippet(title,description,channelTitle,publishedAt,liveBroadcastContent,"
                 "thumbnails(default(url),medium(url),high(url),standard(url),maxres(url))),"
                 "contentDetails(duration,contentRating(ytRating)),"
                 "statistics(viewCount,likeCount))"
@@ -421,6 +435,7 @@ def _fetch_video_info_with_youtube_data_api(
             "like_count": _parse_optional_int(statistics.get("likeCount")),
             "thumbnail": _pick_best_thumbnail(snippet.get("thumbnails")),
             "age_restricted": yt_rating == "ytAgeRestricted",
+            "live_status": _DATA_API_LIVE_STATUS.get(str(snippet.get("liveBroadcastContent") or "").lower()),
         }
     )
     return normalized
@@ -504,7 +519,9 @@ def get_youtube_video_info(
                     provider,
                     video_id,
                 )
-                incomplete = incomplete or video_info
+                # Keep the answer that says why there's no length (live, upcoming).
+                if not incomplete or (not incomplete.get("live_status") and (video_info or {}).get("live_status")):
+                    incomplete = video_info
                 continue
             if index == 0:
                 logger.info(
@@ -550,17 +567,6 @@ def get_youtube_video_info(
     if geo_error is not None:
         raise YouTubeGeoRestrictedError() from geo_error
     return None
-
-
-def get_youtube_video_title(
-    url: str,
-) -> Optional[str]:
-    """
-    Get the title of a YouTube video from a URL.
-    Enhanced with better error handling and validation.
-    """
-    video_info = get_youtube_video_info(url)
-    return video_info.get("title") if video_info else None
 
 
 async def async_get_youtube_video_title(url: str) -> Optional[str]:
@@ -868,58 +874,6 @@ def download_youtube_video(
     return None
 
 
-async def async_download_youtube_video(
-    url: str,
-    max_retries: int = 3,
-    task_id: Optional[str] = None,
-    quality: Optional[str] = None,
-    *,
-    budget: Optional[ByteBudget] = None,
-    skip_proxy: bool = False,
-) -> Optional[Path]:
-    logger.info(f"Starting async YouTube download: {url}")
-    return await asyncio.to_thread(
-        download_youtube_video,
-        url,
-        max_retries,
-        task_id,
-        quality,
-        budget=budget,
-        skip_proxy=skip_proxy,
-    )
-
-
-def get_video_duration(url: str) -> Optional[int]:
-    """Get video duration in seconds without downloading."""
-    video_info = get_youtube_video_info(url)
-    return video_info.get("duration") if video_info else None
-
-
-def is_video_suitable_for_processing(
-    url: str, min_duration: int = 60, max_duration: int = 7200
-) -> bool:
-    """
-    Check if video is suitable for processing based on duration and other factors.
-    Default limits: 1 minute to 2 hours.
-    """
-    video_info = get_youtube_video_info(url)
-    if not video_info:
-        return False
-
-    duration = video_info.get("duration", 0)
-
-    # Check duration constraints
-    if duration < min_duration or duration > max_duration:
-        logger.warning(
-            f"Video duration {duration}s outside allowed range ({min_duration}-{max_duration}s)"
-        )
-        return False
-
-    # Additional checks could go here (e.g., content type, quality, etc.)
-
-    return True
-
-
 def cleanup_downloaded_files(video_id: str, source_path: Optional[Path] = None):
     """Remove downloaded media while retaining word timings for cached jobs.
 
@@ -998,9 +952,3 @@ def cleanup_downloaded_files(video_id: str, source_path: Optional[Path] = None):
             temp_dir.rmdir()
         except OSError:
             pass  # Keep a directory containing cached word timings or other files.
-
-
-# Backward compatibility functions
-def extract_video_id(url: str) -> Optional[str]:
-    """Backward compatibility wrapper."""
-    return get_youtube_video_id(url)

@@ -107,8 +107,13 @@ async def test_deleting_task_and_clips_keeps_usage_and_limit(allowance_db, monke
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("status", ["error", "failed", "cancelled", "canceled", "completed"])
-@pytest.mark.parametrize("clip_count", [0, 1, 3])
+@pytest.mark.parametrize(
+    ("status", "clip_count"),
+    [
+        ("error", 0), ("failed", 0), ("cancelled", 0), ("canceled", 0), ("completed", 0),
+        ("failed", 1), ("cancelled", 3),
+    ],
+)
 async def test_terminal_status_refunds_only_failed_tasks_without_clips(allowance_db, status, clip_count):
     _insert_task(allowance_db)
     await _charge(allowance_db)

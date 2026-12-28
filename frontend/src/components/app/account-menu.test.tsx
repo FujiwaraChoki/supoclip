@@ -117,9 +117,10 @@ it("lists every workspace's limit in the usage submenu, current one first", asyn
   const blocks = screen.getAllByText(/Northwind Studio|Personal/).map((node) => node.textContent);
   expect(blocks).toEqual(["Northwind Studio", "Personal"]);
   expect(screen.getByText("Your limit")).toBeInTheDocument();
-  expect(screen.getByText("120 / 600 min")).toBeInTheDocument();
+  expect(screen.getByText("120 / 600 min used")).toBeInTheDocument();
   expect(screen.getByText("Team pool 1,840 / 3,600 min")).toBeInTheDocument();
   expect(screen.getByText("Pro plan")).toBeInTheDocument();
+  expect(screen.getByText("312 / 600 min used")).toBeInTheDocument();
   expect(screen.getByRole("menuitem", { name: "Billing and usage" })).toHaveAttribute("href", "/settings/team");
   expect(fetch).toHaveBeenCalledWith("/api/billing/usage", expect.anything());
 });

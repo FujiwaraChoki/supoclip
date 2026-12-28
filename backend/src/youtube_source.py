@@ -8,20 +8,27 @@ and download a new range only when the cut extends past what is stored.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
+import threading
 import fcntl
+import inspect
 import json
 import logging
+import math
+import os
 import shutil
 import subprocess
 import time
 import uuid
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
 from .config import get_config
 from .download_progress import DownloadRecovery, report_download_recovery
+from .segment_edges import EDGE_KEY, EDGE_OFFSET_KEY, LOCAL_WINDOW_CUTS_KEY, LOCAL_WINDOW_KEY, reviewed_edges
 from .youtube_proxy import (
     AudioDownloadForbidden,
     ByteBudget,
@@ -142,6 +149,14 @@ def ranges_from_segments(segments: Iterable[dict]) -> list[tuple[float, float]]:
     A segment with explicit ranges (a planned workflow clip, an edited or
     merged clip) plays only those. Its MM:SS labels are display text, and for
     a recap or trailer they would span minutes that never play.
+
+    A highlight plays from its reviewed first word to its reviewed last one
+    (``edge_seconds``), which can sit a sentence or two outside its labels.
+    The interval covers both, so the padded section holds the words the
+    render cuts on, and no other section is stitched in next to them. It
+    stays on whole seconds, as labels are: a section that started on a
+    fraction would put every label of the stitched file between two seconds,
+    and ``localize_segment`` writes labels in whole seconds.
     """
     collected: list[tuple[float, float]] = []
     for segment in segments:
@@ -160,6 +175,9 @@ def ranges_from_segments(segments: Iterable[dict]) -> list[tuple[float, float]]:
         start = parse_clock(segment.get("start_time"))
         end = parse_clock(segment.get("end_time"))
         if not explicit and start is not None and end is not None and end > start:
+            edges = reviewed_edges(segment, start, end)
+            if edges is not None:
+                start, end = min(start, float(math.floor(edges[0]))), max(end, float(math.ceil(edges[1])))
             collected.append((start, end))
         hook_start = parse_clock(segment.get("hook_start_time"))
         hook_end = parse_clock(segment.get("hook_end_time"))
@@ -196,6 +214,9 @@ class TimeMap:
     """Maps original source time onto a concatenated local file."""
 
     spans: tuple[TimeSpan, ...]
+    # Length of the whole source, when the job that built the file knew it: a span that reaches it ends
+    # with the source, not at a cut. None for files written before this was recorded, and for live streams.
+    source_duration: Optional[float] = None
 
     def contains(self, timestamp: float) -> bool:
         return any(span.original_start <= timestamp <= span.original_end for span in self.spans)
@@ -251,6 +272,67 @@ class TimeMap:
             if current[0] > previous[1] + tolerance or abs(current[2] - previous[3]) > tolerance:
                 return None
         return pieces[0][2], pieces[-1][3]
+
+    def contiguous_stretch(
+        self, start: float, end: float, tolerance: float = COVERAGE_TOLERANCE_SECONDS
+    ) -> Optional[list[TimeSpan]]:
+        """The pieces of the file that play the source on without a jump, around ``start``-``end``.
+
+        A file stitched from sections plays stretches of the source that are
+        far apart, one right after the other. This is the whole stretch that
+        holds most of ``start``-``end`` (pieces that follow each other in the
+        source and in the file, within the tolerance ``covered_local_range``
+        allows, are one stretch). Before and after it the file shows another
+        part of the video. None when the file holds nothing of the range.
+        """
+        stretches: list[list[TimeSpan]] = []
+        for span in sorted(self.spans, key=lambda item: item.local_start):
+            previous = stretches[-1][-1] if stretches else None
+            if (
+                previous is not None
+                and abs(span.original_start - previous.original_end) <= tolerance
+                and abs(span.local_start - previous.local_end) <= tolerance
+            ):
+                stretches[-1].append(span)
+            else:
+                stretches.append([span])
+        best: Optional[list[TimeSpan]] = None
+        most = 0.0
+        for stretch in stretches:
+            held = sum(
+                max(0.0, min(end, span.original_end) - max(start, span.original_start)) for span in stretch
+            )
+            if held > most:
+                best, most = stretch, held
+        return best
+
+    def contiguous_local_range(
+        self, start: float, end: float, tolerance: float = COVERAGE_TOLERANCE_SECONDS
+    ) -> Optional[tuple[float, float]]:
+        """The stretch of the file that plays the source on without a jump, around ``start``-``end``.
+
+        The file's own seconds of ``contiguous_stretch``; None when the file holds nothing of the range.
+        """
+        best = self.contiguous_stretch(start, end, tolerance)
+        if best is None:
+            return None
+        return best[0].local_start, best[-1].local_end
+
+    def stretch_cuts(
+        self, start: float, end: float, tolerance: float = COVERAGE_TOLERANCE_SECONDS
+    ) -> tuple[bool, bool]:
+        """Whether the stretch around ``start``-``end`` begins and ends at a cut the download made.
+
+        It begins at a cut unless it begins with the source. It ends at one unless the source's length is
+        known and the stretch reaches it: whatever is being said at a cut goes on in the source, while the
+        source's own last word is the end of what was said.
+        """
+        best = self.contiguous_stretch(start, end, tolerance)
+        if best is None:
+            return True, True
+        begins_at_cut = best[0].original_start > tolerance
+        ends_at_cut = self.source_duration is None or best[-1].original_end < self.source_duration - tolerance
+        return begins_at_cut, ends_at_cut
 
     def to_local_ranges(
         self, ranges: Iterable[tuple[float, float]], *, strict: bool = False
@@ -327,6 +409,8 @@ def save_time_map(media_path: Path, time_map: TimeMap) -> None:
             for span in time_map.spans
         ],
     }
+    if time_map.source_duration is not None:
+        payload["source_duration"] = time_map.source_duration
     # Write then rename, so a reader never sees half a timeline.
     destination = timeline_path(media_path)
     temporary = destination.with_name(f".{destination.name}.{uuid.uuid4().hex}.tmp")
@@ -348,14 +432,22 @@ def load_time_map(media_path: Path) -> Optional[TimeMap]:
             )
             for item in payload.get("spans") or []
         )
+        source_duration = payload.get("source_duration") if isinstance(payload, dict) else None
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
         logger.warning("Ignoring unreadable YouTube timeline sidecar %s", path)
         return None
-    return TimeMap(spans) if spans else None
+    if (isinstance(source_duration, bool) or not isinstance(source_duration, (int, float))
+            or not math.isfinite(source_duration) or source_duration <= 0):
+        source_duration = None
+    return TimeMap(spans, float(source_duration) if source_duration is not None else None) if spans else None
 
 
 def shift_transcript(payload: dict, time_map: TimeMap) -> dict:
     """Copy word timings onto the concatenated file's timeline."""
+    from .media.transcription import repair_split_words
+
+    # While the words are still the whole text: what is left of them after the move cannot be compared with it.
+    payload = repair_split_words(payload)
 
     def shift_word(word: dict) -> Optional[dict]:
         if not isinstance(word, dict):
@@ -436,19 +528,32 @@ def copy_transcript_sidecar(source: Path, dest: Path, time_map: Optional[TimeMap
     cache = source.with_suffix(".transcript_cache.json")
     if not cache.exists():
         return
+    dest_cache = dest.with_suffix(".transcript_cache.json")
+    source_map = load_time_map(source)
+    if source_map is None and time_map is None:
+        try:
+            with cache.open("rb") as handle:
+                prefix = handle.read(64).lstrip()
+            if prefix.startswith(b"{"):
+                if cache.resolve() != dest_cache.resolve():
+                    shutil.copyfile(cache, dest_cache)
+                return
+        except OSError:
+            return
     try:
         payload = json.loads(cache.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return
-    source_map = load_time_map(source)
     if source_map is not None:
         payload = unshift_transcript(payload, source_map)
     if time_map is not None:
         payload = shift_transcript(payload, time_map)
-    dest.with_suffix(".transcript_cache.json").write_text(json.dumps(payload), encoding="utf-8")
+    dest_cache.write_text(json.dumps(payload), encoding="utf-8")
 
 
 def localize_segment(segment: dict, time_map: TimeMap) -> dict:
+    """A segment on the timeline of the file ``time_map`` describes (a file stitched from sections)."""
+    from .clip_source_map import normalize_source_ranges
     from .media.timeline import seconds_to_mmss
 
     local = dict(segment)
@@ -457,10 +562,44 @@ def localize_segment(segment: dict, time_map: TimeMap) -> dict:
         if parsed is None:
             continue
         local[key] = seconds_to_mmss(time_map.to_local(parsed))
+    start, end = parse_clock(segment.get("start_time")), parse_clock(segment.get("end_time"))
+    # The stretch of the file this clip is in. The render keeps a clip cut from its labels inside it: on
+    # either side the file plays another part of the video.
+    window = (
+        time_map.contiguous_local_range(start, end)
+        if start is not None and end is not None and end > start
+        else None
+    )
+    # Reviewed word times take precedence over the labels at render time, so they are mapped exactly or
+    # not at all: a word the file does not hold is never snapped to the join between two sections.
+    edges = reviewed_edges(segment, start, end)
+    placed = time_map.covered_local_range(*edges) if edges is not None else None
+    if placed is not None and window is not None and not (
+        window[0] - COVERAGE_TOLERANCE_SECONDS <= placed[0] and placed[1] <= window[1] + COVERAGE_TOLERANCE_SECONDS
+    ):
+        placed = None
+    local.pop(EDGE_KEY, None)
+    local.pop(EDGE_OFFSET_KEY, None)
+    if placed is not None and placed[1] > placed[0]:
+        local[EDGE_KEY] = [placed[0], placed[1]]
+    elif edges is not None:
+        logger.info(
+            "Reviewed edges of clip %s-%s are not in the downloaded sections; its labels are resolved instead",
+            segment.get("start_time"), segment.get("end_time"),
+        )
+    explicit = False
     for key in ("keep_ranges", "source_ranges"):
         ranges = segment.get(key)
         if ranges:
             local[key] = time_map.to_local_ranges(ranges)
+            # As the render reads them: ranges it cannot use leave the clip to its labels.
+            explicit = explicit or bool(normalize_source_ranges(local[key]))
+    local.pop(LOCAL_WINDOW_KEY, None)
+    local.pop(LOCAL_WINDOW_CUTS_KEY, None)
+    if window is not None and not explicit:
+        local[LOCAL_WINDOW_KEY] = [window[0], window[1]]
+        # A stretch that begins with the source, or ends with it, cuts no sentence in half there.
+        local[LOCAL_WINDOW_CUTS_KEY] = list(time_map.stretch_cuts(start, end))
     return local
 
 
@@ -590,6 +729,9 @@ def transcript_source_for(video_id: str, media_path: Path) -> Path:
     """
     if not video_id or not is_youtube_work_path(media_path):
         return media_path
+    original = media_path.with_name("original.m4a")
+    if original.with_suffix(".transcript_cache.json").exists():
+        return original
     directory = cache_dir_for(video_id)
     if not directory.exists():
         return media_path
@@ -668,6 +810,11 @@ def _storage():
     return storage
 
 
+_DEFAULT_STORAGE = _storage
+_DEFAULT_DOWNLOAD_SECTION_FILE = download_section_file
+_BACKGROUND_PERSIST_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="yt-cache-s3")
+
+
 def _persist_named(video_id: str, path: Path) -> None:
     storage = _storage()
     if storage is None or not path.exists():
@@ -676,6 +823,9 @@ def _persist_named(video_id: str, path: Path) -> None:
         storage.upload_file(path, storage.key(CACHE_DIRNAME, video_id, path.name))
     except Exception as exc:
         logger.warning("Could not store YouTube cache file %s: %s", path.name, redact_secrets(str(exc)))
+
+
+_DEFAULT_PERSIST_NAMED = _persist_named
 
 
 # Each machine keeps its own copy of this cache and mirrors it to object
@@ -765,41 +915,103 @@ def _persist_manifest(video_id: str, directory: Path) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def _restore_remote_cache(video_id: str, directory: Path) -> None:
-    """Fetch cached files this machine lacks. Called with the cache lock held."""
+_DEFAULT_PERSIST_MANIFEST = _persist_manifest
+
+
+def _schedule_section_mirror(video_id: str, target: Path, directory: Path) -> None:
+    """Mirror a cached section and manifest to object storage off the critical path in production."""
+    if (
+        _persist_named is _DEFAULT_PERSIST_NAMED
+        and _persist_manifest is _DEFAULT_PERSIST_MANIFEST
+        and _storage is _DEFAULT_STORAGE
+        and download_section_file is _DEFAULT_DOWNLOAD_SECTION_FILE
+    ):
+        def _mirror() -> None:
+            _persist_named(video_id, target)
+            _persist_manifest(video_id, directory)
+
+        _BACKGROUND_PERSIST_POOL.submit(_mirror)
+        return
+    _persist_named(video_id, target)
+    _persist_manifest(video_id, directory)
+
+
+def _restore_remote_cache(
+    video_id: str, directory: Path, kind: str = "all",
+    quality: Optional[str] = None, needed: Iterable[tuple[float, float]] = (),
+) -> Optional[Path]:
+    """Restore selected files under the cache lock and return the audio sidecar base."""
     storage = _storage()
     if storage is None:
         return
     checked = directory / REMOTE_CHECKED_NAME
     have_manifest = (directory / MANIFEST_NAME).exists()
+    # Cache the index, not just a timestamp. The next stage may need a
+    # different subset of the same remote files before the refresh expires.
     try:
-        # A machine with its own manifest still looks for what others added,
-        # but not on every call: each job asks several times.
-        if have_manifest and time.time() - checked.stat().st_mtime < REMOTE_REFRESH_SECONDS:
+        if time.time() - checked.stat().st_mtime >= REMOTE_REFRESH_SECONDS:
+            raise FileNotFoundError
+        remote = json.loads(checked.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        try:
+            remote = _remote_manifest(storage, video_id, directory)
+        except Exception as exc:
+            logger.warning("Could not restore YouTube cache for %s: %s", video_id, redact_secrets(str(exc)))
             return
-    except OSError:
-        pass
-    try:
-        remote = _remote_manifest(storage, video_id, directory)
-    except Exception as exc:
-        logger.warning("Could not restore YouTube cache for %s: %s", video_id, redact_secrets(str(exc)))
-        return
-    checked.touch()
+        if remote:
+            checked.write_text(json.dumps(remote), encoding="utf-8")
     if not remote:
         return
     local = _load_manifest(directory, video_id)
-    for name in _manifest_files(_merge_manifests(local, remote)):
-        dest = directory / name
-        if dest.exists():
-            continue
+    selected = _merge_manifests(local, remote)
+    audio = directory / selected["audio"] if selected.get("audio") else None
+    if kind == "ranges":
+        ranges = []
+        for item in selected["ranges"]:
+            try:
+                start, end = float(item["start"]), float(item["end"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if any(start < right and end > left for left, right in needed):
+                ranges.append(item)
+        selected = {"ranges": ranges}
+    elif kind == "full":
         try:
-            storage._download(storage.key(CACHE_DIRNAME, video_id, name), dest, optional=True)
+            height = int(selected.get("full_height") or 0)
+        except (TypeError, ValueError):
+            height = 0
+        if height and height < requested_height(quality):
+            return
+        selected = {"full": selected.get("full")}
+    elif kind == "audio":
+        selected = {"audio": selected.get("audio")}
+    missing = [
+        name for name in _manifest_files(selected)
+        if not (directory / name).exists()
+    ]
+
+    def _download_one(name: str) -> None:
+        try:
+            storage._download(storage.key(CACHE_DIRNAME, video_id, name), directory / name, optional=True)
         except Exception as exc:
             logger.warning("Could not restore %s for %s: %s", name, video_id, redact_secrets(str(exc)))
+
+    if kind == "ranges" and audio:
+        # Edits need the words even when no audio media was requested.
+        sidecar = audio.with_suffix(".transcript_cache.json")
+        if not sidecar.exists():
+            missing.append(sidecar.name)
+
+    if len(missing) > 1:
+        with ThreadPoolExecutor(max_workers=min(4, len(missing))) as pool:
+            list(pool.map(_download_one, missing))
+    elif missing:
+        _download_one(missing[0])
     # Only entries whose file arrived are recorded, so a failed fetch is tried again.
     merged = _merge_manifests(local, remote, usable=lambda name: (directory / name).is_file())
     if merged != local or not have_manifest:
         _save_manifest(directory, merged)
+    return audio
 
 
 def _pieces(directory: Path, manifest: dict) -> list[CachedPiece]:
@@ -911,7 +1123,7 @@ def adopt_full_download(
     directory = cache_dir_for(video_id, runtime)
     height = requested_height(quality)
     with _cache_lock(directory):
-        _restore_remote_cache(video_id, directory)
+        _restore_remote_cache(video_id, directory, "full", quality)
         manifest = _load_manifest(directory, video_id)
         previous = _full_path(directory, manifest)
         existing = _usable_full(directory, manifest, quality)
@@ -937,10 +1149,15 @@ def adopt_full_download(
         # Same source timeline, so an upgraded file keeps the word timings.
         copy_transcript_sidecar(previous, dest)
     _discard_staged_download(video_id, source, dest)
-    _persist_named(video_id, dest)
     transcript = dest.with_suffix(".transcript_cache.json")
     if transcript.exists():
-        _persist_named(video_id, transcript)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_media = pool.submit(_persist_named, video_id, dest)
+            f_transcript = pool.submit(_persist_named, video_id, transcript)
+            f_media.result()
+            f_transcript.result()
+    else:
+        _persist_named(video_id, dest)
     _persist_manifest(video_id, directory)
     log_youtube_attempt(
         provider="cache",
@@ -1085,9 +1302,11 @@ def download_range_audio(
     from .source_range import cut_audio_range
 
     runtime = get_config()
+    if getattr(source_range, "live", False):
+        return _download_live_range_audio(url, video_id, source_range, dest, task_id=task_id, budget=budget)
     directory = cache_dir_for(video_id, runtime)
     with _cache_lock(directory):
-        _restore_remote_cache(video_id, directory)
+        _restore_remote_cache(video_id, directory, "audio")
         cached = _audio_path(directory, _load_manifest(directory, video_id))
     if cached:
         log_youtube_attempt(
@@ -1121,6 +1340,44 @@ def download_range_audio(
     return cut_audio_range(full_audio, dest, source_range)
 
 
+LIVE_PART_UNAVAILABLE = (
+    "We couldn't read that part of the live stream. The stream may not let viewers rewind that far. "
+    "Try a shorter part, or clip the video once the stream ends."
+)
+
+
+def _download_live_range_audio(
+    url: str, video_id: str, source_range, dest: Path, *,
+    task_id: Optional[str], budget: Optional[ByteBudget],
+) -> Path:
+    """Audio of a part of a live stream, from its DVR while it is still live.
+
+    Nothing cached can cover a stream that is still growing, and a full-length
+    download of a live video would never end, so neither is tried. A stream that
+    has ended by now reads the same part from the finished video.
+    """
+    from .source_range import cut_audio_range
+
+    stem = dest.parent / "live-audio-section"
+    try:
+        section, media_start, media_end = download_audio_section(
+            url, video_id, float(source_range.start), float(source_range.end), stem,
+            task_id=task_id, budget=budget, live=True,
+        )
+    except DownloadBudgetExceeded:
+        raise
+    except Exception as exc:
+        logger.warning("Live audio part unavailable for %s: %s", video_id, public_download_error(exc))
+        raise YouTubeDownloadError(LIVE_PART_UNAVAILABLE) from exc
+    try:
+        if (media_start > source_range.start + COVERAGE_TOLERANCE_SECONDS
+                or media_end < source_range.end - 5.0):
+            raise YouTubeDownloadError(LIVE_PART_UNAVAILABLE)
+        return cut_audio_range(section, dest, source_range, offset=media_start)
+    finally:
+        section.unlink(missing_ok=True)
+
+
 def preserve_geo_restriction(
     path: Optional[Path], previous_error: Optional[BaseException],
 ) -> Optional[Path]:
@@ -1146,7 +1403,7 @@ def download_audio_for_job(
     sweep_expired_cache(runtime)
     directory = cache_dir_for(video_id, runtime)
     with _cache_lock(directory):
-        _restore_remote_cache(video_id, directory)
+        _restore_remote_cache(video_id, directory, "audio")
         manifest = _load_manifest(directory, video_id)
         existing = _audio_path(directory, manifest)
         if existing:
@@ -1229,14 +1486,64 @@ def assemble_timeline(
             save_time_map(dest, time_map)
             return time_map
     try:
-        for index, (piece, slice_start, slice_end) in enumerate(slices):
-            piece_path = dest.parent / f"slice-{index}.mkv"
-            trimmed.append(piece_path)
-            offset = max(0.0, slice_start - piece.start)
-            duration = slice_end - slice_start
-            _trim_local(piece.path, piece_path, offset, duration)
-            bounds.append((slice_start, slice_end))
-        _concat_local(trimmed, dest, durations=[end - start for start, end in bounds])
+        trim_jobs = [
+            (
+                piece.path,
+                dest.parent / f"slice-{index}.mkv",
+                max(0.0, slice_start - piece.start),
+                slice_end - slice_start,
+            )
+            for index, (piece, slice_start, slice_end) in enumerate(slices)
+        ]
+        trimmed = [job[1] for job in trim_jobs]
+        bounds = [(slice_start, slice_end) for _, slice_start, slice_end in slices]
+        durations = [end - start for start, end in bounds]
+        workers = min(4, max(1, os.cpu_count() or 2), len(trim_jobs))
+
+        # When every slice covers a whole cached piece from frame 0, stream-copying
+        # the video avoids re-encoding every piece with libx264. If mixed codecs
+        # prevent concat, fall back cleanly to the uniform re-encode path below.
+        all_whole = (
+            _trim_local is _DEFAULT_TRIM_LOCAL
+            and all(
+                abs(slice_start - piece.start) < 0.05 and abs(slice_end - piece.end) < 0.05
+                for piece, slice_start, slice_end in slices
+            )
+        )
+        remuxed = False
+        if all_whole:
+            try:
+                if workers > 1:
+                    with ThreadPoolExecutor(max_workers=workers) as pool:
+                        futures = [
+                            pool.submit(_remux_whole_piece, src, out, dur)
+                            for src, out, _offset, dur in trim_jobs
+                        ]
+                        for future in futures:
+                            future.result()
+                else:
+                    for src, out, _offset, dur in trim_jobs:
+                        _remux_whole_piece(src, out, dur)
+                _concat_local(trimmed, dest, durations=durations)
+                remuxed = True
+            except YouTubeDownloadError:
+                for path in trimmed:
+                    path.unlink(missing_ok=True)
+                dest.unlink(missing_ok=True)
+
+        if not remuxed:
+            if workers > 1:
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    futures = [
+                        pool.submit(_trim_local, src, out, offset, dur)
+                        for src, out, offset, dur in trim_jobs
+                    ]
+                    for future in futures:
+                        future.result()
+            else:
+                for src, out, offset, dur in trim_jobs:
+                    _trim_local(src, out, offset, dur)
+            _concat_local(trimmed, dest, durations=durations)
     finally:
         for path in trimmed:
             path.unlink(missing_ok=True)
@@ -1245,7 +1552,33 @@ def assemble_timeline(
     return time_map
 
 
+def _trim_video_settings() -> tuple[str, str]:
+    try:
+        from .media.common import INTERMEDIATE_CRF, INTERMEDIATE_VIDEO_PRESET
+        return INTERMEDIATE_VIDEO_PRESET, str(INTERMEDIATE_CRF)
+    except Exception:
+        preset = os.getenv("INTERMEDIATE_VIDEO_PRESET", "ultrafast").strip() or "ultrafast"
+        return preset, "16"
+
+
+def _remux_whole_piece(source: Path, dest: Path, duration: float) -> None:
+    """Remux a whole cached piece without re-encoding video, normalizing audio to PCM."""
+    command = [
+        "ffmpeg", "-y", "-nostdin",
+        "-i", str(source),
+        "-t", f"{duration:.3f}",
+        "-map", "0:v:0", "-map", "0:a:0",
+        "-c:v", "copy",
+        "-c:a", "pcm_s16le", "-ar", "48000",
+        str(dest),
+    ]
+    result = subprocess.run(command, capture_output=True, text=True)
+    if result.returncode != 0 or not dest.exists():
+        raise YouTubeDownloadError("Could not remux a cached section locally")
+
+
 def _trim_local(source: Path, dest: Path, offset: float, duration: float) -> None:
+    preset, crf = _trim_video_settings()
     command = [
         "ffmpeg", "-y", "-nostdin",
         "-ss", f"{offset:.3f}", "-i", str(source),
@@ -1253,7 +1586,7 @@ def _trim_local(source: Path, dest: Path, offset: float, duration: float) -> Non
         # Stream copy seeks to keyframes, extending cuts and shifting every
         # later span away from the transcript's original-source timestamps.
         "-map", "0:v:0", "-map", "0:a:0",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-threads", "2",
+        "-c:v", "libx264", "-preset", preset, "-crf", crf, "-threads", "2",
         # Encode AAC only once after joining. Per-piece AAC priming otherwise
         # becomes audible padding and shifts later transcript spans.
         "-c:a", "pcm_s16le", "-ar", "48000",
@@ -1262,6 +1595,9 @@ def _trim_local(source: Path, dest: Path, offset: float, duration: float) -> Non
     result = subprocess.run(command, capture_output=True, text=True)
     if result.returncode != 0 or not dest.exists():
         raise YouTubeDownloadError("Could not trim a cached section locally")
+
+
+_DEFAULT_TRIM_LOCAL = _trim_local
 
 
 def _concat_local(files: list[Path], dest: Path, *, durations: Optional[list[float]] = None) -> None:
@@ -1301,27 +1637,52 @@ def _work_dir(video_id: str, task_id: Optional[str]) -> Path:
 
 def _cache_section_gap(
     url: str, video_id: str, start: float, end: float, directory: Path,
-    manifest: dict, task_id: Optional[str], budget: ByteBudget,
+    manifest: dict, task_id: Optional[str], budget: ByteBudget, live: bool = False,
+    section_cache: Optional[dict] = None,
+    *, publish_lock, stopped: threading.Event,
 ) -> None:
     """Publish each completed window before asking the proxy for the next."""
+    accepts_cache = (
+        section_cache is not None
+        and "section_cache" in inspect.signature(download_section_file).parameters
+    )
+    initial_span = end - start
+    single_shot_clip = (
+        download_section_file is _DEFAULT_DOWNLOAD_SECTION_FILE
+        and SECTION_WINDOW_SECONDS >= 60
+        and initial_span <= SECTION_WINDOW_SECONDS * 2
+    )
     while start < end - COVERAGE_TOLERANCE_SECONDS:
-        window_end = min(start + SECTION_WINDOW_SECONDS, end)
+        if stopped.is_set():
+            return
+        # Clip-sized gaps (<= 2x window, i.e. <= 120s) fetch in one shot instead of splitting
+        # across 60s boundaries, avoiding extra requests and enabling stream-copy assembly.
+        if single_shot_clip:
+            window_end = end
+        else:
+            window_end = min(start + SECTION_WINDOW_SECONDS, end)
         target = directory / _range_filename(start, window_end)
+        extra_kwargs = {}
+        if live:
+            extra_kwargs["live"] = True
+        if accepts_cache:
+            extra_kwargs["section_cache"] = section_cache
         _, media_start, media_end = download_section_file(
             url, video_id, start, window_end, target, task_id=task_id, budget=budget,
+            **extra_kwargs,
         )
         if (media_start > start + COVERAGE_TOLERANCE_SECONDS
                 or media_end < window_end - COVERAGE_TOLERANCE_SECONDS):
             raise YouTubeDownloadError(f"Downloaded section does not cover {start:.2f}-{window_end:.2f}s")
-        manifest["ranges"] = [
-            item for item in manifest["ranges"] if item.get("file") != target.name
-        ]
-        manifest["ranges"].append({
-            "start": media_start, "end": media_end, "file": target.name, "bytes": target.stat().st_size,
-        })
-        _save_manifest(directory, manifest)
-        _persist_named(video_id, target)
-        _persist_manifest(video_id, directory)
+        with publish_lock:
+            manifest["ranges"] = [
+                item for item in manifest["ranges"] if item.get("file") != target.name
+            ]
+            manifest["ranges"].append({
+                "start": media_start, "end": media_end, "file": target.name, "bytes": target.stat().st_size,
+            })
+            _save_manifest(directory, manifest)
+        _schedule_section_mirror(video_id, target, directory)
         # The last complete media fragment may extend beyond the requested window.
         start = media_end
 
@@ -1336,13 +1697,16 @@ def materialize_clip_source(
     duration: Optional[float] = None,
     audio_path: Optional[Path] = None,
     quality: Optional[str] = None,
+    live: bool = False,
 ) -> Path:
     """Build a render file that covers the selected segments.
 
     A cached full download at or above ``quality`` is returned unchanged
     (original timestamps). Sections are always fetched at the global cap.
     Otherwise only missing padded ranges are fetched, then assembled into a
-    local timeline with a ``.timeline.json`` sidecar.
+    local timeline with a ``.timeline.json`` sidecar. ``live``: sections of a
+    stream that is still live (read from its DVR, without a proxy if none is set).
+    Their seconds are the stream's own, so they stay valid once it ends.
     """
     runtime = get_config()
     counter = budget or ByteBudget(runtime.youtube_download_max_bytes)
@@ -1356,7 +1720,7 @@ def materialize_clip_source(
         raise YouTubeDownloadError("No clip ranges to download")
 
     with _cache_lock(directory):
-        _restore_remote_cache(video_id, directory)
+        _restore_remote_cache(video_id, directory, "full", quality)
         manifest = _load_manifest(directory, video_id)
         full = _usable_full(directory, manifest, quality)
         if full:
@@ -1365,16 +1729,50 @@ def materialize_clip_source(
                 outcome="cache_hit", nbytes=0, task_id=task_id,
             )
             return full
+        cached_audio = _restore_remote_cache(video_id, directory, "ranges", None, needed)
+        manifest = _load_manifest(directory, video_id)
         pieces = _pieces(directory, manifest)
         gaps = missing_intervals([(piece.start, piece.end) for piece in pieces], needed)
 
-        if gaps and not proxy_configured(runtime):
+        if gaps and not proxy_configured(runtime) and not live:
             raise PartialDownloadUnavailable("Section download requires YOUTUBE_PROXY_URL")
 
         # Recheck and fill gaps under the same lock so a waiting job reuses
         # completed files instead of writing to another job's native parts.
-        for gap_start, gap_end in gaps:
-            _cache_section_gap(url, video_id, gap_start, gap_end, directory, manifest, task_id, counter)
+        publish_lock = threading.Lock()
+        stopped = threading.Event()
+        remaining = iter(gaps)
+        queue_lock = threading.Lock()
+        section_cache: dict = {}
+
+        def fill_gaps() -> None:
+            lane_budget = counter.transfer() if len(gaps) > 1 and not live else counter
+            while not stopped.is_set():
+                with queue_lock:
+                    gap = next(remaining, None)
+                if gap is None:
+                    return
+                try:
+                    _cache_section_gap(
+                        url, video_id, *gap, directory, manifest, task_id, lane_budget, live,
+                        section_cache=section_cache, publish_lock=publish_lock, stopped=stopped,
+                    )
+                except Exception:
+                    stopped.set()
+                    raise
+
+        if len(gaps) > 1 and not live:
+            gap_workers = (
+                min(4, len(gaps))
+                if download_section_file is _DEFAULT_DOWNLOAD_SECTION_FILE
+                else 2
+            )
+            with ThreadPoolExecutor(max_workers=gap_workers) as pool:
+                futures = [pool.submit(copy_context().run, fill_gaps) for _ in range(gap_workers)]
+                for future in futures:
+                    future.result()
+        else:
+            fill_gaps()
 
     with _cache_lock(directory):
         manifest = _load_manifest(directory, video_id)
@@ -1402,9 +1800,18 @@ def materialize_clip_source(
     work = _work_dir(video_id, task_id)
     render_path = work / "render.mp4"
     time_map = assemble_timeline(deduped, render_path)
-    source_audio = audio_path or _audio_path(directory, _load_manifest(directory, video_id))
+    known_duration = _positive_duration(duration)
+    if known_duration is not None and math.isfinite(known_duration) and not live:
+        # A section that reaches the end of the video ends with it. A live stream has no end yet.
+        time_map = replace(time_map, source_duration=known_duration)
+        save_time_map(render_path, time_map)
+    source_audio = audio_path or cached_audio or _audio_path(directory, _load_manifest(directory, video_id))
     if source_audio:
-        copy_transcript_sidecar(source_audio, render_path, time_map)
+        # Keep the original words for canonical backup, including a retry
+        # whose temporary checkpoint sidecar disappears after assembly.
+        original = work / "original.m4a"
+        copy_transcript_sidecar(source_audio, original)
+        copy_transcript_sidecar(original, render_path, time_map)
     return render_path
 
 
@@ -1418,7 +1825,7 @@ def cached_full_media(video_id: str, quality: Optional[str] = None) -> Optional[
     if not directory.exists() and _storage() is None:
         return None
     with _cache_lock(directory):
-        _restore_remote_cache(video_id, directory)
+        _restore_remote_cache(video_id, directory, "full", quality)
         return _usable_full(directory, _load_manifest(directory, video_id), quality)
 
 
@@ -1443,7 +1850,7 @@ def resolve_full_youtube_download(
         sweep_expired_cache(runtime)
         directory = cache_dir_for(video_id, runtime)
         with _cache_lock(directory):
-            _restore_remote_cache(video_id, directory)
+            _restore_remote_cache(video_id, directory, "full", quality)
             full = _usable_full(directory, _load_manifest(directory, video_id), quality)
         if full:
             log_youtube_attempt(

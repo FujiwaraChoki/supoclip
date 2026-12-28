@@ -13,7 +13,6 @@ from src.observability import JsonLogFormatter
 from src.youtube_proxy import (
     ByteBudget,
     DownloadBudgetExceeded,
-    audio_format_selector,
     base_proxy_params,
     download_options,
     normalize_country,
@@ -110,7 +109,6 @@ def test_format_selector_never_exceeds_1080(tmp_path):
     config = _config(tmp_path)
     try:
         assert video_format_selector() == "bv*[height<=1080]+ba/b[height<=1080]"
-        assert "140" in audio_format_selector()
         config.youtube_max_height = 720
         assert video_format_selector() == "bv*[height<=720]+ba/b[height<=720]"
         config.youtube_max_height = 2160
@@ -204,6 +202,20 @@ def test_time_map_and_transcript_shift_roundtrip(tmp_path):
     assert [word["text"] for word in shifted["words"]] == ["keep"]
     assert shifted["words"][0]["start"] == 10_000
     assert shifted["words"][0]["end"] == 12_000
+
+
+def test_localize_reviewed_edges_uses_the_section_offset_and_rejects_gaps():
+    time_map = build_time_map([(80, 90), (100, 130)])
+    segment = {"start_time": "01:40", "end_time": "02:00", "edge_seconds": [100.25, 120.75]}
+    assert localize_segment(segment, time_map)["edge_seconds"] == [10.25, 30.75]
+    # A cut a few frames before the section (the tolerance its download was accepted with) is its first frame.
+    assert localize_segment({**segment, "edge_seconds": [99.9, 120.75]}, time_map)["edge_seconds"] == [10.0, 30.75]
+    # Before the section, across the gap to the section before it, and past the section's end.
+    for edges in ([99.5, 120.75], [89.5, 120.75], [100.25, 130.5]):
+        local = localize_segment({**segment, "edge_seconds": edges}, time_map)
+        assert "edge_seconds" not in local
+        assert local["start_time"] == "00:10"
+        assert local["end_time"] == "00:30"
 
 
 def test_localize_and_restore_source_map(tmp_path):
@@ -435,3 +447,85 @@ def test_proxy_deadline_stops_new_requests_and_slow_progress(monkeypatch):
     now[0] += 301
     with pytest.raises(proxy.DownloadDeadlineExceeded):
         options['progress_hooks'][0]({'status': 'downloading', 'downloaded_bytes': 0})
+
+
+def test_disjoint_sections_overlap_and_publish_in_timeline_order(tmp_path, monkeypatch):
+    import threading
+
+    config = _config(tmp_path)
+    config.youtube_section_padding_seconds = 0
+    barrier = threading.Barrier(2, timeout=5)
+    counter = ByteBudget(6)
+
+    def download(url, video_id, start, end, dest, *, budget, **kwargs):
+        barrier.wait()
+        budget.add(3)
+        dest.write_bytes(b"gap")
+        return dest, start, end
+
+    def assemble(slices, dest):
+        ranges = [(start, end) for _, start, end in slices]
+        assert ranges == [(10, 20), (70, 80)]
+        dest.write_bytes(b"render")
+        return build_time_map(ranges)
+
+    monkeypatch.setattr("src.youtube_source.download_section_file", download)
+    monkeypatch.setattr("src.youtube_source.assemble_timeline", assemble)
+    try:
+        materialize_clip_source(
+            "https://example.com/video", VIDEO_ID,
+            [{"start_time": 10, "end_time": 20}, {"start_time": 70, "end_time": 80}],
+            duration=120, budget=counter,
+        )
+        assert counter.snapshot() == 6
+    finally:
+        set_config_override(None)
+
+
+def test_section_progress_does_not_mask_another_sections_unreported_bytes(tmp_path):
+    from src.youtube_proxy import _account_file
+
+    job = ByteBudget(6)
+    left, right = job.transfer(), job.transfer()
+    before = left.snapshot()
+    right.add(3)
+    output = tmp_path / "section.mp4"
+    output.write_bytes(b"gap")
+    assert _account_file(output, left, before) == 3
+    assert job.snapshot() == 6
+    with pytest.raises(DownloadBudgetExceeded):
+        right.add(1)
+
+
+def test_failed_parallel_section_preserves_success_and_releases_directory_lock(tmp_path, monkeypatch):
+    import threading
+    from src import youtube_source as source
+
+    config = _config(tmp_path)
+    config.youtube_section_padding_seconds = 0
+    barrier = threading.Barrier(2, timeout=5)
+    caches = []
+
+    def download(url, video_id, start, end, dest, *, section_cache, **kwargs):
+        caches.append(section_cache)
+        barrier.wait()
+        if start == 10:
+            raise RuntimeError("transfer stopped")
+        dest.write_bytes(b"gap")
+        return dest, start, end
+
+    monkeypatch.setattr(source, "download_section_file", download)
+    try:
+        with pytest.raises(RuntimeError, match="transfer stopped"):
+            materialize_clip_source(
+                "https://example.com/video", VIDEO_ID,
+                [{"start_time": 10, "end_time": 20}, {"start_time": 70, "end_time": 80}],
+                duration=120,
+            )
+        assert caches[0] is caches[1]
+        directory = source.cache_dir_for(VIDEO_ID, config)
+        with source._cache_lock(directory):
+            ranges = source._load_manifest(directory, VIDEO_ID)["ranges"]
+        assert [(item["start"], item["end"]) for item in ranges] == [(70, 80)]
+    finally:
+        set_config_override(None)

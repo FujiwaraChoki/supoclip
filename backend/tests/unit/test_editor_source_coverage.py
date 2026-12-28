@@ -125,7 +125,9 @@ def prepare_harness(
 
     @asynccontextmanager
     async def sessions():
-        yield SimpleNamespace(close=AsyncMock())
+        yield SimpleNamespace(
+            close=AsyncMock(), execute=AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: None)),
+        )
 
     def render(source, start, end, output, **kwargs):
         rendered.append({"source": source, "ranges": kwargs["keep_ranges"]})

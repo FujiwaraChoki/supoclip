@@ -451,9 +451,8 @@ render is byte-identical to the classic one.
    intensity and caption style into an `FxPlan` of cues within per-intensity
    budgets.
 3. **Renderer** (`frontend/src/lib/fx/core`): one TypeScript library draws every
-   cue. The browser uses it for the studio preview and export; the worker runs
-   the committed bundle `backend/src/fx_runtime/fx-core.js` under deno with
-   `@napi-rs/canvas`.
+   cue. The browser and the Deno worker import the same source. The worker
+   uses `@napi-rs/canvas` for drawing.
 4. **Chain** (`media/fx_chain.py`): ffmpeg (framing, B-roll) → deno compositor →
    ffmpeg (ASS layer, audio mix from `media/fx_audio.py`, encode), joined by
    pipes. Face tracking and the person matte (`media/fx_analysis.py`) run first

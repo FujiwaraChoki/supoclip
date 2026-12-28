@@ -37,9 +37,10 @@ def test_prompts_agree_on_requested_range(preset, minimum, maximum):
 
 
 @pytest.mark.parametrize("value", [None, True, 30, "", "LONG", "custom", [], {}])
-def test_unknown_presets_are_rejected(value):
+def test_invalid_presets_are_rejected_on_input_and_default_to_auto_in_storage(value):
     with pytest.raises(ValueError):
         validate_clip_length(value)
+    assert normalize_clip_length(value) == "auto"
 
 
 @pytest.mark.parametrize("preset,start,end", [
@@ -81,14 +82,9 @@ async def test_single_and_windowed_analysis_keep_long_clips(monkeypatch, seconds
     assert ai._segment_bounds_seconds(result.most_relevant_segments[0]) == (0, 90)
 
 
-@pytest.mark.parametrize("value", [None, True, 30, "", "LONG", "custom", [], {}])
-def test_stored_unknown_presets_fall_back_to_auto(value):
-    assert normalize_clip_length(value) == "auto"
-    assert normalize_clip_length("long") == "long"
-
-
 @pytest.mark.parametrize("preset", list(CLIP_DURATIONS))
 def test_every_preset_leaves_room_to_finish_a_sentence(preset):
+    assert normalize_clip_length(preset) == preset
     bounds = clip_duration(preset)
     assert bounds.ideal_maximum <= bounds.maximum - 5
 

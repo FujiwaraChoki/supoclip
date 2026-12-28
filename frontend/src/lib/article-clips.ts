@@ -1,4 +1,5 @@
 import assets from "@/lib/article-clip-assets.json";
+import { getLocalizedCreatorGuideContent } from "@/lib/localized-guides";
 
 export interface ArticleClipSource {
   title: string;
@@ -40,6 +41,15 @@ export function getArticleClip(id: string) {
 }
 
 export const articleClipGalleries: Record<string, ArticleClipGallery> = {
+  "how-much-time-does-ai-clipping-actually-save": {
+    afterSection: "editing",
+    heading: "Review two earlier edits of the same interview",
+    intro: "Use the source links to compare the finished cuts with the original.",
+    examples: [
+      { clipId: "ton-1", note: "Check whether the opening gives enough context for a new viewer." },
+      { clipId: "ton-2", note: "Listen for the opening idea and compare the caption spellings with the audio." },
+    ],
+  },
   "podcast-to-shorts": {
     afterSection: "example",
     heading: "From a recorded conversation to a complete answer",
@@ -104,6 +114,22 @@ export const articleClipGalleries: Record<string, ArticleClipGallery> = {
     ],
   },
 };
+
+export function getArticleClipGallery(slug: string, locale?: string): ArticleClipGallery | undefined {
+  const base = articleClipGalleries[slug];
+  if (!base) return undefined;
+  const localized = getLocalizedCreatorGuideContent(slug, locale)?.gallery;
+  if (!localized) return base;
+  return {
+    ...base,
+    heading: localized.heading,
+    intro: localized.intro,
+    examples: base.examples.map((example) => ({
+      ...example,
+      note: localized.notes[example.clipId] ?? example.note,
+    })),
+  };
+}
 
 export function getArticleVideoObjects(slug: string, siteUrl: string) {
   const gallery = articleClipGalleries[slug];

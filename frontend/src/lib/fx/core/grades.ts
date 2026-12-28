@@ -6,11 +6,11 @@
 // gradeMatrix(id) → the same ops composed into one 4×5 colour matrix (W3C filter-effects definitions). rasterize uses
 //                   it through ImageData when the host has no ctx.filter; it is also the documented Plan B mapping for
 //                   an ffmpeg drawer: rows R,G,B → colorchannelmixer rr:rg:rb, gr:gg:gb, br:bg:bb (+ offsets via lutrgb).
-import type { Blend, DrawOp } from "./host";
-import { gradientOp, pictureMatrix, rectOp, round3 } from "./layout";
-import { composeMatrix, filterFunctionMatrix, IDENTITY_MATRIX, type ColorMatrix } from "./raster";
-import { registerGlobal, registerPicture } from "./registry";
-import type { GradeId } from "./types";
+import type { Blend, DrawOp } from "./host.ts";
+import { gradientOp, pictureMatrix, rectOp, round3 } from "./layout.ts";
+import { composeMatrix, filterFunctionMatrix, IDENTITY_MATRIX, type ColorMatrix } from "./raster.ts";
+import { registerGlobal, registerPicture } from "./registry.ts";
+import type { GradeId } from "./types.ts";
 
 export type GradeOp = ["brightness" | "contrast" | "saturate" | "hue-rotate" | "sepia" | "grayscale", number];
 export interface GradeSpec {

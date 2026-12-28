@@ -1,6 +1,6 @@
 // S → E cue mapping through play-order segments: mirror of backend/src/edit_fx/mapping.py (mapped_cues/mapped_beats).
 // Follows mapped_broll (editor_document.py) for spans; instants map by their start only (INSTANT_KINDS).
-import { INSTANT_KINDS, type Beat, type CaptionRow, type FxCue } from "./types";
+import { INSTANT_KINDS, type Beat, type CaptionRow, type FxCue } from "./types.ts";
 
 /** A play-order segment (already continuous-merged): id, S start, S end. Tuples mirror the Python signature. */
 export type SegmentSpan = readonly [string, number, number] | { readonly id: string; readonly start: number; readonly end: number };

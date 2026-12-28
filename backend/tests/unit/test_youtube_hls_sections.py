@@ -435,9 +435,19 @@ def test_interrupted_selection_reuses_media_and_keeps_audio_in_sync(hls_server, 
          'ext': 'm4a', 'vcodec': 'none', 'acodec': 'aac'},
     ]
     info = {'duration': 20, 'formats': formats}
-    monkeypatch.setattr(mod, 'extract_video_info', Mock(side_effect=[
-        info, mod.YouTubeDownloadError('interrupted'),
-    ]))
+    extract_calls = []
+    monkeypatch.setattr(mod, 'extract_video_info', lambda *args: (extract_calls.append(args), info)[1])
+    real_native = mod.native_download_format
+    native_calls = 0
+
+    def interrupt_second_window(*args, **kwargs):
+        nonlocal native_calls
+        native_calls += 1
+        if native_calls == 3:
+            raise mod.YouTubeDownloadError('interrupted')
+        return real_native(*args, **kwargs)
+
+    monkeypatch.setattr(mod, 'native_download_format', interrupt_second_window)
 
     def materialize():
         return source.materialize_clip_source(
@@ -447,10 +457,12 @@ def test_interrupted_selection_reuses_media_and_keeps_audio_in_sync(hls_server, 
 
     with pytest.raises(mod.YouTubeDownloadError, match='interrupted'):
         materialize()
+    assert len(extract_calls) == 1
     assert any(path.startswith('/v000.') for path in requests)
     requests.clear()
-    monkeypatch.setattr(mod, 'extract_video_info', lambda *args: info)
+    monkeypatch.setattr(mod, 'native_download_format', real_native)
     output = materialize()
+    assert len(extract_calls) == 2
     assert not any(path.startswith('/v000.') for path in requests)
     timeline = source.load_time_map(output)
     assert timeline.covered_local_range(1, 18) == pytest.approx((0, 17))

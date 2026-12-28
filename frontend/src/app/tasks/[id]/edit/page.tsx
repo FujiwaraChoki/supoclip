@@ -16,6 +16,7 @@ export default function TaskEditPage() {
   const t = useTranslations("editor");
   const { id } = useParams<{ id: string }>();
   const requested = useSearchParams().get("clip");
+  const requestedRef = useRef(requested);
   const router = useRouter();
   const { data: session, isPending } = useSession();
   const signedIn = Boolean(session?.user);
@@ -28,8 +29,13 @@ export default function TaskEditPage() {
     [selected, setSelected] = useState<string | null>(null);
   const [loading, setLoading] = useState(true),
     [error, setError] = useState<string | null>(null);
+  const syncClipParam = useCallback((clipId: string) => {
+    const url = new URL(window.location.href);
+    url.searchParams.set("clip", clipId);
+    window.history.replaceState(null, "", url);
+  }, []);
   const load = useCallback(
-    async (select?: string) => {
+    async (select?: string, options?: { throwOnError?: boolean }) => {
       try {
         const next = await editorRequest<{
           source_title: string;
@@ -46,19 +52,25 @@ export default function TaskEditPage() {
               select ??
               (result.clips.some((c) => c.id === current)
                 ? current
-                : (result.clips.find((c) => c.id === requested)?.id ??
+                : (result.clips.find((c) => c.id === requestedRef.current)?.id ??
                   result.clips[0]?.id ??
                   null)),
           );
+          if (select) syncClipParam(select);
         }
         setError(null);
       } catch (e) {
+        if (options?.throwOnError) throw e;
         setError((e as Error).message);
       } finally {
         setLoading(false);
       }
     },
-    [id, requested],
+    [id, syncClipParam],
+  );
+  const refreshClips = useCallback(
+    (select?: string) => load(select, { throwOnError: true }),
+    [load],
   );
   // The iOS app links here in Safari, which may not have a session yet.
   useEffect(() => {
@@ -106,11 +118,9 @@ export default function TaskEditPage() {
       clip={clip}
       onSelect={(clipId) => {
         setSelected(clipId);
-        const url = new URL(window.location.href);
-        url.searchParams.set("clip", clipId);
-        window.history.replaceState(null, "", url);
+        syncClipParam(clipId);
       }}
-      refreshClips={load}
+      refreshClips={refreshClips}
     />
   );
 }

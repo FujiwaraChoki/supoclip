@@ -1651,9 +1651,10 @@ def _segments(
     ):
         ranges = index.ranges_for(first, last, skips)
         prefix = part_label(pi.language, number) if pi.setting("part_labels") else ""
-        hook_title = compose_title(copy.title, prefix=prefix)
         fades = [PART_JUNCTION_FADE] * (len(ranges) - 1)
         text = index.text(first, last, skips)
+        title = ai.hook_title_for_speech(copy.title, text) or ""
+        hook_title = compose_title(title, prefix=prefix)
         extra_meta: dict[str, Any] = {}
         own_start = ranges[0]
         if number == 1 and cold_open is not None:
@@ -1682,7 +1683,7 @@ def _segments(
                 meta={
                     "series_title": series_title,
                     "part_count": count,
-                    "title": copy.title,
+                    "title": title,
                     "delivers": copy.delivers,
                     "ends_on": copy.ends_on,
                     "post_caption": copy.post_caption,
@@ -1699,7 +1700,7 @@ def _segments(
         plan_parts.append(
             {
                 "part_number": number,
-                "title": copy.title,
+                "title": title,
                 "delivers": copy.delivers,
                 "ends_on": copy.ends_on,
                 "post_caption": copy.post_caption,

@@ -22,6 +22,7 @@
   "hookMeta": "Hook {hook} · ",
   "viewCount": "{count, plural, one {{formatted} Aufruf} other {{formatted} Aufrufe}}",
   "openPost": "Beitrag öffnen",
+  "updated": "Aktualisiert {ago}",
   "byPlatform": "Nach Plattform",
   "platform": "Plattform",
   "posts": "Beiträge",

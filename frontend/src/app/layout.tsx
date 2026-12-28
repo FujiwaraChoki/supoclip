@@ -11,7 +11,9 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { FeedbackButton } from "@/components/feedback-button";
 import { PostHogIdentity } from "@/components/posthog-identity";
 import { ThemeProvider } from "@/components/theme-provider";
+import { QueryProvider } from "@/components/query-provider";
 import { intlLocale } from "@/i18n/config";
+import { CORE_CLIENT_NAMESPACES, pickMessages } from "@/i18n/client-messages";
 import { APP_STORE_ID, COMPANY_NAME, getSiteUrl } from "@/lib/site";
 
 const geistSans = Geist({
@@ -89,7 +91,7 @@ export default async function RootLayout({
   children: React.ReactNode;
 }>) {
   const locale = await getLocale();
-  const messages = await getMessages();
+  const messages = pickMessages(await getMessages(), CORE_CLIENT_NAMESPACES);
 
   return (
     <html lang={intlLocale(locale)} suppressHydrationWarning>
@@ -133,6 +135,7 @@ export default async function RootLayout({
       </head>
       <body className={`${geistSans.variable} ${geistMono.variable} ${syne.variable} antialiased`}>
         <ThemeProvider>
+          <QueryProvider>
           <NextIntlClientProvider locale={locale} messages={messages}>
             <TooltipProvider>
               {children}
@@ -143,6 +146,7 @@ export default async function RootLayout({
               <Toaster />
             </TooltipProvider>
           </NextIntlClientProvider>
+          </QueryProvider>
         </ThemeProvider>
       </body>
     </html>

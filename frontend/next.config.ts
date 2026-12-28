@@ -18,15 +18,52 @@ const posthogRewrites = isPostHogEnabled
     ]
   : [];
 
+const STATIC_MEDIA_CACHE_CONTROL = "public, max-age=86400, stale-while-revalidate=604800";
+
 const nextConfig: NextConfig = {
   distDir: process.env.NEXT_BUILD_DIR || ".next",
   output: 'standalone',
+  compress: true,
+  images: {
+    formats: ["image/avif", "image/webp"],
+  },
+  experimental: {
+    optimizePackageImports: [
+      "lucide-react",
+      "motion",
+      "radix-ui",
+      "@radix-ui/react-alert-dialog",
+      "@radix-ui/react-avatar",
+      "@radix-ui/react-label",
+      "@radix-ui/react-popover",
+      "@radix-ui/react-progress",
+      "@radix-ui/react-select",
+      "@radix-ui/react-separator",
+      "@radix-ui/react-slider",
+      "@radix-ui/react-slot",
+      "@radix-ui/react-switch",
+    ],
+  },
   // Keep canonical tags in the initial <head>, including for Googlebot.
   htmlLimitedBots: /.*/,
   // PostHog's API paths end in a slash (e.g. /e/); don't redirect them.
   skipTrailingSlashRedirect: isPostHogEnabled,
   typescript: {
     ignoreBuildErrors: false,
+  },
+  async headers() {
+    return [
+      "/clips/:path*",
+      "/videos/:path*",
+      "/onboarding/:path*",
+      "/tours/:path*",
+      "/billing/:path*",
+      "/brand/:path*",
+      "/blog/:path*",
+    ].map((source) => ({
+      source,
+      headers: [{ key: "Cache-Control", value: STATIC_MEDIA_CACHE_CONTROL }],
+    }));
   },
   async rewrites() {
     return [

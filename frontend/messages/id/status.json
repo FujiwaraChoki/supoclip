@@ -15,5 +15,14 @@
   },
   "lastUpdated": "Terakhir diperbarui:",
   "timezone": "(Zurich)",
-  "back": "Kembali ke SupoClip"
+  "back": "Kembali ke SupoClip",
+  "maintenance": {
+    "heading": "Pemeliharaan terjadwal",
+    "scheduled": "Terjadwal",
+    "inProgress": "Sedang berlangsung",
+    "bannerLabel": "Pemeliharaan terjadwal",
+    "scheduledFor": "Pemeliharaan terjadwal: {range} (waktu Zurich)",
+    "activeUntil": "Pemeliharaan sedang berlangsung hingga {time} (waktu Zurich)",
+    "viewStatus": "Lihat halaman status"
+  }
 }

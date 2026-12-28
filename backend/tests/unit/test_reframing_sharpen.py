@@ -17,7 +17,7 @@ def test_kenburns_fragment_sharpens_after_zoompan():
 
     assert fragment is not None
     assert fragment.endswith(f",{UPSCALE_SHARPEN_FILTER},setsar=1")
-    assert fragment.index("zoompan") < fragment.index(UPSCALE_SHARPEN_FILTER)
+    assert fragment.index("eval=frame") < fragment.index(UPSCALE_SHARPEN_FILTER)
 
 
 def test_static_vertical_crop_sharpens_after_upscale():
@@ -46,10 +46,10 @@ def test_compositor_sharpens_face_crop_only():
     )
     layers = {part.split("]", 1)[0].lstrip("["): part for part in graph.split(";")}
 
-    assert UPSCALE_SHARPEN_FILTER in layers["crsrc"]
-    assert UPSCALE_SHARPEN_FILTER not in layers["bgsrc"]
+    assert UPSCALE_SHARPEN_FILTER in layers["s0"]
+    assert UPSCALE_SHARPEN_FILTER not in layers["alt1bgsrc"]
     # Landscape content is downscaled into the fit layer, so it stays unsharpened.
-    assert UPSCALE_SHARPEN_FILTER not in layers["ftsrc"]
+    assert UPSCALE_SHARPEN_FILTER not in layers["alt1ftsrc"]
 
 
 def test_original_format_is_not_sharpened(tmp_path):

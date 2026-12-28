@@ -94,9 +94,11 @@ export async function exportDraft(
   mixOptions: OfflineMixOptions = {},
 ) {
   assertBrowserExportable(doc);
+  signal.throwIfAborted();
   // Preserve a continuous dissolve (and frame timestamps) through UI splits.
   doc = { ...doc, segments: renderSegments(doc.segments) };
   const m = await import("mediabunny");
+  signal.throwIfAborted();
   const size = outputSize(doc, asset.width, asset.height);
   const bitrate = preset === "reels" ? 12_000_000 : 10_000_000;
   const fxProgram = await exportAudioProgram(doc);
@@ -187,6 +189,12 @@ export async function exportDraft(
     if (audioSource) output.addAudioTrack(audioSource);
     await output.start();
     const duration = editDuration(doc);
+    // Link both producers with a shared abort controller so a failure in either stops the sibling immediately.
+    const workControl = new AbortController();
+    const onOuterAbort = () => workControl.abort(signal.reason);
+    if (signal.aborted) workControl.abort(signal.reason);
+    else signal.addEventListener("abort", onOuterAbort, { once: true });
+    const workSignal = workControl.signal;
     const brollLayer = async (at: number) => {
       const piece = pieces.find((p) => at >= p.start && at < p.end);
       const brollSample = piece
@@ -220,7 +228,7 @@ export async function exportDraft(
         const sink = new m.VideoSampleSink(video);
         for await (const sample of sink.samples(segment.start, segment.end)) {
           try {
-            signal.throwIfAborted();
+            workSignal.throwIfAborted();
             const start = Math.max(segment.start, sample.timestamp),
               end = Math.min(segment.end, sample.timestamp + sample.duration);
             if (end <= start) continue;
@@ -270,13 +278,14 @@ export async function exportDraft(
               sample?.close();
               continue;
             }
-            signal.throwIfAborted();
-            // A missing frame repeats the previous picture; before the first decodable one the picture is black, but
-            // the frame (captions, effects) is still drawn so the export keeps exactly one frame per 1/30 s.
+            // Adopt sample into `last` before abort check so `finally` always closes it.
             if (sample && sample !== last) {
               last?.close();
               last = sample;
             }
+            workSignal.throwIfAborted();
+            // A missing frame repeats the previous picture; before the first decodable one the picture is black, but
+            // the frame (captions, effects) is still drawn so the export keeps exactly one frame per 1/30 s.
             const picture = last;
             const { layer, brollSample } = await brollLayer(frame.at);
             try {
@@ -312,7 +321,7 @@ export async function exportDraft(
         const sink = new m.AudioSampleSink(audio);
         for await (const sample of sink.samples(segment.start, segment.end)) {
           try {
-            signal.throwIfAborted();
+            workSignal.throwIfAborted();
             const startFrame = Math.max(
               0,
               Math.ceil((segment.start - sample.timestamp) * sample.sampleRate),
@@ -367,7 +376,7 @@ export async function exportDraft(
           const sink = new m.AudioSampleSink(audio);
           for await (const sample of sink.samples(segment.start, segment.end)) {
             try {
-              signal.throwIfAborted();
+              workSignal.throwIfAborted();
               const rate = sample.sampleRate;
               const startFrame = Math.max(0, Math.ceil((segment.start - sample.timestamp) * rate));
               const endFrame = Math.min(sample.numberOfFrames, Math.floor((segment.end - sample.timestamp) * rate));
@@ -403,12 +412,12 @@ export async function exportDraft(
       const mixed = await renderOfflineMix(
         program,
         voice ? { ...(voice as VoiceBuffer), gain: doc.muted ? 0 : doc.volume } : null,
-        { ...mixOptions, signal },
+        { ...mixOptions, signal: workSignal },
       );
       const [left, right] = mixed.channels;
       const chunk = Math.round(AUDIO_CHUNK_SECONDS * mixed.sampleRate);
       for (let from = 0; from < left.length; from += chunk) {
-        signal.throwIfAborted();
+        workSignal.throwIfAborted();
         const n = Math.min(chunk, left.length - from);
         const data = new Float32Array(n * 2);
         data.set(left.subarray(from, from + n), 0);
@@ -428,11 +437,24 @@ export async function exportDraft(
       }
       audioSource.close();
     };
+    const abortOnFailure = async (task: Promise<void>) => {
+      try {
+        await task;
+      } catch (err) {
+        if (!workControl.signal.aborted) workControl.abort(err);
+        throw err;
+      }
+    };
     // Await both producers before releasing input/output, including on failure.
-    const outcomes = await Promise.allSettled([
-      fxFrames ? renderFxVideo() : renderVideo(),
-      fxProgram ? renderFxAudio(fxProgram) : renderAudio(),
-    ]);
+    let outcomes: PromiseSettledResult<void>[];
+    try {
+      outcomes = await Promise.allSettled([
+        abortOnFailure(fxFrames ? renderFxVideo() : renderVideo()),
+        abortOnFailure(fxProgram ? renderFxAudio(fxProgram) : renderAudio()),
+      ]);
+    } finally {
+      signal.removeEventListener("abort", onOuterAbort);
+    }
     const failed = outcomes.find(
       (r): r is PromiseRejectedResult => r.status === "rejected",
     );

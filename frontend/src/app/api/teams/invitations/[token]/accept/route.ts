@@ -1,9 +1,8 @@
 import { NextResponse } from "next/server";
+import { teamErrorResponse } from "@/app/api/teams/responses";
 import { getServerSession } from "@/server/session";
-import { acceptTeamInvitation, TeamError } from "@/server/teams";
-import { WORKSPACE_COOKIE } from "@/server/workspace";
-
-const COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 365;
+import { acceptTeamInvitation } from "@/server/teams";
+import { setWorkspaceCookie } from "@/server/workspace";
 
 export async function POST(
   _request: Request,
@@ -22,25 +21,12 @@ export async function POST(
       userEmail: session.user.email,
     });
     const response = NextResponse.json({ joined });
-    response.cookies.set(WORKSPACE_COOKIE, joined.teamId, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      path: "/",
-      maxAge: COOKIE_MAX_AGE_SECONDS,
-    });
+    setWorkspaceCookie(response, joined.teamId);
     return response;
   } catch (error) {
-    if (error instanceof TeamError) {
-      return NextResponse.json(
-        { error: error.message, code: error.code, ...(error.details ?? {}) },
-        { status: error.status },
-      );
-    }
-    console.error("Failed to accept team invitation", error);
-    return NextResponse.json(
-      { error: "Failed to accept invitation" },
-      { status: 500 },
-    );
+    return teamErrorResponse(error, "Failed to accept invitation", {
+      includeDetails: true,
+      logMessage: "Failed to accept team invitation",
+    });
   }
 }

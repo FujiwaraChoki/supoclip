@@ -14,6 +14,7 @@ import aiofiles
 from starlette.background import BackgroundTask
 
 from ...config import get_config
+from ..http_cache import json_response_with_etag
 from ...media_storage import MediaStorage, STORAGE_ERRORS, media_work
 from ...media.upload_ingest import (
     UploadRejected,
@@ -175,7 +176,7 @@ async def get_available_fonts_route(
         # Coverage queries launch Fontconfig; keep cold scans off the API loop.
         fonts = await asyncio.to_thread(list_available_fonts, user_id=user_id)
         logger.info(f"Found {len(fonts)} available fonts")
-        return {"fonts": fonts}
+        return json_response_with_etag(request, {"fonts": fonts}, cache_control="private, no-cache")
 
     except HTTPException:
         raise
@@ -330,7 +331,7 @@ async def delete_font(
 
 
 @router.get("/transitions")
-async def get_available_transitions():
+async def get_available_transitions(request: Request):
     """Get list of available transition effects."""
     try:
         from ...video_utils import get_available_transitions
@@ -351,7 +352,11 @@ async def get_available_transitions():
             )
 
         logger.info(f"Found {len(transition_info)} available transitions")
-        return {"transitions": transition_info}
+        return json_response_with_etag(
+            request,
+            {"transitions": transition_info},
+            cache_control="public, max-age=300, stale-while-revalidate=3600",
+        )
 
     except Exception as e:
         logger.error(f"Error retrieving transitions: {str(e)}")
@@ -361,7 +366,7 @@ async def get_available_transitions():
 
 
 @router.get("/caption-templates")
-async def get_caption_templates(include: str | None = None):
+async def get_caption_templates(request: Request, include: str | None = None):
     """Get available caption templates.
 
     Returns a stable default list if optional template module is unavailable.
@@ -387,19 +392,28 @@ async def get_caption_templates(include: str | None = None):
         from ...caption_templates import get_template_info
 
         templates = get_template_info(include_fx=True) if include_fx else get_template_info()
-        return {"templates": templates or default_templates}
+        payload = {"templates": templates or default_templates}
     except Exception:
-        return {"templates": default_templates}
+        payload = {"templates": default_templates}
+    return json_response_with_etag(
+        request,
+        payload,
+        cache_control="public, max-age=300, stale-while-revalidate=3600",
+    )
 
 
 @router.get("/broll/status")
-async def get_broll_status():
+async def get_broll_status(request: Request):
     """Return whether B-roll integrations are configured."""
     config = get_config()
-    return {
-        "configured": bool(config.pexels_api_key),
-        "provider": "pexels" if config.pexels_api_key else None,
-    }
+    return json_response_with_etag(
+        request,
+        {
+            "configured": bool(config.pexels_api_key),
+            "provider": "pexels" if config.pexels_api_key else None,
+        },
+        cache_control="public, max-age=60, stale-while-revalidate=300",
+    )
 
 
 def _idempotency_key(request: Request) -> str | None:
@@ -478,10 +492,20 @@ async def upload_video(request: Request, db: AsyncSession = Depends(get_db)):
             published.unlink(missing_ok=True)
 
 
+async def _plan_upload_bytes(db: AsyncSession, auth_ctx: AuthContext) -> int:
+    """Upload size cap for the caller's active workspace (personal or team)."""
+    summary = await BillingService(db).get_usage_summary(
+        auth_ctx.user_id, team_id=auth_ctx.team_id
+    )
+    limit = summary.get("max_upload_bytes")
+    return limit if isinstance(limit, int) and limit > 0 else get_config().max_video_upload_bytes
+
+
 @router.post("/upload/authorize")
 @media_work
 async def authorize_upload(request: Request, db: AsyncSession = Depends(get_db)):
-    user_id = await _get_authenticated_user_id(request, db)
+    auth_ctx = await _get_auth_context(request, db)
+    user_id = auth_ctx.user_id
     storage = MediaStorage()
     if not storage.enabled:
         return {"storage": "local"}
@@ -496,7 +520,8 @@ async def authorize_upload(request: Request, db: AsyncSession = Depends(get_db))
         content_type = payload.get("contentType") or "application/octet-stream"
         if not isinstance(content_type, str) or len(content_type) > 128:
             raise ValueError("Invalid content type")
-        session_id = await reserve_upload(db, user_id, size, storage.config)
+        max_bytes = await _plan_upload_bytes(db, auth_ctx)
+        session_id = await reserve_upload(db, user_id, size, storage.config, max_bytes=max_bytes)
         authorization = {}
         def begin():
             # Retain the SDK result even if cancellation prevents delivery of

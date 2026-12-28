@@ -9,31 +9,10 @@ import { createCanvas, GlobalFonts, ImageData, loadImage } from "@napi-rs/canvas
 import type { Canvas, Image, SKRSContext2D } from "@napi-rs/canvas";
 import { extractAlpha, forceOpaque } from "./protocol.ts";
 
-export type Mat2D = [number, number, number, number, number, number];
-export type Blend =
-  | "source-over"
-  | "multiply"
-  | "screen"
-  | "lighter"
-  | "overlay"
-  | "soft-light"
-  | "destination-in"
-  | "difference"
-  | "color";
+import type { DrawOp } from "../../../frontend/src/lib/fx/core/host.ts";
+import { fontCss } from "../../../frontend/src/lib/fx/core/layout.ts";
 
-/** §4.3 `DrawOp` with `op: "picture"`. */
-export interface PictureOp {
-  op: "picture";
-  transform: Mat2D;
-  filter: string;
-  alpha: number;
-  blend: Blend;
-  channel: "rgb" | "r" | "g" | "b";
-  dx: number;
-  dy: number;
-  cutout: boolean;
-  clip: [number, number, number, number] | null;
-}
+export type PictureOp = Extract<DrawOp, { op: "picture" }>;
 
 export interface EmojiAtlas {
   image: Image | Canvas;
@@ -48,19 +27,6 @@ const CHANNEL_COLOR = { r: "#ff0000", g: "#00ff00", b: "#0000ff" } as const;
 
 export function fontFamilyFor(stem: string): string {
   return `FX-${stem}`;
-}
-
-/**
- * Mirror of fx-core's `FONT_FALLBACK` (frontend/src/lib/fx/core/layout.ts). rasterize() draws text with
- * `fontCss(family, px)`, so the host's `measure` must use the identical string or caption layout and drawing disagree
- * for any glyph the job font lacks. main_test.ts checks this copy against the TypeScript source.
- */
-export const FONT_FALLBACK =
-  '"Noto Sans", "Noto Sans CJK SC", "Noto Sans Arabic", "Noto Sans Devanagari", "Noto Sans Thai", sans-serif';
-
-/** Mirror of fx-core's `fontCss(family, px)`: the canvas font string rasterize() draws text with. */
-export function fxFontCss(family: string, px: number): string {
-  return `${Math.round(px * 1000) / 1000}px "${family}", ${FONT_FALLBACK}`;
 }
 
 /** A CSS font shorthand for a family name, quoting it when needed. */
@@ -121,7 +87,7 @@ export class DenoFxHost {
 
   /** Text advance in px for prepareScene's caption layout, with the same font string rasterize() draws with. */
   measure(text: string, family: string, px: number): number {
-    this.#measureCtx.font = fxFontCss(family, px);
+    this.#measureCtx.font = fontCss(family, px);
     return this.#measureCtx.measureText(text).width;
   }
 

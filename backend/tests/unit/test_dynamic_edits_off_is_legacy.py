@@ -105,7 +105,7 @@ def render_spy(monkeypatch, tmp_path):
     monkeypatch.setattr(video_utils, "probe_video_geometry",
                         lambda _p: SimpleNamespace(display_width=1920, display_height=1080, fps=30.0))
     monkeypatch.setattr(video_utils, "build_vertical_filter_plan", record("build_vertical_filter_plan", plan))
-    monkeypatch.setattr(video_utils, "detect_burned_caption_band", lambda _p: None)
+    monkeypatch.setattr(video_utils, "_resolve_source_captions", lambda *_a, **_k: (None, "none"))
     monkeypatch.setattr(video_utils, "build_assemblyai_ass_subtitles", record("build_assemblyai_ass_subtitles", ass))
     monkeypatch.setattr(video_utils, "render_reframed_clip_ffmpeg", record("render_reframed_clip_ffmpeg", final))
     monkeypatch.setattr(video_service, "resolve_render_ranges", lambda *_a: RenderRanges(
@@ -135,8 +135,16 @@ async def test_create_single_clip_without_fx_is_untouched(render_spy, template, 
     assert "template_override" not in ass and "caption_words" not in ass
     payload = json.loads(clip_source_map_path(Path(info["path"])).read_text())
     assert not set(payload) & set(FX_SIDECAR_KEYS)
-    # vertical_layout is written by create_single_clip only on the FX path (the batch path always wrote it).
-    assert "vertical_layout" not in payload
+    # The plan the clip was rendered with is recorded, as the batch path always did: the studio replays the
+    # clip's framing, and the framing report says how large each shot is. It is not an FX key.
+    if output_format == "vertical":
+        layout = payload["vertical_layout"]
+        assert (layout["kind"], layout["mode"], layout["video_filter"]) == (
+            "crop", "vf", "crop=608:1080:656:0,zoompan=z=1")
+        assert layout["framing"]["output_format"] == "vertical"
+        assert layout["framing"]["tiny_foreground_seconds"] == 0
+    else:
+        assert "vertical_layout" not in payload
 
 
 async def test_create_video_clips_without_fx_jobs(monkeypatch, tmp_path):

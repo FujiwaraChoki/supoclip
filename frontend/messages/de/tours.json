@@ -57,6 +57,24 @@
       "body": "Das war alles. Füge hier deinen ersten Link ein, den Rest erledigen wir."
     }
   },
+  "creator-agent": {
+    "intro": {
+      "title": "Lern deinen Agenten kennen",
+      "body": "Hier gibst du die Arbeit ab. Sag dem Agenten, was du willst, und er clippt, bearbeitet, schreibt Beschreibungen, plant und postet, mit denselben Werkzeugen wie du."
+    },
+    "talk": {
+      "title": "Sag es, wie du es einem Cutter sagen würdest",
+      "body": "Füg einen Link ein oder häng ein Video an und schreib dazu, was du willst: „drei Clips für TikTok diese Woche“, „schneid die Ähms aus Clip 2 raus“, „poste den besten morgen um 18 Uhr“. Gibt es etwas zu entscheiden, zeigt er dir Optionen zum Antippen."
+    },
+    "suggestions": {
+      "title": "Ideen nur für dich",
+      "body": "Diese Vorschläge kommen aus deinem eigenen Konto: Clips aus deinem neuesten Projekt posten, eine Serie daraus machen oder sehen, was ansteht. Ein Tipp, und Agent legt los."
+    },
+    "calendar": {
+      "title": "Alles in einem Kalender",
+      "body": "Jeder geplante, gepostete und fehlgeschlagene Clip an einem Ort. Zieh einen Beitrag auf einen anderen Tag, um ihn zu verschieben, oder lass den Agenten die Lücken zu guten Zeiten mit deinen besten ungeposteten Clips füllen. Sofort gepostet wird nur mit deinem OK."
+    }
+  },
   "workflows": {
     "intro": {
       "title": "Neu: Workflows",
@@ -129,5 +147,33 @@
       "body": "Jeder Zoom und jeder Sound ist hier ein Block, und die Musikspur zeigt die Musik unter der Stimme. Zieh einen Block, um ihn zu verschieben, doppelklicke, um ihn zu ändern, oder wähl ihn aus und drück Entf. Doppelklicke auf eine leere Stelle, um einen Sound hinzuzufügen."
     }
   },
-  "skip": "Überspringen"
+  "studio-editing": {
+    "intro": {
+      "title": "Einen Clip im Studio korrigieren",
+      "body": "Bildausschnitt daneben, ein Schnitt zu früh, ein Untertitel falsch? Jeden generierten Clip kannst du hier ändern. Ein kurzer Blick auf die drei Dinge, die am häufigsten korrigiert werden."
+    },
+    "framing": {
+      "title": "Den Ausschnitt ändern",
+      "body": "Ein Clip öffnet sich mit dem Bildausschnitt, den SupoClip für jede Einstellung gewählt hat. Drück in diesem Tab auf „Ausschnitt selbst wählen“: Das ganze Video ist wieder da, und du ziehst es an die richtige Stelle oder zoomst."
+    },
+    "cuts": {
+      "title": "Die Schnitte verschieben",
+      "body": "Zieh ein Ende des Clips auf der Timeline, oder drück am Abspielkopf auf In setzen oder Out setzen. Bereich markieren entfernt einen Teil aus der Mitte. Schnitte kürzen einen Clip; über das Video hinaus, aus dem er gemacht wurde, reichen sie nicht."
+    },
+    "save": {
+      "title": "Clip speichern aktualisiert deinen Clip",
+      "body": "Während du arbeitest, bleiben deine Änderungen ein Entwurf. Drück auf Clip speichern, um sie in den Clip in deiner Bibliothek zu übernehmen. Exportieren lädt eine Kopie herunter und lässt deinen Clip, wie er ist."
+    }
+  },
+  "skip": "Überspringen",
+  "live-clipping": {
+    "intro": {
+      "title": "Schneide deinen Stream, während er läuft",
+      "body": "Füge während des Streams den Link deines Twitch-, Kick- oder YouTube-Kanals ein. SupoClip schneidet den neuesten Teil, die letzten 15 Minuten bis 2 Stunden, ohne aufs VOD zu warten."
+    },
+    "follow": {
+      "title": "Oder lass es weiterschneiden",
+      "body": "Schalte „Alle 30 Min. weiter schneiden“ ein, dann kommen jede halbe Stunde neue Clips, bis der Stream endet. Jede Runde verbraucht nur ihre neuen Minuten, und du kannst es im Projekt jederzeit stoppen."
+    }
+  }
 }

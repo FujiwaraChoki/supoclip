@@ -78,4 +78,32 @@ describe("DELETE /api/fonts/[fontName]", () => {
     expect(response.headers.get("cache-control")).toBe("private, no-cache");
   });
 
+  it("forwards If-None-Match and returns 304 Not Modified without downloading font bytes", async () => {
+    vi.mocked(auth.api.getSession).mockResolvedValue({ user: { id: "user-1" } } as never);
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(null, {
+        status: 304,
+        headers: { ETag: '"font-v1"', "Last-Modified": "Wed, 09 Dec 2026 00:00:00 GMT" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await GET(
+      new Request("http://localhost/api/fonts/Inter", {
+        headers: { "If-None-Match": '"font-v1"' },
+      }),
+      { params: Promise.resolve({ fontName: "Inter" }) },
+    );
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://backend:8000/fonts/Inter",
+      expect.objectContaining({
+        headers: expect.objectContaining({ "If-None-Match": '"font-v1"' }),
+      }),
+    );
+    expect(response.status).toBe(304);
+    expect(response.headers.get("etag")).toBe('"font-v1"');
+    expect(response.headers.get("cache-control")).toBe("private, no-cache");
+  });
+
 });

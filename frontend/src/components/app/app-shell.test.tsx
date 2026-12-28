@@ -4,10 +4,13 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AppShell } from "./app-shell";
 
-const router = vi.hoisted(() => ({ push: vi.fn() }));
+const router = vi.hoisted(() => ({ push: vi.fn(), path: "/list" }));
+const notice = vi.hoisted(() => ({ props: null as null | { onOpen: () => void; onDone: () => void } }));
+// The notice itself is covered in chat-moved.test.tsx.
+vi.mock("@/components/agent/chat-moved", () => ({ ChatMoved: (props: { onOpen: () => void; onDone: () => void }) => { notice.props = props; return <p>agent moved</p>; } }));
 
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/list",
+  usePathname: () => router.path,
   useRouter: () => ({ push: router.push, refresh: vi.fn(), replace: vi.fn() }),
 }));
 
@@ -17,9 +20,12 @@ vi.mock("@/lib/auth-client", () => ({
 }));
 
 let workflowsEnabled: boolean;
+let agentStatus: Record<string, unknown>;
 
 beforeEach(() => {
   workflowsEnabled = true;
+  agentStatus = { available: false, reason: "plan", has_chats: false, chat_move: null };
+  router.path = "/list";
   router.push.mockReset();
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
@@ -31,6 +37,7 @@ beforeEach(() => {
         instructions_max_chars: 500,
       });
     }
+    if (url.includes("/api/agent/status")) return Response.json(agentStatus);
     if (url.includes("billing-summary")) return Response.json({ monetization_enabled: false });
     if (url.includes("/api/tasks")) return Response.json({ tasks: [] });
     if (url.includes("announcements")) return Response.json({ announcements: [] });
@@ -68,4 +75,44 @@ it("leaves the shortcuts out when workflows are not enabled", async () => {
   await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).includes("/api/tasks/workflows"))).toBe(true));
   await act(async () => {});
   expect(screen.queryByRole("option", { name: /New series/ })).not.toBeInTheDocument();
+});
+
+it("has Chat in the sidebar, the phone header and the palette for people who can use the agent", async () => {
+  agentStatus = { available: true, reason: null, has_chats: false, chat_move: null };
+  router.path = "/agent/chat-1";
+  openPalette();
+  expect(await screen.findByRole("option", { name: /^Chat/ })).toBeInTheDocument();
+  const links = document.querySelectorAll('[data-tour="nav-chat"]');
+  expect(links).toHaveLength(2);
+  for (const link of links) {
+    expect(link).toHaveAttribute("href", "/agent");
+    expect(link).toHaveAttribute("aria-current", "page");
+  }
+  // Create is its own place now.
+  expect(document.querySelector('aside [data-tour="nav-create"]')).not.toHaveAttribute("aria-current");
+});
+
+it("keeps Chat out of the way for people who can't use it and never did", async () => {
+  openPalette();
+  await screen.findByRole("option", { name: /New generation/ });
+  await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).includes("/api/agent/status"))).toBe(true));
+  await act(async () => {});
+  expect(document.querySelector('[data-tour="nav-chat"]')).toBeNull();
+  expect(screen.queryByRole("option", { name: /^Chat/ })).toBeNull();
+});
+
+it("tells people the agent moved on the create screen, and keeps saying it until they answer", async () => {
+  agentStatus = { available: true, reason: null, has_chats: true, chat_move: "new" };
+  const page = <AppShell tour={{ busy: false }}><p>Page</p></AppShell>;
+  const { rerender } = render(page, { wrapper: TooltipProvider });
+  await waitFor(() => expect(document.querySelector('[data-tour="nav-chat"]')).not.toBeNull());
+  expect(screen.queryByText("agent moved")).toBeNull();
+
+  router.path = "/";
+  rerender(<AppShell tour={{ busy: false }}><p>Page</p></AppShell>);
+  expect(await screen.findByText("agent moved")).toBeInTheDocument();
+  act(() => notice.props!.onOpen());
+  expect(screen.getByText("agent moved")).toBeInTheDocument();
+  act(() => notice.props!.onDone());
+  expect(screen.queryByText("agent moved")).toBeNull();
 });

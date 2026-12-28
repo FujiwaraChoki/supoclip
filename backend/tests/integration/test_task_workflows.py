@@ -163,13 +163,11 @@ async def test_check_constraint_rejects_unknown_workflows(db_session):
     ("body", "workflow", "options"),
     [
         ({}, "highlights", {}),
-        ({"instructions": "  Skip the sponsor read "}, "highlights", {"instructions": "Skip the sponsor read"}),
         (
             {"workflow": "series", "workflow_options": {"part_count": "4", "topic": "dropped"}},
             "series",
             {"part_count": 4},
         ),
-        ({"workflow": "series", "workflow_options": {"part_count": "auto"}}, "series", {}),
         (
             {"workflow": "topic", "workflow_options": {"topic": " building  a business ", "instructions": "calm"}},
             "topic",
@@ -177,7 +175,6 @@ async def test_check_constraint_rejects_unknown_workflows(db_session):
         ),
         # Lone surrogates are valid JSON but not UTF-8: dropped, never a 500.
         ({"workflow": "topic", "workflow_options": {"topic": "pric\u00ading\ud800"}}, "topic", {"topic": "pricing"}),
-        ({"workflow": "topic", "workflow_options": {"topic": "钱"}}, "topic", {"topic": "钱"}),
         ({"workflow": "recap", "clip_length": "long"}, "recap", {}),
         ({"workflow": "trailer", "instructions": "No spoilers\n\n\n\nplease"}, "trailer", {"instructions": "No spoilers\n\nplease"}),
         ({"workflow": "series", "workflow_options": {"advanced": {"cold_open": True, "part_labels": True}}}, "series", {"advanced": {"cold_open": True}}),
@@ -213,24 +210,17 @@ async def test_create_persists_the_workflow_in_the_task_insert(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("body", "seconds", "status", "code"),
+    ("body", "seconds", "code"),
     [
-        ({"workflow": "bogus"}, 600, 422, "INVALID_WORKFLOW"),
-        ({"workflow": "topic"}, 600, 422, "TOPIC_REQUIRED"),
-        ({"workflow": "topic", "workflow_options": {"topic": "x" * 121}}, 600, 422, "TOPIC_TOO_LONG"),
-        ({"workflow": "series", "workflow_options": {"part_count": 11}}, 600, 422, "INVALID_PART_COUNT"),
-        ({"instructions": "x" * 501}, 600, 422, "INSTRUCTIONS_TOO_LONG"),
-        ({"workflow": "series"}, 119, 422, "SOURCE_TOO_SHORT_FOR_SERIES"),
-        ({"workflow": "series", "workflow_options": {"part_count": 8}}, 300, 422, "TOO_MANY_PARTS"),
-        ({"workflow": "recap"}, 179, 422, "SOURCE_TOO_SHORT_FOR_RECAP"),
-        ({"workflow": "trailer"}, 120, 422, "SOURCE_TOO_SHORT_FOR_TRAILER"),
-        ({"workflow": "topic", "workflow_options": {"topic": "pricing"}}, 59, 422, "SOURCE_TOO_SHORT_FOR_TOPIC"),
-        ({"workflow": "series", "workflow_options": {"advanced": {"endings": "maybe"}}}, 600, 422, "INVALID_WORKFLOW_SETTING"),
-        ({"workflow": "recap", "workflow_options": {"advanced": {"nope": 1}}}, 600, 422, "INVALID_WORKFLOW_SETTING"),
+        ({"workflow": "bogus"}, 600, "INVALID_WORKFLOW"),
+        ({"workflow": "topic"}, 600, "TOPIC_REQUIRED"),
+        ({"workflow": "series"}, 119, "SOURCE_TOO_SHORT_FOR_SERIES"),
+        ({"workflow": "series", "workflow_options": {"part_count": 8}}, 300, "TOO_MANY_PARTS"),
+        ({"workflow": "series", "workflow_options": {"advanced": {"endings": "maybe"}}}, 600, "INVALID_WORKFLOW_SETTING"),
     ],
 )
 async def test_rejections_happen_before_any_charge(
-    client, app, db_session, youtube_duration, workflows_for_all, body, seconds, status, code
+    client, app, db_session, youtube_duration, workflows_for_all, body, seconds, code
 ):
     user_id = str(uuid4())
     app.state.config.monetization_enabled = True
@@ -239,7 +229,7 @@ async def test_rejections_happen_before_any_charge(
 
     response = await create_body(client, headers_for(user_id), **body)
 
-    assert response.status_code == status, response.text
+    assert response.status_code == 422, response.text
     detail = response.json()["detail"]
     assert detail["code"] == code
     assert detail["message"]

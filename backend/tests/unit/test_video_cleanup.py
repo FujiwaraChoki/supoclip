@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from src.services.video_service import VideoService
-from src.clip_source_map import load_clip_source_ranges, save_clip_source_ranges
+from src.clip_source_map import load_clip_source_ranges
 from src.media.common import (
     PAUSE_EDGE_PADDING_SECONDS,
     PAUSE_LEAD_IN_SECONDS,
@@ -11,6 +11,7 @@ from src.media.common import (
     PAUSE_TAIL_SECONDS,
 )
 from src.media.ffmpeg import crossfade_fade_for_ranges, rendered_clip_duration
+from src.media.render_ranges import resolve_render_ranges
 from src.video_utils import (
     build_clip_keep_ranges,
     build_keep_ranges_from_source_ranges,
@@ -230,7 +231,7 @@ def test_build_keep_ranges_from_source_ranges_recomputes_each_range(monkeypatch)
 @pytest.mark.asyncio
 async def test_create_single_clip_keeps_timing_fields_consistent(monkeypatch, tmp_path):
     async def fake_run_in_thread(_fn, *_args, **_kwargs):
-        if _fn is rendered_clip_duration:
+        if _fn in (rendered_clip_duration, resolve_render_ranges):
             return _fn(*_args, **_kwargs)
         return True
 
@@ -254,6 +255,7 @@ async def test_create_single_clip_keeps_timing_fields_consistent(monkeypatch, tm
     assert clip["duration"] == pytest.approx(3.0 - crossfade_fade_for_ranges([(10.0, 11.0), (12.0, 14.0)]))
     assert clip["start_time"] == "00:10"
     assert clip["end_time"] == "00:20"
+    assert load_clip_source_ranges(Path(clip["path"])) == [(10.0, 11.0), (12.0, 14.0)]
 
 
 def test_create_clips_from_segments_keeps_timing_fields_consistent(
@@ -328,26 +330,6 @@ def test_create_clips_from_segments_uses_source_ranges_when_recomputing_cleanup(
     assert captured["source_ranges"] == [(10.0, 11.0), (13.0, 15.0)]
     assert captured["cleanup_settings"] == {"cut_long_pauses": True}
     assert clips[0]["duration"] == pytest.approx(2.6 - crossfade_fade_for_ranges([(10.1, 10.9), (13.1, 14.9)]))
-
-
-@pytest.mark.asyncio
-async def test_apply_single_transition_copies_clip_source_map(monkeypatch, tmp_path):
-    current_clip_path = tmp_path / "clip.mp4"
-    current_clip_path.write_bytes(b"clip")
-    save_clip_source_ranges(current_clip_path, [(10.0, 11.0), (12.0, 14.0)])
-
-    clip_info = await VideoService.apply_single_transition(
-        prev_clip_path=tmp_path / "prev.mp4",
-        current_clip_info={
-            "filename": "clip.mp4",
-            "path": str(current_clip_path),
-        },
-        clip_index=1,
-        output_dir=tmp_path,
-    )
-
-    transitioned_path = Path(clip_info["path"])
-    assert load_clip_source_ranges(transitioned_path) == [(10.0, 11.0), (12.0, 14.0)]
 
 
 def test_create_optimized_clip_fast_path_uses_keep_range_start(monkeypatch, tmp_path):

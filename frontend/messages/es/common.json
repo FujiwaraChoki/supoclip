@@ -20,5 +20,6 @@
   "duration": {
     "hours": "{count, plural, one {# hora} other {# horas}}",
     "minutes": "{count, plural, one {# minuto} other {# minutos}}"
-  }
+  },
+  "grantExpiry": "El acceso temporal termina el {date}. Sin renovación automática."
 }

@@ -1,15 +1,14 @@
+import type { Locale } from "@/i18n/config";
 import type { BlogPost } from "@/lib/blog-posts";
+import {
+  GUIDE_LOCALES,
+  getLocalizedCreatorGuideContent,
+  isLocalizedGuideSlug,
+  resolveContentLocale,
+  type GuideSection,
+} from "@/lib/localized-guides";
 
-export interface GuideSection {
-  id: string;
-  heading: string;
-  paragraphs: string[];
-  steps?: string[];
-  bullets?: string[];
-  table?: { caption: string; headers: string[]; rows: string[][] };
-  links?: Array<{ href: string; label: string }>;
-  example?: "editor";
-}
+export type { GuideSection };
 
 export interface CreatorGuide {
   post: BlogPost;
@@ -21,7 +20,14 @@ export interface CreatorGuide {
 }
 
 const publishedAt = "2026-10-26";
-const post = (slug: string, title: string, description: string, keywords: string[], readingTime: string): BlogPost => ({
+const post = (
+  slug: string,
+  title: string,
+  description: string,
+  keywords: string[],
+  readingTime: string,
+  languages: readonly Locale[] = isLocalizedGuideSlug(slug) ? GUIDE_LOCALES : ["en"],
+): BlogPost => ({
   slug, title, description, keywords, readingTime,
   summary: description,
   eyebrow: "Creator workflow",
@@ -29,17 +35,18 @@ const post = (slug: string, title: string, description: string, keywords: string
   publishedAt,
   updatedAt: publishedAt,
   author: "SupoClip Team",
-  language: "en",
+  languages,
 });
 
-/** English editorial guides. Explicit language keeps untranslated copy and schema honest. */
+/** Editorial creator guides. Explicit `languages` keeps translated locales and English fallbacks honest. */
 export const creatorGuides: CreatorGuide[] = [
   {
     post: {
-      ...post("podcast-to-shorts", "How to Turn a Video Podcast into Shorts and Reels", "Turn a video podcast into captioned Shorts and Reels: choose standalone moments, fix speaker framing, review subtitles, and export clips with SupoClip.", ["podcast to shorts", "podcast clips", "podcast to reels", "video podcast clipper"], "7 min read"),
+      ...post("podcast-to-shorts", "How to Turn a Podcast into 10 Shorts", "Plan ten distinct cuts from one podcast, find stories the first pass missed and check each captioned Short against the original.", ["podcast to shorts", "podcast clips", "podcast to reels", "video podcast clipper"], "7 min read"),
+      updatedAt: "2026-12-28",
       image: { src: "/clips/articles/ton-source.jpg", alt: "Ton Roosendaal in the source interview used for the SupoClip conversation clipping example", width: 960, height: 540 },
     },
-    intro: "A useful podcast clip gives a new viewer a complete idea without asking them to watch the episode first. Start with a question, surprising observation, or specific lesson; keep the explanation that earns the payoff. Here is a repeatable way to do that with a video podcast, from the original recording to the final vertical export.",
+    intro: "Ten Shorts is an editorial target. A strong episode might give you four lessons, three mistakes, two stories and one surprising answer. Give each a working title before editing. If two titles promise the same thing, keep the better answer and leave the slot empty.",
     sections: [
       {
         id: "prepare", heading: "1. Start with a recording you can repurpose",
@@ -47,8 +54,8 @@ export const creatorGuides: CreatorGuide[] = [
         bullets: ["Keep an episode title, guest name, and source link with your project notes.", "Check source duration against your hosted plan before submitting a long episode.", "If a source link cannot be imported, upload your own original video file."],
       },
       {
-        id: "select", heading: "2. Generate candidates, then choose complete ideas",
-        paragraphs: ["Paste the episode link into SupoClip or upload the file. The app transcribes speech and proposes short segments. Treat the scores as a review order: a high score tells you which candidate to inspect first, not how many views it will receive.", "Play each candidate without the rest of the conversation. Can you identify the subject in the opening sentence? Does the answer deliver something specific? A clip that starts with ‘that was the problem’ needs an earlier sentence or a different starting point. Trim greetings and repeated setup, but keep any qualification that changes the speaker's meaning."],
+        id: "select", heading: "2. Make a first cut, then look for missing stories",
+        paragraphs: ["Paste the episode link into SupoClip or upload the file. The app transcribes speech and proposes short segments. Start with Highlights. Write down a title and timestamp for each keeper. Suppose six survive. Check the show notes for the other four, then review those passages in the source recording. Use Topic for a specific missing story, such as the first failed launch. Check the extra processing allowance before starting another run.", "Play each candidate without the rest of the conversation. Can you identify the subject in the opening sentence? Does the answer deliver something specific? A clip that starts with ‘that was the problem’ needs an earlier sentence or a different starting point. Trim greetings and repeated setup, but keep any qualification that changes the speaker's meaning."],
         links: [{ href: "/blog/find-best-moments-in-video", label: "Use the highlight-selection checklist" }],
       },
       {
@@ -62,7 +69,7 @@ export const creatorGuides: CreatorGuide[] = [
       },
       {
         id: "publish", heading: "4. Export each clip with a clear reason to watch",
-        paragraphs: ["Export using the preset for your destination. Give each clip a title that describes the actual takeaway. Avoid a dramatic hook that the guest never supports: people should find the promised answer inside the clip.", "Publish the exported file to Reels, or post to YouTube through SupoClip where publishing is enabled for your account. Scheduling depends on your plan and the deployment's publishing access. Keep the episode link in the appropriate description or profile destination so interested viewers can continue watching."],
+        paragraphs: ["Export using the preset for your destination. Give each clip a title that describes the actual takeaway. Avoid a dramatic hook that the guest never supports: people should find the promised answer inside the clip.", "Try a two-week calendar with one clip each weekday. Alternate practical lessons with stories. On Creator or Team, schedule approved clips to connected YouTube or TikTok accounts. For Reels, export the file and upload it to Instagram. Keep the episode link in the appropriate description or profile destination so interested viewers can continue watching."],
         bullets: ["Watch the exported file, including the first and last seconds.", "Check that important text survives the destination app's overlays.", "Record which episode and source moment each clip came from.", "Review actual viewing and response data before deciding which topics to clip next."],
         links: [{ href: "/blog/schedule-week-of-youtube-shorts", label: "Build a week of Shorts from one recording" }],
       },
@@ -73,7 +80,7 @@ export const creatorGuides: CreatorGuide[] = [
       { question: "Can a short clip omit the interviewer's question?", answer: "Yes, when the answer names its subject and makes sense on its own. Otherwise keep a short version of the question or choose an earlier starting point that preserves the context." },
     ],
     cta: { title: "Turn your next podcast episode into clips", body: "Bring one video episode. Review the suggested moments, correct the captions, and export the clips you would actually publish. Hosted SupoClip is paid; self-hosting is another option.", label: "Clip my podcast" },
-    related: ["/blog/find-best-moments-in-video", "/blog/word-by-word-video-captions", "/youtube-shorts-clipper"],
+    related: ["/blog/automate-weekly-podcast-workflow", "/blog/how-much-time-does-ai-clipping-actually-save", "/blog/manage-short-form-content-for-five-clients"],
   },
   {
     post: post("find-best-moments-in-video", "How to Find the Best Moments in a Long Video", "Choose stronger video highlights with a practical checklist for hooks, context, payoff, and clean cuts. Use AI suggestions without relying on a virality score.", ["find best moments in video", "find video highlights", "AI highlight detection", "choose podcast clips"], "6 min read"),
@@ -123,7 +130,7 @@ export const creatorGuides: CreatorGuide[] = [
     sections: [
       {
         id: "import", heading: "1. Import a finished broadcast",
-        paragraphs: ["Wait for the stream to finish and use a Twitch VOD or clip link, or upload your own recording. SupoClip accepts those sources; it does not clip an ongoing live stream. Retain an original copy of recordings you plan to reuse.", "If a VOD is unavailable, restricted, or cannot be downloaded, use a local recording you have permission to edit. Start with a manageable recording rather than sending your entire archive in one attempt. Check the upload and duration limits shown by the app for your deployment."],
+        paragraphs: ["Use a Twitch VOD or clip link, or upload your own recording. On Creator and Team you can also paste your channel while you're still live and clip the newest part of the stream. Retain an original copy of recordings you plan to reuse.", "If a VOD is unavailable, restricted, or cannot be downloaded, use a local recording you have permission to edit. Start with a manageable recording rather than sending your entire archive in one attempt. Check the upload and duration limits shown by the app for your deployment."],
       },
       {
         id: "moments", heading: "2. Separate spoken highlights from silent action",
@@ -152,7 +159,7 @@ export const creatorGuides: CreatorGuide[] = [
       },
     ],
     faqs: [
-      { question: "Can SupoClip clip my Twitch stream while I am live?", answer: "No. Use a VOD or clip after the broadcast ends, or upload your recording. The workflow described here is for recorded video." },
+      { question: "Can SupoClip clip my Twitch stream while I am live?", answer: "Yes, on Creator and Team. Paste your channel link while you're live and clip the last 15 minutes to 2 hours, or keep clipping: a new batch every 30 minutes until the stream ends. On other plans, use a VOD or clip after the broadcast ends." },
       { question: "Will AI detect every gaming highlight?", answer: "No. SupoClip uses the transcript to select moments, so important silent gameplay can be missed. Review visual events manually and inspect the final crop." },
       { question: "Does this post clips directly to TikTok?", answer: "This guide uses downloaded TikTok exports. Do not assume direct TikTok publishing is available; check the connected platforms and access shown in your account." },
     ],
@@ -311,7 +318,7 @@ export const creatorGuides: CreatorGuide[] = [
       },
       {
         id: "supoclip", heading: "SupoClip: a clipping workflow with an interface",
-        paragraphs: ["SupoClip accepts supported source links and uploaded video, proposes segments from speech, and gives you an editor for cuts, captions, framing, and exports. You can use the paid hosted service, or self-host for noncommercial use or as an individual creator posting to your own monetized channels. Other commercial use of the self-hosted software, such as by companies, agencies, or for client work, requires prior written permission from Shiori LLC. The public demo shows actual generated clips with linked source moments.", "Self-hosting means operating the application, worker, database, media storage, and your chosen transcription and model providers. A local Whisper and Ollama configuration is available; using external providers changes where data is processed and what usage costs you incur. Choose the hosted service if your main goal is publishing rather than maintaining that stack."],
+        paragraphs: ["SupoClip accepts supported source links and uploaded video, proposes segments from speech, and gives you an editor for cuts, captions, framing, and exports. You can use the paid hosted service, or self-host for noncommercial use or as an individual creator posting to your own monetized channels. Other commercial use of the self-hosted software, such as by companies, agencies, or for client work, requires prior written permission from Yves Computer Company LLC. The public demo shows actual generated clips with linked source moments.", "Self-hosting means operating the application, worker, database, media storage, and your chosen transcription and model providers. A local Whisper and Ollama configuration is available; using external providers changes where data is processed and what usage costs you incur. Choose the hosted service if your main goal is publishing rather than maintaining that stack."],
         links: [{ href: "/demo", label: "Inspect real SupoClip output" }, { href: "/blog/self-host-supoclip-docker", label: "Read the setup requirements" }],
       },
       {
@@ -334,8 +341,209 @@ export const creatorGuides: CreatorGuide[] = [
     cta: { title: "Try the complete SupoClip workflow", body: "Use the paid hosted app to start with a recording, or follow the self-hosting guide if you want to operate the application yourself.", label: "Start with SupoClip" },
     related: ["/open-source-video-clipper", "/blog/self-host-supoclip-docker", "/blog/supoclip-vs-opusclip"],
   },
+  {
+    post: {
+      ...post(
+        "manage-short-form-content-for-five-clients",
+        "How to Manage Short-Form Content for Five Clients",
+        "Run a repeatable weekly short-form workflow for five podcast or video clients: plan source-minute budgets, organize show briefs, share clean approval links, and ship without cross-client mistakes.",
+        ["manage short-form content for multiple clients", "agency short form video workflow", "podcast clipping agency workflow", "manage 5 clients shorts reels tiktok", "client approval workflow video clips"],
+        "3 min read",
+      ),
+      eyebrow: "Agency workflow",
+      publishedAt: "2026-12-28",
+      updatedAt: "2026-12-28",
+    },
+    intro: "Five weekly shows can fit in one editing calendar. The difficult part is keeping each brand, approval and destination straight when a producer sends a last-minute change. Here is a four-week example with 22 short videos due each week.",
+    sections: [
+      {
+        id: "capacity", heading: "1. Count the minutes you receive",
+        paragraphs: ["Add the length of each source recording before quoting the job. These five shows total 260 minutes each week. That becomes 1,040 minutes over four weeks or 1,300 over five. With a 1,500-minute Creator allowance, a fifth week leaves 200 minutes for extra recordings and repeat runs."],
+        table: {
+          caption: "One editor, five shows and four weekly deliveries",
+          headers: ["Show", "Weekly input", "Four weeks", "Weekly output", "Delivery"],
+          rows: [
+            ["Founder podcast", "60 min", "240 min", "5 Shorts", "YouTube"],
+            ["Customer interviews", "45 min", "180 min", "4 clips", "Approved files"],
+            ["Coaching show", "50 min", "200 min", "5 clips", "TikTok"],
+            ["Design roundtable", "60 min", "240 min", "4 Reels", "Instagram exports"],
+            ["Engineering vlog", "45 min", "180 min", "4 Shorts", "YouTube"],
+          ],
+        },
+      },
+      {
+        id: "brand-system", heading: "2. Keep a one-page brief per show",
+        paragraphs: ["For every show, save the approved font, caption size and position, brand colors, recurring spellings and one reference export. Give the brief a review date. When the brief changes, check a single new export on a phone before restyling the rest."],
+        bullets: ["Name folders by show, episode and delivery date.", "Keep working files separate from approved exports.", "Record who can approve the cut and which account should publish it."],
+      },
+      {
+        id: "cadence", heading: "3. Leave room for revisions",
+        paragraphs: ["Start with the shows that need the longest review. While the next source processes, watch the previous cuts with sound on and then muted."],
+        table: {
+          caption: "A sample week with a one-day client review window",
+          headers: ["Day", "Production", "Review and delivery"],
+          rows: [
+            ["Monday", "Process the podcast and interviews", "Send both shortlists"],
+            ["Tuesday", "Cut coaching and design clips", "Collect Monday feedback"],
+            ["Wednesday", "Prepare the vlog", "Deliver the first two shows"],
+            ["Thursday", "Correct captions and crops", "Confirm remaining approvals"],
+            ["Friday", "Check all 22 exports", "Confirm destinations and record next dates"],
+          ],
+        },
+      },
+      {
+        id: "approval", heading: "4. Send each client the right version",
+        paragraphs: ["A read-only task link can expose the whole set of results. Open it in a signed-out browser and check every clip before sending. If only a few clips are approved for review, send those exported files separately.", "Ask for one reply per version with the clip title, timestamp and requested change. After an edit, confirm the new version with the approver before scheduling."],
+        links: [{ href: "/blog/word-by-word-video-captions", label: "Review caption timing and spelling" }],
+      },
+      {
+        id: "isolation", heading: "5. Separate access from publishing",
+        paragraphs: ["A solo editor can use Creator. Team includes three seats, a shared clip library and 60 pooled hours for $69 a month. Give each client a separate account if they require isolated access or billing.", "Before publishing, read the show name and destination back against the brief. For Instagram, export the Reel for upload. For scheduled YouTube or TikTok posts, confirm the channel, time zone and final status."],
+      },
+    ],
+    faqs: [
+      { question: "What if two clients deliver extra episodes?", answer: "Two more hour-long recordings add 120 minutes. In the five-week example that leaves 80 minutes on Creator. Check current usage before promising another batch." },
+      { question: "Can an agency self-host for free?", answer: "The individual creator exception covers your own channels. For client work, use a hosted subscription or obtain written permission for commercial self-hosting." },
+    ],
+    cta: { title: "Start with one show", body: "Test a complete review cycle with one episode before adding the other four.", label: "Try a first clip" },
+    related: ["/blog/tiktok-publishing-is-live", "/blog/automate-weekly-podcast-workflow", "/blog/how-much-time-does-ai-clipping-actually-save"],
+  },
+  {
+    post: {
+      ...post(
+        "automate-weekly-podcast-workflow",
+        "How to Automate a Weekly Podcast Workflow",
+        "Queue podcast highlights with the SupoClip REST API or an MCP assistant, avoid duplicate submissions and keep an editor in charge of publishing.",
+        ["automate weekly podcast workflow", "podcast clipping automation", "supoclip api", "supoclip mcp server", "automate podcast to shorts", "ai podcast workflow"],
+        "3 min read",
+      ),
+      eyebrow: "Automation workflow",
+      publishedAt: "2026-12-28",
+      updatedAt: "2026-12-28",
+    },
+    intro: "A weekly show needs one trigger and one person who can stop a bad cut. Automate the handoff from a finished recording to a shortlist, then ask an editor to approve the files and publishing schedule.",
+    sections: [
+      {
+        id: "no-code", heading: "1. Run the first episode by hand",
+        paragraphs: ["Paste an episode link or upload your recording. Choose Highlights and add a repeatable instruction such as ‘Look for concrete lessons and mistakes. Skip sponsor reads.’ Save that instruction with your show notes.", "Check each clip for a complete opening, accurate names and a usable crop. On Creator or Team, schedule approved clips for YouTube or TikTok. Confirm the result on the destination before repeating the workflow."],
+        links: [{ href: "/blog/schedule-week-of-youtube-shorts", label: "Plan a week of Shorts" }],
+      },
+      {
+        id: "api", heading: "2. Queue new episodes with the REST API",
+        paragraphs: ["Have your scheduler check the show feed for a new, approved video. Store the episode identifier alongside the returned task identifier. Skip episodes already queued. After an interrupted request, check the task list before trying again to avoid processing a recording twice.", "Create a key in Settings and load it from your scheduler’s secret store as SUPOCLIP_API_KEY. Set EPISODE_URL to a supported video link. This example needs curl and jq. Submitting an episode uses your processing allowance."],
+        code: {
+          label: "Queue highlights for one episode",
+          body: `set -eu
+: "$SUPOCLIP_API_KEY" "$EPISODE_URL"
+jq -n --arg url "$EPISODE_URL" '{
+  source: {url: $url},
+  workflow: "highlights",
+  clip_length: "medium",
+  instructions: "Choose concrete lessons. Skip sponsor reads."
+}' | curl --fail-with-body -sS https://api.supoclip.com/tasks/ \\
+  -H "Authorization: Bearer $SUPOCLIP_API_KEY" \\
+  -H "Content-Type: application/json" --data-binary @-`,
+        },
+        bullets: ["Use the returned identifier to check GET /tasks/{task_id} until the job completes or fails.", "Send the results to the editor. Pause on errors and check the source, permissions and remaining minutes before retrying."],
+      },
+      {
+        id: "mcp", heading: "3. Use an assistant as an alternative",
+        paragraphs: ["If your assistant supports MCP, connect https://mcp.supoclip.com/mcp and sign in. Use this route instead of submitting the same recording again through the API.", "Try this instruction with your episode link. “Check my remaining minutes and recent tasks. If this episode is new and fits, make highlights, wait for completion and list each clip with its timestamp. Leave all clips unpublished.”"],
+      },
+      {
+        id: "review", heading: "4. Give the editor a deadline",
+        paragraphs: ["For a Tuesday episode, queue the recording on Monday once the producer signs off. On Tuesday morning, review the shortlist against the original. Reserve Wednesday for corrections. Schedule the approved clips only after a final check of the destination account."],
+      },
+    ],
+    faqs: [
+      { question: "Does the API check my feed automatically?", answer: "Your scheduler detects a new episode and sends the request. SupoClip processes the supplied video." },
+      { question: "What if the episode arrives late?", answer: "Move the review date with it. Skip a publishing slot when no approved clip is available." },
+    ],
+    cta: { title: "Try a weekly workflow", body: "Start with one recording and check the shortlist before connecting your scheduler.", label: "Create a shortlist" },
+    related: ["/blog/podcast-to-shorts", "/blog/manage-short-form-content-for-five-clients", "/blog/schedule-week-of-youtube-shorts"],
+  },
+  {
+    post: {
+      ...post(
+        "how-much-time-does-ai-clipping-actually-save",
+        "How Much Time Does AI Clipping Actually Save?",
+        "Learn how to separate unattended processing time from active editing minutes, inspect a timed Creative Commons interview run, and test your own episodes with a stopwatch.",
+        ["how much time does ai clipping save", "ai video clipping time saved", "manual video editing vs ai clipping", "podcast clipping workflow time", "is ai video clipping worth it"],
+        "4 min read",
+      ),
+      eyebrow: "Time breakdown",
+      publishedAt: "2026-12-28",
+      updatedAt: "2026-12-28",
+      image: { src: "/clips/articles/ton-source.jpg", alt: "A speaker in the interview used for the local timing test", width: 960, height: 540 },
+    },
+    intro: "A fast render tells you little about how long an editor spent on a clip. To estimate the savings on a weekly show, time the work you do yourself and count only the videos you would publish.",
+    sections: [
+      {
+        id: "measured-run", heading: "What we measured on an 11-minute interview",
+        paragraphs: ["We timed two parts of a local run on an 11 minute, 41 second Creative Commons interview. The request for ten highlights timed out during analysis after ten minutes. We timed rendering separately using three selected passages. These measurements cannot establish an end-to-end speed or a saving over manual editing."],
+        table: {
+          caption: "Local processing on one recording, December 2026",
+          headers: ["Stage", "Wall time", "Result"],
+          rows: [
+            ["Audio preparation and transcription", "164.9 seconds", "1,764 timed words with Whisper small on CPU"],
+            ["Ten-clip selection", "600 seconds", "Timed out using a local 27B model"],
+            ["Concurrent rendering", "12.9 seconds", "Three captioned vertical 1080p files totaling 118.7 seconds"],
+          ],
+        },
+      },
+      {
+        id: "editing", heading: "Count the work after rendering",
+        paragraphs: ["The examples below are earlier reviewed exports from the same interview. Compare the cut starting at 08:04 with the original. Try starting eleven seconds later and listen for the context that disappears. An editor still needs to choose that boundary, check the captions and review the crop.", "Keep machine wait separate from hands-on work. A producer can review another show during transcription, but the wait still matters when the client expects delivery in an hour."],
+      },
+      {
+        id: "stopwatch", heading: "Measure active minutes per approved clip",
+        paragraphs: ["Set the same brief for both methods. For example, ask for five captioned vertical clips with complete answers, accurate names and no sponsor reads. Give two editors the same recording independently, or alternate methods across comparable episodes so knowing the timestamps does not favor the second attempt."],
+        steps: ["Time selection, trimming, framing, caption correction, review and delivery. Pause the active timer during unattended processing.", "Record elapsed time separately. Include retries, rejected cuts and the time spent learning a new setup.", "Apply the same acceptance criteria. Divide total active minutes by the number of approved clips. If none pass, record a failed run.", "Subtract assisted minutes per approved clip from manual minutes per approved clip. Repeat on several episodes."],
+        table: {
+          caption: "Worked example using hypothetical times",
+          headers: ["Method", "Active minutes", "Approved clips", "Minutes per clip"],
+          rows: [["Manual", "100", "5", "20"], ["Assisted", "60", "4", "15"]],
+        },
+      },
+      {
+        id: "interpret", heading: "Decide whether the result is useful",
+        paragraphs: ["The example saves five minutes per approved clip but falls one clip short of the brief. Include the cost of finishing that fifth cut before promising a delivery time. Compare interviews separately from visual demonstrations, where a transcript can miss the most important action."],
+      },
+    ],
+    faqs: [
+      { question: "How much time did the local test save?", answer: "We did not time a manual edit or a hosted run. The local timings cover specific processing stages only." },
+      { question: "Should I include caption corrections?", answer: "Yes. Count every correction and replay required to meet the publishing standard, even on clips you eventually discard." },
+    ],
+    cta: { title: "Time one episode", body: "Use your own footage and record how long it takes to approve the first clip.", label: "Try a first clip" },
+    related: ["/blog/supoclip-vs-opusclip", "/blog/podcast-to-shorts", "/blog/manage-short-form-content-for-five-clients"],
+  },
 ];
 
-export function getCreatorGuide(slug: string) {
-  return creatorGuides.find((guide) => guide.post.slug === slug);
+export function getCreatorGuide(slug: string, locale?: string): CreatorGuide | undefined {
+  const base = creatorGuides.find((guide) => guide.post.slug === slug);
+  if (!base) return undefined;
+  const resolved = resolveContentLocale(base.post.languages, locale);
+  if (resolved === "en") return base;
+  const localized = getLocalizedCreatorGuideContent(slug, resolved);
+  if (!localized) return base;
+  return {
+    ...base,
+    post: {
+      ...base.post,
+      title: localized.post.title,
+      description: localized.post.description,
+      eyebrow: localized.post.eyebrow,
+      category: localized.post.category,
+      readingTime: localized.post.readingTime,
+      summary: localized.post.summary,
+      keywords: localized.post.keywords ?? base.post.keywords,
+      image: base.post.image
+        ? { ...base.post.image, alt: localized.post.imageAlt ?? base.post.image.alt }
+        : undefined,
+    },
+    intro: localized.intro,
+    sections: localized.sections,
+    faqs: localized.faqs,
+    cta: localized.cta,
+  };
 }

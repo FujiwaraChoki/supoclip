@@ -22,6 +22,7 @@
   "hookMeta": "gancho {hook} · ",
   "viewCount": "{count, plural, one {{formatted} vista} other {{formatted} vistas}}",
   "openPost": "Abrir publicación",
+  "updated": "Actualizado {ago}",
   "byPlatform": "Por plataforma",
   "platform": "Plataforma",
   "posts": "Publicaciones",

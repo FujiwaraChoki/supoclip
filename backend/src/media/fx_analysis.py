@@ -71,7 +71,7 @@ MATTE_FFV1_ARGS = ("-c:v", "ffv1", "-pix_fmt", "gray")
 # The studio matte is played by browsers too: plain 4:2:0 H.264 with a grey picture.
 MATTE_H264_ARGS = (
     "-vf", "scale=out_range=tv,format=yuv420p",
-    "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-g", str(MATTE_FPS),
+    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-g", str(MATTE_FPS),
     "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709",
     "-color_trc", "bt709", "-color_range", "tv", "-movflags", "+faststart",
 )
@@ -102,7 +102,7 @@ def analysis_graph(head: str, head_label: str, width: int, height: int) -> str:
     finish = f"scale={width}:{height}:flags=bilinear,setsar=1,format=bgr24{_OUT_LABEL}"
     refs = _INPUT_REF.findall(head)
     stripped = head.lstrip()
-    if "zoompan" in head or (not refs and stripped.startswith("[")):
+    if "zoompan" in head or "eval=frame" in head or (not refs and stripped.startswith("[")):
         return f"{head};{head_label}{rate},{finish}"
     if not refs:
         # A leading unlabelled chain reads input 0: give it the sampled stream.

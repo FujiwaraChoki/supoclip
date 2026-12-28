@@ -58,6 +58,9 @@ class SocialProviderError(Exception):
         reauth: bool = False,
         rejected: bool = False,
         outcome_unknown: bool = False,
+        revoked: bool = False,
+        gone: bool = False,
+        quota_exceeded: bool = False,
     ):
         # Messages reach logs, the database and API responses.
         super().__init__(redact(message))
@@ -72,6 +75,13 @@ class SocialProviderError(Exception):
         # (e.g. a timeout after the video was sent). Retrying automatically
         # could publish it twice, so only the user may retry.
         self.outcome_unknown = outcome_unknown
+        # ``revoked`` means the platform says the grant itself is gone (the user
+        # removed the app's access): the refresh token can never work again.
+        self.revoked = revoked
+        # ``gone`` means the requested object (video, channel) no longer exists.
+        self.gone = gone
+        # The app's daily API quota is spent; nothing will succeed until it resets.
+        self.quota_exceeded = quota_exceeded
 
 
 @dataclass

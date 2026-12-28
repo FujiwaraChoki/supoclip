@@ -81,39 +81,6 @@ def test_prepare_audio_for_transcription_extracts_compact_mp3(tmp_path):
     assert "64k" in commands[0]
 
 
-def test_apply_transition_effect_builds_ffmpeg_xfade_command(tmp_path):
-    commands = []
-
-    class Result:
-        returncode = 0
-        stdout = ""
-        stderr = ""
-
-    def fake_run(command, timeout=900):
-        commands.append(command)
-        return Result()
-
-    with (
-        patch("src.video_utils.ffprobe_duration", side_effect=[4.0, 4.0]),
-        patch("src.video_utils.ffprobe_video_size", return_value=(1080, 1920)),
-        patch("src.video_utils.run_ffmpeg_command", side_effect=fake_run),
-    ):
-        success = video_utils.apply_transition_effect(
-            tmp_path / "clip1.mp4",
-            tmp_path / "clip2.mp4",
-            tmp_path / "transition.mp4",
-            tmp_path / "out.mp4",
-        )
-
-    assert success is True
-    command = commands[0]
-    filter_graph = command[command.index("-filter_complex") + 1]
-    assert "xfade=transition=fade:duration=1.500:offset=0" in filter_graph
-    assert "trim=start=2.500:end=4.000" in filter_graph
-    assert "trim=start=1.500:end=4.000" in filter_graph
-    assert "-map" in command
-
-
 def test_create_clips_with_transitions_keeps_standalone_clip_exports(tmp_path):
     clips_info = [{"filename": "clip-1.mp4", "path": str(tmp_path / "clip-1.mp4")}]
 
@@ -221,62 +188,6 @@ def test_extend_keep_ranges_finishes_nearby_sentence(tmp_path):
 
     assert ranges[0][0] == 0.0
     assert ranges[0][1] == pytest.approx(18.35)
-
-
-def test_burn_ass_subtitles_passes_fontsdir_to_ffmpeg(tmp_path):
-    commands = []
-
-    class Result:
-        returncode = 0
-        stdout = ""
-        stderr = ""
-
-    def fake_run(command, timeout=900):
-        commands.append(command)
-        return Result()
-
-    with patch("src.media.ffmpeg.run_ffmpeg_command", side_effect=fake_run):
-        success = video_utils.burn_ass_subtitles_ffmpeg(
-            tmp_path / "input.mp4",
-            tmp_path / "captions.ass",
-            tmp_path / "output.mp4",
-            fonts_dir=tmp_path / "fonts",
-        )
-
-    assert success is True
-    video_filter = commands[0][commands[0].index("-vf") + 1]
-    assert "fontsdir=" in video_filter
-    assert video_filter.endswith(",setsar=1")
-
-
-def test_ass_font_name_uses_internal_font_family_for_libass():
-    assert video_utils.ass_font_name("THEBOLDFONT") == "THE BOLD FONT FREE VERSION"
-
-
-def test_burn_ass_subtitles_passes_selected_fonts_dir(tmp_path):
-    commands = []
-
-    class Result:
-        returncode = 0
-        stdout = ""
-        stderr = ""
-
-    def fake_run(command, timeout=900):
-        commands.append(command)
-        return Result()
-
-    with patch("src.media.ffmpeg.run_ffmpeg_command", side_effect=fake_run):
-        success = video_utils.burn_ass_subtitles_ffmpeg(
-            tmp_path / "input.mp4",
-            tmp_path / "captions.ass",
-            tmp_path / "output.mp4",
-            tmp_path / "fonts",
-        )
-
-    assert success is True
-    video_filter = commands[0][commands[0].index("-vf") + 1]
-    assert f"fontsdir={tmp_path / 'fonts'}" in video_filter
-    assert video_filter.endswith(",setsar=1")
 
 
 def test_build_clip_signal_summary_surfaces_hook_and_audio_peak(monkeypatch, tmp_path):

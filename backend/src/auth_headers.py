@@ -25,6 +25,8 @@ SIGNATURE_HEADER = "x-supoclip-signature"
 API_KEY_HEADER = "x-api-key"
 API_KEY_PREFIX = "sk_"
 
+ACCOUNT_SUSPENDED_MESSAGE = "This account is suspended. Contact support@supoclip.com if you think that's a mistake."
+
 
 @dataclass(frozen=True)
 class AuthContext:
@@ -172,6 +174,13 @@ async def _resolve_api_key_context(
     key_context = await ApiKeyRepository.resolve_key_context(db, hash_api_key(raw_key))
     if not key_context or not key_context.get("user_id"):
         raise HTTPException(status_code=401, detail="Invalid or revoked API key")
+    if key_context.get("suspended"):
+        # Browser and app sessions are deleted on suspension; keys are refused here instead,
+        # so they work again if the suspension is lifted.
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "ACCOUNT_SUSPENDED", "message": ACCOUNT_SUSPENDED_MESSAGE},
+        )
 
     user_id = str(key_context["user_id"])
     team_id = _normalize_team_id(key_context.get("team_id"))

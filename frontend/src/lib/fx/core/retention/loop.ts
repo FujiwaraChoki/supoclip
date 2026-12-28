@@ -1,8 +1,8 @@
 // Loop crossfade (§11.2): over the last 0.4 s of F the first output frame (cached by the host) fades in on top of
 // everything, so the clip's end dissolves into its own start and a replay loops seamlessly. The audio side of the
 // seam is the bus's job (WP12b).
-import { round3 } from "../layout";
-import { registerGlobal } from "../registry";
+import { round3 } from "../layout.ts";
+import { registerGlobal } from "../registry.ts";
 
 export const LOOP_CROSSFADE = 0.4;
 

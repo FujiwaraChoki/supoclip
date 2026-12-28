@@ -1,5 +1,6 @@
 "use client";
 
+import { memo } from "react";
 import { useTranslations } from "next-intl";
 
 import { cn } from "@/lib/utils";
@@ -14,7 +15,7 @@ const styles: Record<string, string> = {
   cancelled: "bg-stone-500/10 text-stone-600 dark:text-stone-400",
 };
 
-export function StatusBadge({ status, className }: { status: string; className?: string }) {
+export const StatusBadge = memo(function StatusBadge({ status, className }: { status: string; className?: string }) {
   const t = useTranslations("library");
   const label = status === "completed" ? t("status.completed")
     : status === "processing" ? t("status.processing")
@@ -27,4 +28,4 @@ export function StatusBadge({ status, className }: { status: string; className?:
     <span aria-hidden className={cn("h-1.5 w-1.5 rounded-full bg-current", status === "processing" && "motion-safe:animate-pulse")} />
     {label}
   </span>;
-}
+});

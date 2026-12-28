@@ -6,11 +6,11 @@
 // Look: crisp, sticker-bright fills and strokes with a dark under-stroke so they read on any background; the lines
 // "boil" (re-jitter) at 8 fps from floor(local·8) so every frame is deterministic. Line marks draw in over 300 ms
 // (dash reveal), filled marks pop in with a small overshoot, and everything fades out over the last 200 ms.
-import type { DrawOp, Mat2D } from "./host";
-import type { DrawerContext } from "./registry";
-import type { DoodleKind } from "./types";
-import { clamp, clamp01, easeOutBack, easeOutCubic, easeInQuad, keyframes, easeOutQuad, lerp, progress, stepIndex } from "./easing";
-import { fxFamily, IDENTITY, pathOp, placeAt, textOp } from "./layout";
+import type { DrawOp, Mat2D } from "./host.ts";
+import type { DrawerContext } from "./registry.ts";
+import type { DoodleKind } from "./types.ts";
+import { clamp, clamp01, easeOutBack, easeOutCubic, easeInQuad, keyframes, easeOutQuad, lerp, progress, stepIndex } from "./easing.ts";
+import { fxFamily, IDENTITY, pathOp, placeAt, textOp } from "./layout.ts";
 
 export interface DoodleFace { x: number; y: number; w: number; h: number }
 

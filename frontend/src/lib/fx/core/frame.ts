@@ -3,18 +3,18 @@
 //   picture (zoom × shake × transition, raised to coverScale; grade + desaturate filter; whip blur; glitch slices/RGB)
 //   → behind (big text, then the person cutout) → pixel overlays (grade extras, grain: over the cutout too, D7)
 //   → accents/stickers/overlays → captions → flash → bleep cover → retention → loop.
-import "./all";
-import { fnv1a32, hash01, mulberry32 } from "./rng";
-import { TRANSITION_HALF, isFxTemplate, type FxCue } from "./types";
-import { quantize, toEdit } from "./warp";
-import type { DrawOp } from "./host";
+import "./all.ts";
+import { fnv1a32, hash01, mulberry32 } from "./rng.ts";
+import { TRANSITION_HALF, isFxTemplate, type FxCue } from "./types.ts";
+import { quantize, toEdit } from "./warp.ts";
+import type { DrawOp } from "./host.ts";
 import {
   IDENTITY_PICTURE, LAYERS, accentDrawerFor, captionStyleFor, cueDrawersFor, listGlobalDrawers, pictureModifiersFor,
   type CaptionChunk, type DrawerContext, type Layer, type PictureModifier, type PictureState,
-} from "./registry";
-import { applyMat, isIdentity, pictureMatrix, pictureOps, pictureScale, transformRect } from "./layout";
-import type { FaceBox, PreparedScene } from "./scene";
-import { baseCaptionOps } from "./captions/base";
+} from "./registry.ts";
+import { applyMat, isIdentity, pictureMatrix, pictureOps, pictureScale, transformRect } from "./layout.ts";
+import type { FaceBox, PreparedScene } from "./scene.ts";
+import { baseCaptionOps } from "./captions/base.ts";
 
 export interface FxClock { e: number; o: number; frame: number }   // edit s, final s, final frame index
 

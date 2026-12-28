@@ -147,7 +147,11 @@ function SeriesPart({ clip, total, taskId, editable, busy, onOpen, onDownload, a
         aria-label={t("preview", { title: `${label} · ${title}` })}
         className="group relative w-24 shrink-0 self-start rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 sm:w-32"
       >
-        <ClipCover src={getClipUrl(clip.video_url, clip.filename)} className="aspect-[9/16] rounded-xl ring-1 ring-black/5">
+        <ClipCover
+          src={getClipUrl(clip.video_url, clip.filename)}
+          poster={clip.thumbnail_url ? getClipUrl(clip.thumbnail_url) : null}
+          className="aspect-[9/16] rounded-xl ring-1 ring-black/5"
+        >
           <span className="absolute inset-0 flex items-center justify-center bg-black/0 transition-colors group-hover:bg-black/25">
             <span className="flex size-10 items-center justify-center rounded-full bg-white/90 text-black opacity-0 shadow-lg transition-opacity group-hover:opacity-100"><Play className="ml-0.5 size-4 fill-current" /></span>
           </span>

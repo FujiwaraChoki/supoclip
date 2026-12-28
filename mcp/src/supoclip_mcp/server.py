@@ -25,16 +25,11 @@ import re
 import time
 import unicodedata
 from dataclasses import replace
-from typing import Annotated, Any, Awaitable, Callable, Optional
+from typing import Annotated, Any, Awaitable, Callable, Literal, Optional
 
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.auth.middleware.auth_context import get_access_token
 from pydantic import Field
-
-try:  # Python 3.10 lacks typing.Literal niceties only in edge cases; import is fine.
-    from typing import Literal
-except ImportError:  # pragma: no cover
-    from typing_extensions import Literal  # type: ignore
 
 from .auth import AuthHelp, SupoClipApiKeyVerifier
 from .client import AuthNotConfiguredError, SupoClipClient, SupoClipError
@@ -89,8 +84,6 @@ def build_app(server: Optional[FastMCP] = None):
 
 mcp = _build_mcp()
 
-ProcessingMode = Literal["fast", "balanced", "quality"]
-OutputFormat = Literal["vertical", "vertical_fit", "vertical_pan", "vertical_split", "original"]
 ExportPreset = Literal["tiktok", "reels", "shorts"]
 TERMINAL_STATES = {"completed", "error", "cancelled"}
 VALID_OUTPUT_FORMATS = {"vertical", "vertical_fit", "vertical_pan", "vertical_split", "original"}
@@ -146,21 +139,40 @@ def _client() -> SupoClipClient:
     return CLIENT
 
 
-def tool_errors(func: Callable[..., Awaitable[str]]) -> Callable[..., Awaitable[str]]:
+def _tool_errors(func: Callable[..., Awaitable[str]]) -> Callable[..., Awaitable[str]]:
     """Wrap a tool so backend/auth errors come back as readable text, not stack traces."""
 
     @functools.wraps(func)
     async def wrapper(*args, **kwargs) -> str:
         try:
             return await func(*args, **kwargs)
-        except AuthNotConfiguredError as exc:
-            return f"Error: {exc}"
-        except SupoClipError as exc:
+        except (AuthNotConfiguredError, SupoClipError) as exc:
             return f"Error: {exc}"
         except Exception as exc:  # pragma: no cover - defensive
             return f"Error: unexpected {type(exc).__name__}: {exc}"
 
     return wrapper
+
+
+def _tool(title: str, *, read_only: bool, idempotent: bool, destructive: bool = False):
+    """Register under the function name and keep error handling consistent for all tools."""
+    register = mcp.tool(annotations={
+        "title": title,
+        "readOnlyHint": read_only,
+        "destructiveHint": destructive,
+        "idempotentHint": idempotent,
+        "openWorldHint": True,
+    })
+
+    def decorate(func):
+        return register(_tool_errors(func))
+
+    return decorate
+
+
+read_tool = functools.partial(_tool, read_only=True, idempotent=True)
+write_tool = functools.partial(_tool, read_only=False, idempotent=False)
+destructive_tool = functools.partial(_tool, read_only=False, idempotent=True, destructive=True)
 
 
 def _normalize_text(value: str, *, keep_newlines: bool) -> str:
@@ -278,17 +290,7 @@ def _safe_filename(name: str, default: str) -> str:
 # --------------------------------------------------------------------------- #
 # Public, unauthenticated tools
 # --------------------------------------------------------------------------- #
-@mcp.tool(
-    name="supoclip_health",
-    annotations={
-        "title": "SupoClip Health & Config",
-        "readOnlyHint": True,
-        "destructiveHint": False,
-        "idempotentHint": True,
-        "openWorldHint": True,
-    },
-)
-@tool_errors
+@read_tool("SupoClip Health & Config")
 async def supoclip_health() -> str:
     """Report SupoClip API status and how this MCP server is configured.
 
@@ -318,17 +320,7 @@ async def supoclip_health() -> str:
     )
 
 
-@mcp.tool(
-    name="supoclip_list_caption_templates",
-    annotations={
-        "title": "List Caption Templates",
-        "readOnlyHint": True,
-        "destructiveHint": False,
-        "idempotentHint": True,
-        "openWorldHint": True,
-    },
-)
-@tool_errors
+@read_tool("List Caption Templates")
 async def supoclip_list_caption_templates() -> str:
     """List the caption/subtitle templates available for clip generation.
 
@@ -351,17 +343,7 @@ async def supoclip_list_caption_templates() -> str:
     return _json(data)
 
 
-@mcp.tool(
-    name="supoclip_list_transitions",
-    annotations={
-        "title": "List Transition Effects",
-        "readOnlyHint": True,
-        "destructiveHint": False,
-        "idempotentHint": True,
-        "openWorldHint": True,
-    },
-)
-@tool_errors
+@read_tool("List Transition Effects")
 async def supoclip_list_transitions() -> str:
     """List available video transition effects. No auth required.
 
@@ -372,17 +354,7 @@ async def supoclip_list_transitions() -> str:
     return _json(data)
 
 
-@mcp.tool(
-    name="supoclip_broll_status",
-    annotations={
-        "title": "B-roll Availability",
-        "readOnlyHint": True,
-        "destructiveHint": False,
-        "idempotentHint": True,
-        "openWorldHint": True,
-    },
-)
-@tool_errors
+@read_tool("B-roll Availability")
 async def supoclip_broll_status() -> str:
     """Report whether automatic B-roll overlays are configured on the backend.
 
@@ -399,17 +371,7 @@ async def supoclip_broll_status() -> str:
 # --------------------------------------------------------------------------- #
 # Authenticated tools — discovery & account
 # --------------------------------------------------------------------------- #
-@mcp.tool(
-    name="supoclip_list_fonts",
-    annotations={
-        "title": "List Fonts",
-        "readOnlyHint": True,
-        "destructiveHint": False,
-        "idempotentHint": True,
-        "openWorldHint": True,
-    },
-)
-@tool_errors
+@read_tool("List Fonts")
 async def supoclip_list_fonts() -> str:
     """List subtitle fonts available to the authenticated account.
 
@@ -423,17 +385,7 @@ async def supoclip_list_fonts() -> str:
     return _json(data)
 
 
-@mcp.tool(
-    name="supoclip_billing_summary",
-    annotations={
-        "title": "Billing & Usage Summary",
-        "readOnlyHint": True,
-        "destructiveHint": False,
-        "idempotentHint": True,
-        "openWorldHint": True,
-    },
-)
-@tool_errors
+@read_tool("Billing & Usage Summary")
 async def supoclip_billing_summary() -> str:
     """Get the authenticated account's plan, usage and remaining minutes.
 
@@ -455,17 +407,7 @@ async def supoclip_billing_summary() -> str:
 # --------------------------------------------------------------------------- #
 # Authenticated tools — task lifecycle
 # --------------------------------------------------------------------------- #
-@mcp.tool(
-    name="supoclip_create_clip_task",
-    annotations={
-        "title": "Create Clipping Task",
-        "readOnlyHint": False,
-        "destructiveHint": False,
-        "idempotentHint": False,
-        "openWorldHint": True,
-    },
-)
-@tool_errors
+@write_tool("Create Clipping Task")
 async def supoclip_create_clip_task(
     url: str = "",
     title: str = "",
@@ -488,6 +430,8 @@ async def supoclip_create_clip_task(
     edit_style: Optional[dict] = None,
     start_seconds: Optional[float] = None,
     end_seconds: Optional[float] = None,
+    live_minutes: int = 0,
+    keep_clipping: bool = False,
 ) -> str:
     """Create a SupoClip task that downloads a video and generates viral short clips.
 
@@ -521,13 +465,22 @@ async def supoclip_create_clip_task(
     Both need dynamic edits on for the account (403 DYNAMIC_EDITS_NOT_AVAILABLE);
     ``supoclip_list_edit_styles`` tells you first.
 
-    Long videos: a video longer than the plan's per-video limit fails with 422
+    Part of a video: pass ``start_seconds``/``end_seconds`` to clip one part of
+    any video (highlights only). The part may be up to the plan's per-video
+    limit and at least 60 s, only the part is downloaded and processed, and only
+    its minutes are charged. A whole video longer than that limit fails with 422
     VIDEO_TOO_LONG (``detail.duration_seconds``, ``max_duration_seconds``,
-    ``range_allowed``). Pass ``start_seconds``/``end_seconds`` to clip one part
-    of it instead (highlights only): the part may be up to the plan's limit and
-    at least 60 s, only the part is downloaded and processed, and only its
-    minutes are charged. Clip timestamps stay on the full video's timeline.
+    ``range_allowed``); clip a part of it instead. Clip timestamps stay on the full video's timeline.
     An invalid part fails with 422 INVALID_SOURCE_RANGE.
+
+    Live streams (Creator plan): a link to a stream that is live right now (a
+    Twitch or Kick channel, a YouTube live or ``youtube.com/@channel/live``) fails
+    with 422 LIVE_STREAM_DETECTED (``detail.live.elapsed_seconds``,
+    ``detail.can_clip_live``) unless you say what to clip: ``live_minutes`` clips
+    its newest N minutes, ``keep_clipping`` keeps clipping until the stream ends
+    (a new task every 30 minutes, ``live_session_id`` in the result). Without the
+    Creator plan this fails with 402 LIVE_REQUIRES_CREATOR. Only the minutes of
+    stream clipped are charged.
 
     Workflows other than plain highlights may not be enabled for every account
     (403 WORKFLOW_NOT_AVAILABLE); ``supoclip_list_workflows`` tells you first.
@@ -563,13 +516,16 @@ async def supoclip_create_clip_task(
             (default 0 when only end_seconds is given).
         end_seconds: Optional end of the part to clip, in seconds into the video
             (default: the video's end when only start_seconds is given).
+        live_minutes: Live streams only: clip the newest N minutes (1-360; 0 = not live,
+            or 30 with keep_clipping).
+        keep_clipping: Live streams only: keep clipping every 30 minutes until the stream ends.
 
     Returns:
         str: JSON ``{"task_id": str, "job_id": str, "message": str}`` on success.
     """
     cleaned_url = (url or "").strip()
     if len(cleaned_url) < 4:
-        raise SupoClipError("url is required. Pass a YouTube URL or direct video URL.")
+        raise SupoClipError("url is required. Pass a YouTube, Twitch or Kick URL, or a direct video URL.")
 
     if clip_length not in {"auto", "short", "medium", "long"}:
         raise SupoClipError("clip_length must be auto, short, medium, or long")
@@ -592,6 +548,12 @@ async def supoclip_create_clip_task(
         source[name] = value
     if start_seconds is not None and end_seconds is not None and end_seconds <= start_seconds:
         raise SupoClipError("end_seconds must be after start_seconds")
+    if live_minutes or keep_clipping:
+        if start_seconds is not None or end_seconds is not None:
+            raise SupoClipError("Use live_minutes/keep_clipping for a live stream, or start/end seconds, not both")
+        if isinstance(live_minutes, bool) or not isinstance(live_minutes, int) or not 0 <= live_minutes <= 360:
+            raise SupoClipError("live_minutes must be 1-360")
+        source["live"] = {"window_seconds": (live_minutes or 30) * 60, "follow": bool(keep_clipping)}
 
     body: dict = {
         "source": source,
@@ -624,17 +586,7 @@ async def supoclip_create_clip_task(
     return _json(data)
 
 
-@mcp.tool(
-    name="supoclip_create_clip",
-    annotations={
-        "title": "Create Clip",
-        "readOnlyHint": False,
-        "destructiveHint": False,
-        "idempotentHint": False,
-        "openWorldHint": True,
-    },
-)
-@tool_errors
+@write_tool("Create Clip")
 async def supoclip_create_clip(url: str = "") -> str:
     """Create a SupoClip highlights task from a YouTube or direct video URL.
 
@@ -646,17 +598,7 @@ async def supoclip_create_clip(url: str = "") -> str:
     return await supoclip_create_clip_task(url=url)
 
 
-@mcp.tool(
-    name="supoclip_list_workflows",
-    annotations={
-        "title": "List Workflows",
-        "readOnlyHint": True,
-        "destructiveHint": False,
-        "idempotentHint": True,
-        "openWorldHint": True,
-    },
-)
-@tool_errors
+@read_tool("List Workflows")
 async def supoclip_list_workflows() -> str:
     """List what this account can make and each workflow's limits.
 
@@ -677,17 +619,7 @@ async def supoclip_list_workflows() -> str:
     return _json(data)
 
 
-@mcp.tool(
-    name="supoclip_list_edit_styles",
-    annotations={
-        "title": "List Edit Styles",
-        "readOnlyHint": True,
-        "destructiveHint": False,
-        "idempotentHint": True,
-        "openWorldHint": True,
-    },
-)
-@tool_errors
+@read_tool("List Edit Styles")
 async def supoclip_list_edit_styles() -> str:
     """Whether this account has dynamic edits, and what they offer.
 
@@ -706,22 +638,16 @@ async def supoclip_list_edit_styles() -> str:
     return _json(data)
 
 
-@mcp.tool(
-    name="supoclip_list_tasks",
-    annotations={
-        "title": "List Tasks",
-        "readOnlyHint": True,
-        "destructiveHint": False,
-        "idempotentHint": True,
-        "openWorldHint": True,
-    },
-)
-@tool_errors
+@read_tool("List Tasks")
 async def supoclip_list_tasks(
     limit: Annotated[
         int,
         Field(default=50, description="Maximum number of tasks to return.", ge=1, le=200),
     ] = 50,
+    offset: Annotated[
+        int,
+        Field(default=0, description="Tasks to skip; pass the previous page's next_offset.", ge=0),
+    ] = 0,
 ) -> str:
     """List the authenticated user's clipping tasks, newest first.
 
@@ -729,25 +655,19 @@ async def supoclip_list_tasks(
 
     Args:
         limit: Maximum tasks to return (1-200, default 50).
+        offset: Tasks to skip (default 0). Use ``next_offset`` from the previous page.
 
     Returns:
-        str: JSON ``{"tasks": [{"id", "status", "progress", "title", ...}], "total": int}``.
+        str: JSON ``{"tasks": [{"id", "status", "progress", "title", ...}], "total": int,
+        "total_count": int, "has_more": bool, "next_offset": int | null}``. ``total`` counts
+        this page; ``total_count`` every task.
     """
-    data = await _client().request("GET", "/tasks/", params={"limit": limit})
+    params = {"limit": limit, **({"offset": offset} if offset else {})}
+    data = await _client().request("GET", "/tasks/", params=params)
     return _json(data)
 
 
-@mcp.tool(
-    name="supoclip_get_task",
-    annotations={
-        "title": "Get Task",
-        "readOnlyHint": True,
-        "destructiveHint": False,
-        "idempotentHint": True,
-        "openWorldHint": True,
-    },
-)
-@tool_errors
+@read_tool("Get Task")
 async def supoclip_get_task(
     task_id: Annotated[str, Field(description="The task id returned by create_clip_task.", min_length=1)],
 ) -> str:
@@ -771,17 +691,7 @@ async def supoclip_get_task(
     return _json(data)
 
 
-@mcp.tool(
-    name="supoclip_wait_for_task",
-    annotations={
-        "title": "Wait For Task",
-        "readOnlyHint": True,
-        "destructiveHint": False,
-        "idempotentHint": True,
-        "openWorldHint": True,
-    },
-)
-@tool_errors
+@read_tool("Wait For Task")
 async def supoclip_wait_for_task(
     task_id: Annotated[str, Field(description="The task id to wait on.", min_length=1)],
     timeout_seconds: Annotated[
@@ -896,17 +806,7 @@ async def _wait_for_clip_job(
         await asyncio.sleep(poll_interval_seconds)
 
 
-@mcp.tool(
-    name="supoclip_list_clips",
-    annotations={
-        "title": "List Clips",
-        "readOnlyHint": True,
-        "destructiveHint": False,
-        "idempotentHint": True,
-        "openWorldHint": True,
-    },
-)
-@tool_errors
+@read_tool("List Clips")
 async def supoclip_list_clips(
     task_id: Annotated[str, Field(description="The task id whose clips to list.", min_length=1)],
 ) -> str:
@@ -926,17 +826,7 @@ async def supoclip_list_clips(
 # --------------------------------------------------------------------------- #
 # Authenticated tools — retrieval (download to disk)
 # --------------------------------------------------------------------------- #
-@mcp.tool(
-    name="supoclip_download_clip",
-    annotations={
-        "title": "Download Clip",
-        "readOnlyHint": True,
-        "destructiveHint": False,
-        "idempotentHint": True,
-        "openWorldHint": True,
-    },
-)
-@tool_errors
+@read_tool("Download Clip")
 async def supoclip_download_clip(
     task_id: Annotated[str, Field(description="The task id that owns the clip.", min_length=1)],
     clip_id: Annotated[str, Field(description="The clip id (from supoclip_list_clips).", min_length=1)],
@@ -966,17 +856,7 @@ async def supoclip_download_clip(
     return _json(result)
 
 
-@mcp.tool(
-    name="supoclip_export_clip",
-    annotations={
-        "title": "Export Clip (Platform Preset)",
-        "readOnlyHint": True,
-        "destructiveHint": False,
-        "idempotentHint": True,
-        "openWorldHint": True,
-    },
-)
-@tool_errors
+@read_tool("Export Clip (Platform Preset)")
 async def supoclip_export_clip(
     task_id: Annotated[str, Field(description="The task id that owns the clip.", min_length=1)],
     clip_id: Annotated[str, Field(description="The clip id to export.", min_length=1)],
@@ -1016,17 +896,7 @@ async def supoclip_export_clip(
 # --------------------------------------------------------------------------- #
 # Authenticated tools — management
 # --------------------------------------------------------------------------- #
-@mcp.tool(
-    name="supoclip_cancel_task",
-    annotations={
-        "title": "Cancel Task",
-        "readOnlyHint": False,
-        "destructiveHint": True,
-        "idempotentHint": True,
-        "openWorldHint": True,
-    },
-)
-@tool_errors
+@destructive_tool("Cancel Task")
 async def supoclip_cancel_task(
     task_id: Annotated[str, Field(description="The task id to cancel.", min_length=1)],
 ) -> str:
@@ -1042,17 +912,7 @@ async def supoclip_cancel_task(
     return _json(data)
 
 
-@mcp.tool(
-    name="supoclip_resume_task",
-    annotations={
-        "title": "Retry Generation",
-        "readOnlyHint": False,
-        "destructiveHint": False,
-        "idempotentHint": False,
-        "openWorldHint": True,
-    },
-)
-@tool_errors
+@write_tool("Retry Generation")
 async def supoclip_resume_task(
     task_id: Annotated[str, Field(description="The task id to retry.", min_length=1)],
 ) -> str:
@@ -1068,17 +928,7 @@ async def supoclip_resume_task(
     return _json(data)
 
 
-@mcp.tool(
-    name="supoclip_delete_task",
-    annotations={
-        "title": "Delete Task",
-        "readOnlyHint": False,
-        "destructiveHint": True,
-        "idempotentHint": True,
-        "openWorldHint": True,
-    },
-)
-@tool_errors
+@destructive_tool("Delete Task")
 async def supoclip_delete_task(
     task_id: Annotated[str, Field(description="The task id to delete.", min_length=1)],
 ) -> str:

@@ -1,12 +1,12 @@
 "use client";
-import { useRef } from "react";
+import { memo, useRef } from "react";
 import { useTranslations } from "next-intl";
-import { editDuration, hookRange, timecode, trimHook, uid, type EditDocument } from "@/lib/editor/document";
+import { editDuration, hookRange, timecode, trimHook, uid, withHookTiming, type EditDocument } from "@/lib/editor/document";
 import { prepareTextDraft, type TextDraft } from "@/lib/editor/render";
 import { InlineText } from "./inline-text";
 
 /** Hook timing is in output seconds, so its edges stay meaningful across cuts. */
-export function HookTrack({ doc, pause, seek, update, onDraft, secondsPerPixel }: {
+export const HookTrack = memo(function HookTrack({ doc, pause, seek, update, onDraft, secondsPerPixel }: {
   doc: EditDocument;
   pause: () => void;
   seek: (time: number) => void;
@@ -43,7 +43,7 @@ export function HookTrack({ doc, pause, seek, update, onDraft, secondsPerPixel }
           const from = drag.current;
           if (!from || !(event.buttons & 1)) return;
           const value = hookRange(from.document)[from.edge] + (event.clientX - from.x) * from.scale;
-          update(current => ({ ...current, hookTiming: trimHook(from.document, from.edge, value).hookTiming }), from.group);
+          update(current => withHookTiming(current, trimHook(from.document, from.edge, value).hookTiming), from.group);
         }}
         onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }} onLostPointerCapture={() => { drag.current = null; }}
         onKeyDown={event => {
@@ -56,4 +56,13 @@ export function HookTrack({ doc, pause, seek, update, onDraft, secondsPerPixel }
       </div>)}
     </div>
   </div>;
-}
+}, (prev, next) =>
+  prev.doc.segments === next.doc.segments &&
+  prev.doc.hookTitle === next.doc.hookTitle &&
+  prev.doc.hookTiming === next.doc.hookTiming &&
+  prev.pause === next.pause &&
+  prev.seek === next.seek &&
+  prev.update === next.update &&
+  prev.onDraft === next.onDraft &&
+  prev.secondsPerPixel === next.secondsPerPixel,
+);

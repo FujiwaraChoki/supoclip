@@ -2,6 +2,7 @@
 Task repository - handles all database operations for tasks.
 """
 
+from ..api.clip_thumbnails import clip_thumbnail_url
 from .edit_transaction import commit_unless_editing
 from .minute_usage_repository import charged_duration, record_minute_usage, refund_failed_minute_usage
 from .task_idempotency_repository import TaskIdempotencyReplay, claim_key
@@ -52,8 +53,12 @@ class TaskRepository:
         edit_style: Optional[Dict[str, Any]] = None,
         idempotency: Optional[tuple[str, str]] = None,
         team_id: Optional[str] = None,
+        preview: Optional[Dict[str, Any]] = None,
+        source_metadata: Optional[Dict[str, Any]] = None,
     ) -> str:
         """Create a new task and return its ID.
+
+        ``preview`` marks a free preview project (set in the same transaction, never charged).
 
         ``edit_style`` is ``EditStyle.to_json()``. Only a non-empty style adds the column, with a third INSERT
         shape, so tasks without dynamic edits keep the two legacy statements byte for byte (and NULL in the row).
@@ -149,6 +154,16 @@ class TaskRepository:
                     text("UPDATE tasks SET team_id = :team_id WHERE id = :task_id"),
                     {"team_id": team_id, "task_id": task_id},
                 )
+            if preview is not None:
+                await db.execute(
+                    text("UPDATE tasks SET preview = CAST(:preview AS JSONB) WHERE id = :task_id"),
+                    {"preview": json.dumps(preview), "task_id": task_id},
+                )
+            if source_metadata:
+                await db.execute(
+                    text("UPDATE tasks SET source_metadata = CAST(:metadata AS JSONB) WHERE id = :task_id"),
+                    {"metadata": json.dumps(source_metadata), "task_id": task_id},
+                )
             if charge_minutes:
                 await record_minute_usage(
                     db, user_id, task_id, source_duration_seconds, team_id=team_id
@@ -184,6 +199,33 @@ class TaskRepository:
             await db.execute(
                 text("UPDATE tasks SET workflow_plan = CAST(:plan AS JSONB) WHERE id = :task_id"),
                 {"task_id": task_id, "plan": None if plan is None else json.dumps(plan)},
+            )
+            await commit_unless_editing(db)
+        except BaseException:
+            await db.rollback()
+            raise
+
+    @staticmethod
+    async def merge_preview(db: AsyncSession, task_id: str, fields: Dict[str, Any]) -> None:
+        """Add or replace some of a free preview's fields, keeping the others (an unlock request made
+        while the worker runs must survive the worker writing what it found)."""
+        try:
+            await db.execute(
+                text("UPDATE tasks SET preview = preview || CAST(:fields AS JSONB) WHERE id = :task_id AND preview IS NOT NULL"),
+                {"task_id": task_id, "fields": json.dumps(fields)},
+            )
+            await commit_unless_editing(db)
+        except BaseException:
+            await db.rollback()
+            raise
+
+    @staticmethod
+    async def save_preview(db: AsyncSession, task_id: str, preview: Dict[str, Any]) -> None:
+        """Store a free preview's state (what was found, which clip rendered, the locked rest)."""
+        try:
+            await db.execute(
+                text("UPDATE tasks SET preview = CAST(:preview AS JSONB) WHERE id = :task_id AND preview IS NOT NULL"),
+                {"task_id": task_id, "preview": json.dumps(preview)},
             )
             await commit_unless_editing(db)
         except BaseException:
@@ -251,12 +293,17 @@ class TaskRepository:
         source_key: str,
         *,
         edit_identity: Optional[tuple[Dict[str, Any], str]] = None,
+        output_format: Optional[str] = None,
         team_id: Optional[str] = None,
     ):
         """This workspace's queued or processing task for the same video, if any.
 
         Tasks created before ``source_key`` was stored are matched by
         recomputing the key from the saved source URL.
+
+        ``output_format`` scopes deduplication to the requested layout
+        (``vertical``, ``vertical_split``, ``vertical_fit``, ``original``, etc.); older rows
+        missing ``source_metadata.output_format`` default to ``vertical``.
 
         ``edit_identity`` = ``(EditStyle.to_json(), caption_template)`` for a
         request with dynamic edits: only an in-flight task with that same stored
@@ -266,9 +313,17 @@ class TaskRepository:
         """
         if not user_id or not source_key:
             return None
+        params = {"user": user_id, "team_id": team_id, "key": source_key}
+        render_filter = ""
+        if output_format is not None:
+            params["output_format"] = output_format
+            render_filter = """
+                AND COALESCE(t.source_metadata->>'output_format', 'vertical') = :output_format
+            """
         if edit_identity is not None:
             return await TaskRepository._find_active_source_task_with_style(
-                db, user_id, source_key, edit_identity, team_id=team_id
+                db, user_id, source_key, edit_identity, team_id=team_id,
+                render_filter=render_filter, params=params,
             )
         scope = TaskRepository._workspace_scope(team_id)
         direct = await db.execute(
@@ -280,10 +335,11 @@ class TaskRepository:
                 WHERE {scope}
                   AND t.status IN ('queued', 'processing')
                   AND t.source_metadata->>'source_key' = :key
+                  {render_filter}
                 ORDER BY t.created_at ASC
                 """
             ),
-            {"user": user_id, "team_id": team_id, "key": source_key},
+            params,
         )
         for found in direct.all():
             if not TaskRepository._renders_dynamic_edits(found):
@@ -301,10 +357,11 @@ class TaskRepository:
                 WHERE {scope}
                   AND t.status IN ('queued', 'processing')
                   AND COALESCE(t.source_metadata->>'source_key', '') = ''
+                  {render_filter}
                 ORDER BY t.created_at ASC
                 """
             ),
-            {"user": user_id, "team_id": team_id},
+            params,
         )
         for row in rows:
             if TaskRepository._renders_dynamic_edits(row):
@@ -333,6 +390,8 @@ class TaskRepository:
         source_key: str,
         edit_identity: tuple[Dict[str, Any], str],
         *,
+        render_filter: str,
+        params: Dict[str, Any],
         team_id: Optional[str] = None,
     ):
         from ..edit_fx.settings import read_edit_style
@@ -349,10 +408,11 @@ class TaskRepository:
                 LEFT JOIN sources s ON s.id = t.source_id
                 WHERE {TaskRepository._workspace_scope(team_id)}
                   AND t.status IN ('queued', 'processing')
+                  {render_filter}
                 ORDER BY t.created_at ASC
                 """
             ),
-            {"user": user_id, "team_id": team_id},
+            params,
         )
         for row in rows.all():
             if (row.caption_template or "default") != template:
@@ -458,6 +518,7 @@ class TaskRepository:
             "workflow_options": getattr(row, "workflow_options", None) or {},
             "workflow_plan": getattr(row, "workflow_plan", None),
             "edit_style": getattr(row, "edit_style", None),
+            "preview": getattr(row, "preview", None),
             "created_at": row.created_at,
             "updated_at": row.updated_at,
         }
@@ -630,6 +691,26 @@ class TaskRepository:
         await commit_unless_editing(db)
 
     @staticmethod
+    async def stale_task_candidates(
+        db: AsyncSession, queued_seconds: int, processing_seconds: int
+    ) -> List[Dict[str, Any]]:
+        """Read only the fields needed to check overdue jobs, including deferred ones."""
+        result = await db.execute(
+            text("""
+                SELECT id, status, created_at, updated_at,
+                       source_metadata->>'processing_job_id' AS processing_job_id
+                FROM tasks
+                WHERE (status = 'queued' AND COALESCE(updated_at, created_at)
+                       <= NOW() - make_interval(secs => :queued_seconds))
+                   OR (status = 'processing' AND COALESCE(updated_at, created_at)
+                       <= NOW() - make_interval(secs => :processing_seconds))
+                ORDER BY COALESCE(updated_at, created_at)
+            """),
+            {"queued_seconds": queued_seconds, "processing_seconds": processing_seconds},
+        )
+        return [dict(row) for row in result.mappings()]
+
+    @staticmethod
     async def update_task_status(
         db: AsyncSession,
         task_id: str,
@@ -637,8 +718,11 @@ class TaskRepository:
         progress: Optional[int] = None,
         progress_message: Optional[str] = None,
         expected_statuses: Optional[List[str]] = None,
+        *,
+        error_code: Optional[str] = None,
+        expected_activity: Optional[tuple[datetime, Optional[str]]] = None,
     ) -> bool:
-        """Update task status and optional progress."""
+        """Optionally require the last update time and job ID observed before checking Redis."""
         params = {
             "task_id": task_id,
             "status": status,
@@ -655,6 +739,10 @@ class TaskRepository:
         if progress_message is not None:
             set_parts.append("progress_message = :progress_message")
 
+        if error_code is not None:
+            set_parts.append("error_code = :error_code")
+            params["error_code"] = error_code
+
         set_parts.append("updated_at = NOW()")
 
         query = f"UPDATE tasks SET {', '.join(set_parts)} WHERE id = :task_id"
@@ -662,6 +750,13 @@ class TaskRepository:
         if expected_statuses is not None:
             query += " AND status = ANY(:expected_statuses)"
             params["expected_statuses"] = expected_statuses
+        if expected_activity is not None:
+            # Progress and deferral can both leave the status unchanged.
+            query += """
+                AND COALESCE(updated_at, created_at) = :last_update
+                AND source_metadata->>'processing_job_id' IS NOT DISTINCT FROM :job_id
+            """
+            params["last_update"], params["job_id"] = expected_activity
         try:
             result = await db.execute(text(query), params)
             changed = result.rowcount != 0
@@ -702,9 +797,15 @@ class TaskRepository:
         limit: int = 50,
         *,
         team_id: Optional[str] = None,
+        offset: int = 0,
     ) -> List[Dict[str, Any]]:
-        """Get all tasks for a personal workspace or a team workspace."""
-        params: Dict[str, Any] = {"user_id": user_id, "team_id": team_id, "limit": limit}
+        """One page of a personal or team workspace's tasks, newest first."""
+        params: Dict[str, Any] = {
+            "user_id": user_id,
+            "team_id": team_id,
+            "limit": limit,
+            "offset": offset,
+        }
         where_clause = (
             "t.team_id = :team_id"
             if team_id
@@ -712,24 +813,47 @@ class TaskRepository:
         )
         try:
             async with db.begin_nested():
+                # Project only list-view columns (avoid pulling large JSONB columns
+                # like source_metadata, workflow_plan, preview, edit_style, and
+                # stage_timings_json for up to 50 rows) and aggregate clip stats in
+                # one lateral pass instead of 3 correlated subqueries per row.
                 # Series, recap and trailer covers are the first output (Part 1),
                 # not the best-scored one: they have no scores.
                 result = await db.execute(
                     text(f"""
-                        SELECT t.*, s.title as source_title, s.type as source_type, s.url as source_url,
-                               u.name as created_by_name,
-                               (SELECT COUNT(*) FROM generated_clips WHERE task_id = t.id) as clips_count,
-                               (SELECT MAX(virality_score) FROM generated_clips WHERE task_id = t.id) as top_virality_score,
-                               (SELECT id FROM generated_clips WHERE task_id = t.id
-                                ORDER BY CASE WHEN t.workflow IN ('series', 'recap', 'trailer') THEN clip_order END ASC NULLS LAST,
-                                         virality_score DESC NULLS LAST, clip_order ASC
-                                LIMIT 1) as cover_clip_id
+                        SELECT t.id, t.user_id, t.team_id, t.source_id, t.status,
+                               t.processing_mode, t.completion_notification_sent_at,
+                               t.workflow,
+                               t.workflow_plan->>'title' AS workflow_title,
+                               CASE
+                                   WHEN jsonb_typeof(t.workflow_plan->'parts') = 'array'
+                                   THEN NULLIF(jsonb_array_length(t.workflow_plan->'parts'), 0)
+                                   ELSE NULL
+                               END AS part_count,
+                               t.created_at, t.updated_at,
+                               s.title AS source_title, s.type AS source_type, s.url AS source_url,
+                               u.name AS created_by_name,
+                               COALESCE(clip_stats.clips_count, 0) AS clips_count,
+                               clip_stats.top_virality_score,
+                               clip_stats.cover_clip_id
                         FROM tasks t
                         LEFT JOIN sources s ON t.source_id = s.id
                         LEFT JOIN users u ON t.user_id = u.id
+                        LEFT JOIN LATERAL (
+                            SELECT COUNT(*) AS clips_count,
+                                   MAX(gc.virality_score) AS top_virality_score,
+                                   (ARRAY_AGG(
+                                       gc.id
+                                       ORDER BY CASE WHEN t.workflow IN ('series', 'recap', 'trailer') THEN gc.clip_order END ASC NULLS LAST,
+                                                gc.virality_score DESC NULLS LAST,
+                                                gc.clip_order ASC
+                                   ))[1] AS cover_clip_id
+                            FROM generated_clips gc
+                            WHERE gc.task_id = t.id
+                        ) clip_stats ON TRUE
                         WHERE {where_clause}
-                        ORDER BY t.created_at DESC
-                        LIMIT :limit
+                        ORDER BY t.created_at DESC, t.id DESC
+                        LIMIT :limit OFFSET :offset
                     """),
                     params,
                 )
@@ -739,25 +863,41 @@ class TaskRepository:
             fallback_where = "t.team_id = :team_id" if team_id else "t.user_id = :user_id"
             result = await db.execute(
                 text(f"""
-                    SELECT t.*, s.title as source_title, s.type as source_type, s.url as source_url,
-                           (SELECT COUNT(*) FROM generated_clips WHERE task_id = t.id) as clips_count,
-                           (SELECT MAX(virality_score) FROM generated_clips WHERE task_id = t.id) as top_virality_score,
-                           (SELECT id FROM generated_clips WHERE task_id = t.id
-                            ORDER BY virality_score DESC NULLS LAST, clip_order ASC LIMIT 1) as cover_clip_id
+                    SELECT t.id, t.user_id, t.source_id, t.status,
+                           t.created_at, t.updated_at,
+                           s.title AS source_title, s.type AS source_type, s.url AS source_url,
+                           COALESCE(clip_stats.clips_count, 0) AS clips_count,
+                           clip_stats.top_virality_score,
+                           clip_stats.cover_clip_id
                     FROM tasks t
                     LEFT JOIN sources s ON t.source_id = s.id
+                    LEFT JOIN LATERAL (
+                        SELECT COUNT(*) AS clips_count,
+                               MAX(gc.virality_score) AS top_virality_score,
+                               (ARRAY_AGG(
+                                   gc.id
+                                   ORDER BY gc.virality_score DESC NULLS LAST, gc.clip_order ASC
+                               ))[1] AS cover_clip_id
+                        FROM generated_clips gc
+                        WHERE gc.task_id = t.id
+                    ) clip_stats ON TRUE
                     WHERE {fallback_where}
-                    ORDER BY t.created_at DESC
-                    LIMIT :limit
+                    ORDER BY t.created_at DESC, t.id DESC
+                    LIMIT :limit OFFSET :offset
                 """),
                 params,
             )
 
         tasks = []
         for row in result.fetchall():
-            plan = getattr(row, "workflow_plan", None)
-            plan = plan if isinstance(plan, dict) else {}
-            parts = plan.get("parts")
+            workflow_title = getattr(row, "workflow_title", None)
+            part_count = getattr(row, "part_count", None)
+            if workflow_title is None and part_count is None:
+                plan = getattr(row, "workflow_plan", None)
+                if isinstance(plan, dict):
+                    workflow_title = plan.get("title")
+                    parts = plan.get("parts")
+                    part_count = (len(parts) if isinstance(parts, list) else 0) or None
             tasks.append(
                 {
                     "id": row.id,
@@ -776,15 +916,47 @@ class TaskRepository:
                     "source_url": row.source_url,
                     "top_virality_score": row.top_virality_score,
                     "cover_clip_id": row.cover_clip_id,
+                    "cover_thumbnail_url": (
+                        clip_thumbnail_url(
+                            row.id,
+                            row.cover_clip_id,
+                            row.updated_at.isoformat() if getattr(row, "updated_at", None) else row.cover_clip_id,
+                        )
+                        if row.cover_clip_id
+                        else None
+                    ),
                     "workflow": getattr(row, "workflow", None) or "highlights",
-                    "workflow_title": plan.get("title"),
-                    "part_count": (len(parts) if isinstance(parts, list) else 0) or None,
+                    "workflow_title": workflow_title,
+                    "part_count": part_count,
                     "created_at": row.created_at,
                     "updated_at": row.updated_at,
                 }
             )
 
         return tasks
+
+    @staticmethod
+    async def count_user_tasks(
+        db: AsyncSession, user_id: str, *, team_id: Optional[str] = None
+    ) -> int:
+        """How many tasks the workspace that ``get_user_tasks`` pages through holds."""
+        params: Dict[str, Any] = {"user_id": user_id, "team_id": team_id}
+        where_clause = (
+            "team_id = :team_id" if team_id else "user_id = :user_id AND team_id IS NULL"
+        )
+        try:
+            async with db.begin_nested():
+                result = await db.execute(
+                    text(f"SELECT COUNT(*) FROM tasks WHERE {where_clause}"), params
+                )
+        except DBAPIError as exc:
+            if getattr(exc.orig, "sqlstate", None) != "42703":
+                raise
+            fallback_where = "team_id = :team_id" if team_id else "user_id = :user_id"
+            result = await db.execute(
+                text(f"SELECT COUNT(*) FROM tasks WHERE {fallback_where}"), params
+            )
+        return int(result.scalar_one())
 
     @staticmethod
     async def enable_sharing(

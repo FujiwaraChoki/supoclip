@@ -1,14 +1,18 @@
 import {
   activeWordIndex,
-  captionGroups,
+  captionGroupAt,
+  captionPhraseAt,
   captionAt,
+  captionKey,
   captionTransform,
   censoredMappedWords,
   documentNeedsFx,
   frameRect,
   hookRange,
   hookTitleSuppressed,
+  type LayerTransform,
   outputSize,
+  replaceCaptionGroup,
   replaceWords,
   editDuration,
   textTransform,
@@ -23,24 +27,26 @@ import { loadFxAtlas } from "@/lib/fx/assets-client";
 import { createBrowserHost, createFxCanvas, loadFxFont, type BrowserHost } from "@/lib/fx/browser-host";
 import { reactionRect } from "@/lib/fx/core/constants";
 import { captionHitBoxes, clockAt, type FxClock } from "@/lib/fx/core/frame";
-import { HOOK, hookBounds, hookLayout, hookOps, hookVariant } from "@/lib/fx/core/hook";
+import { HOOK, hookAnchor, hookBounds, hookLayout, hookOps, hookVariant } from "@/lib/fx/core/hook";
 import type { EmojiAtlas, FxCanvas, FxContext2D, FxImage } from "@/lib/fx/core/host";
 import { rasterize } from "@/lib/fx/core/raster";
+import { directedText } from "@/lib/fx/core/script";
 import { renderFrame } from "@/lib/fx/core/render";
 import { prepareScene, type PreparedScene } from "@/lib/fx/core/scene";
-import { isFxTemplate, type ReactionCue } from "@/lib/fx/core/types";
+import { isFxTemplate, isListedFxTemplate, type ReactionCue } from "@/lib/fx/core/types";
+import { joinWords, lineWidth, wordGaps, wordLefts } from "@/lib/fx/core/spacing";
 import { toOutput } from "@/lib/fx/core/warp";
 import { studioScene } from "@/lib/fx/studio-scene";
 
-const groupCache = new WeakMap<
-  EditDocument,
-  ReturnType<typeof captionGroups>
->();
 const lookCache = new WeakMap<
   EditDocument,
   { looks?: Record<string, CaptionLook>; look: ReturnType<typeof resolveLook> }
 >();
 const loaded = new Map<string, Promise<void>>();
+const loadedFontNames = new Set<string>();
+export function isEditorFontLoaded(name: string): boolean {
+  return loadedFontNames.has(name);
+}
 export function loadEditorFont(name: string) {
   if (!loaded.has(name))
     loaded.set(
@@ -52,6 +58,7 @@ export function loadEditorFont(name: string) {
         );
         await font.load();
         document.fonts.add(font);
+        loadedFontNames.add(name);
       })().catch((error) => {
         loaded.delete(name);
         throw error;
@@ -86,24 +93,47 @@ function setAssFont(ctx: CanvasRenderingContext2D, font: string, size: number) {
   return pixels;
 }
 
-export interface TextDraft { hookText?: string; captionWords?: CaptionWord[] }
+export interface TextDraft {
+  hookText?: string;
+  captionWords?: CaptionWord[];
+  /** Key of the caption group being edited, so a draft never bleeds onto another group. */
+  captionKey?: string;
+  /** Raw text and word IDs for applying a live draft onto FX-template renders. */
+  captionText?: string;
+  captionWordIds?: string[];
+}
+
+export function applyCaptionDraftToDoc(doc: EditDocument, draft?: TextDraft, duration?: number): EditDocument {
+  if (!draft?.captionWordIds?.length || draft.captionText === undefined) return doc;
+  const maxEnd = Math.max(duration ?? 0, ...doc.segments.map((s) => s.end), editDuration(doc), 0.1);
+  return replaceCaptionGroup(doc, draft.captionWordIds, draft.captionText, maxEnd);
+}
 
 function wrapCaptionWords(ctx: CanvasRenderingContext2D, words: CaptionWord[], uppercase: boolean | undefined, width: number) {
   const lines: CaptionWord[][] = [];
-  const space = ctx.measureText(" ").width;
+  const gaps = wordGaps(words.map((word) => word.text), ctx.measureText(" ").width);
   let line: CaptionWord[] = [], length = 0;
-  for (const word of words) {
+  words.forEach((word, i) => {
     const w = ctx.measureText(uppercase ? word.text.toUpperCase() : word.text).width;
-    if (line.length && length + space + w > width) { lines.push(line); line = []; length = 0; }
-    length += (line.length ? space : 0) + w;
+    const gap = line.length ? gaps[i - 1] : 0;
+    if (line.length && length + gap + w > width) { lines.push(line); line = []; length = 0; }
+    length += (line.length ? gap : 0) + w;
     line.push(word);
-  }
+  });
   if (line.length) lines.push(line);
   return lines;
 }
 
+/** Widths of a caption line as drawn: each word, the gap after it, and the whole line. */
+function measureCaptionLine(ctx: CanvasRenderingContext2D, words: CaptionWord[], uppercase: boolean | undefined) {
+  const texts = words.map((word) => (uppercase ? word.text.toUpperCase() : word.text));
+  const widths = texts.map((text) => ctx.measureText(text).width);
+  const gaps = wordGaps(texts, ctx.measureText(" ").width);
+  return { widths, gaps, total: lineWidth(words.map((_, i) => i), widths, gaps) };
+}
+
 /** The native field supplies caret/selection; these are the same font metrics as the canvas. */
-export function textEditorLayout(ctx: CanvasRenderingContext2D, doc: EditDocument, width: number, height: number, time: number, layer: TextLayer, draft?: TextDraft, fx?: HookFx): TextEditorLayout {
+export function textEditorLayout(ctx: CanvasRenderingContext2D, doc: EditDocument, width: number, height: number, time: number, layer: TextLayer, draft?: TextDraft, fx?: HookFx, captionGroup?: CaptionWord[]): TextEditorLayout {
   if (layer === "hook" && documentNeedsFx(doc)) {
     // The title fx-core draws: its own font and metrics, the caret in the type's colour.
     const prepared = hookScene(doc, undefined, width, height, fx);
@@ -116,18 +146,25 @@ export function textEditorLayout(ctx: CanvasRenderingContext2D, doc: EditDocumen
       caretColor: variant.style === "stack" ? variant.ink : variant.fill,
     };
   }
-  const group = captionAt(doc, time) ?? [];
+  const group = captionGroup ?? captionAt(doc, time) ?? [];
   const transform: CaptionTransform = group.length ? captionTransform(doc, group) : textTransform(doc, "captions");
   const hook = hookTitleLayout(draft?.hookText === undefined ? doc : { ...doc, hookTitle: draft.hookText }, width, height);
   const size = layer === "hook" ? hook.px : Math.max(1, Math.round((transform.size ?? doc.captions.size) * width * transform.scale / 1080));
   const fontSize = setAssFont(ctx, doc.captions.font, size);
   const wrapWidth = Math.max(1, layer === "hook" ? hook.usable : width - 120);
-  const lines = layer === "hook" ? hook.lines : wrapCaptionWords(ctx, draft?.captionWords ?? group, doc.captions.uppercase, wrapWidth).map(line => line.map(word => word.text).join(" "));
+  const lines = layer === "hook" ? hook.lines : wrapCaptionWords(ctx, draft?.captionWords ?? group, doc.captions.uppercase, wrapWidth).map(line => joinWords(line.map(word => word.text)));
   return { fontSize, wrapWidth, lineHeight: size * 1.2, lines };
 }
 
 export function prepareTextDraft(doc: EditDocument, time: number, layer: TextLayer, text: string): TextDraft {
-  if (layer === "captions") return { captionWords: replaceWords(captionAt(doc, time) ?? [], text, editDuration(doc)) };
+  if (layer === "captions") {
+    const group = captionAt(doc, time) ?? [];
+    return {
+      captionWords: replaceWords(group, text, editDuration(doc)),
+      ...(group.length ? { captionKey: captionKey(doc, group), captionWordIds: group.map((w) => w.id) } : {}),
+      captionText: text,
+    };
+  }
   return { hookText: text.trim().replace(/\s+/g, " ") };
 }
 export interface TextEditorLayout {
@@ -139,6 +176,15 @@ export interface TextEditorLayout {
 export interface HookFx { session?: EditorFxSession; sourceWidth: number; sourceHeight: number; looks?: Record<string, CaptionLook> }
 const hookScene = (doc: EditDocument, looks: Record<string, CaptionLook> | undefined, width: number, height: number, fx?: HookFx) =>
   editorFxScene(doc, fx?.looks ?? looks, width, height, fx?.sourceWidth ?? width, fx?.sourceHeight ?? height, fx?.session);
+
+/** The title's transform as a drag starts from it: tied to the place, size and end the title has now, so that nothing but
+ *  the drag moves it. Classic titles have one fixed place; an offset made there drops the tie. */
+export function hookDragTransform(doc: EditDocument, width: number, height: number, fx?: HookFx): LayerTransform {
+  const { anchor, ...transform } = textTransform(doc, "hook");
+  if (!documentNeedsFx(doc)) return transform;
+  const now = anchor ?? hookAnchor(hookScene(doc, undefined, width, height, fx));
+  return now ? { ...transform, anchor: now } : transform;
+}
 
 export function formatHookEditorText(doc: EditDocument, width: number, height: number, text: string, fx?: HookFx) {
   const words = text.trim().split(/\s+/).filter(Boolean);
@@ -511,7 +557,9 @@ function drawFxFrame(ctx: CanvasRenderingContext2D, doc: EditDocument, sourceWid
     }
   }
   entry.current = {
-    doc, sourceWidth, sourceHeight, out, draw, broll, effects: effectsFilter(doc, width), reactions,
+    // renderFrame applies a canvas/out scale CTM before setting ctx.filter, so pass out.width
+    // here to avoid double-scaling effects.blur in the preview.
+    doc, sourceWidth, sourceHeight, out, draw, broll, effects: effectsFilter(doc, out.width), reactions,
     matte: fx.session?.matte ? fx.matte ?? null : null,
   };
   ctx.save();
@@ -578,7 +626,7 @@ export function drawEditorTextLayer(
   ctx.scale(width / out.width, height / out.height);
   // FX templates are drawn by fx-core with the picture; only legacy captions are a text layer.
   if (layer !== "hook" && doc.captions.enabled && !isFxTemplate(doc.captions.template))
-    drawCaptions(ctx, doc, out, time, look, draft?.captionWords);
+    drawCaptions(ctx, doc, out, time, look, draft);
   const hookDocument = draft?.hookText === undefined ? doc : { ...doc, hookTitle: draft.hookText };
   const hook = layer !== "captions" && !!hookDocument.hookTitle?.trim() && !hookTitleSuppressed(doc);
   if (hook && !documentNeedsFx(doc)) drawHookTitle(ctx, hookDocument, out, time, look);
@@ -586,7 +634,11 @@ export function drawEditorTextLayer(
   if (hook && documentNeedsFx(doc)) {
     // Dynamic edits: the card fx-core draws on the server (placed clear of faces and captions), from the same code.
     const prepared = editorFxScene(doc, looks, out.width, out.height, sourceWidth, sourceHeight, session);
-    rasterize(ctx as unknown as FxContext2D, hookOps(prepared, time, draft?.hookText), sceneMeasure(),
+    const fxHookText =
+      draft?.hookText !== undefined && doc.captions.uppercase && !isListedFxTemplate(doc.captions.template)
+        ? draft.hookText.toUpperCase()
+        : draft?.hookText;
+    rasterize(ctx as unknown as FxContext2D, hookOps(prepared, time, fxHookText), sceneMeasure(),
       [width / out.width, 0, 0, height / out.height, 0, 0]);
   }
 }
@@ -597,19 +649,15 @@ function drawCaptions(
   { width, height }: { width: number; height: number },
   time: number,
   look: ReturnType<typeof resolveLook>,
-  draftWords?: CaptionWord[],
+  draft?: TextDraft,
 ) {
-  let groups = groupCache.get(doc);
-  if (!groups) {
-    // Bleeped words are censored like the server's captions ("f***"), so preview and export agree.
-    groups = captionGroups(censoredMappedWords(doc), doc.captions.wordsPerLine);
-    groupCache.set(doc, groups);
-  }
-  const original = groups.find(
-    (group) => time >= group[0].start && time < group[group.length - 1].end,
-  );
-  const group = draftWords ?? original;
-  if (!original || !group?.length) return;
+  // Bleeped words are censored like the server's captions ("f***"), so preview and export agree.
+  // Share overlap-aware group lookup with captionAt() so editor, preview, and export pick the same group.
+  const original = captionGroupAt(censoredMappedWords(doc), doc.captions.wordsPerLine, time);
+  if (!original) return;
+  const draftMatches = draft?.captionWords !== undefined && (!draft.captionKey || draft.captionKey === captionKey(doc, original));
+  const group = draftMatches ? draft.captionWords : captionPhraseAt(original, time);
+  if (!group?.length) return;
   const transform = captionTransform(doc, original);
   const style = doc.captions,
     size = Math.max(1, Math.round(((transform.size ?? style.size) * width * transform.scale) / 1080)),
@@ -627,8 +675,9 @@ function drawCaptions(
     boxPadding = Math.max(outline + 2, Math.floor(size / 5)),
     linePadding = Math.max(outline, Math.floor(size / 6)),
     centre = Math.round(height * (style.y + transform.y));
-  const t = time - group[0].start,
-    remaining = group[group.length - 1].end - time;
+  const timing = draftMatches ? original : group;
+  const t = time - timing[0].start,
+    remaining = timing[timing.length - 1].end - time;
   let scale = 1,
     alpha = 1;
   if (karaoke && look.wordPop) scale = keyframes(t, [[0, 0.92], [0.14, 1]]);
@@ -647,12 +696,9 @@ function drawCaptions(
   ctx.textBaseline = "middle";
   ctx.lineJoin = "round";
   // Fit each phrase in the safe width, using the same font for preview and browser export.
-  const space = ctx.measureText(" ").width;
   const lines = wrapCaptionWords(ctx, group, style.uppercase, width - 120);
   lines.forEach((words, index) => {
-    const total =
-      words.reduce((sum, w) => sum + ctx.measureText(label(w.text)).width, 0) +
-      space * (words.length - 1);
+    const { widths, gaps, total } = measureCaptionLine(ctx, words, style.uppercase);
     const y = (index - (lines.length - 1) / 2) * size * 1.2;
     if (look.backgroundColor) {
       ctx.fillStyle = look.backgroundColor;
@@ -663,13 +709,15 @@ function drawCaptions(
         size + linePadding * 2,
       );
     }
-    let x = -total / 2;
-    for (const word of words) {
-      const text = label(word.text),
-        textWidth = ctx.measureText(text).width,
-        isActive = word === active;
+    const pillColor = look.wordBoxColor ?? style.accent;
+    const lefts = wordLefts(words.map((w) => w.text), widths, gaps, -total / 2);
+    const placed = words.map((word, i) => ({
+      word, text: directedText(label(word.text)), textWidth: widths[i], x: lefts[i], isActive: word === active,
+    }));
+    // Outlines and boxes first, so a word that touches the one before never covers it.
+    for (const { text, textWidth, x, isActive } of placed) {
       if (isActive && look.wordBox) {
-        ctx.fillStyle = look.wordBoxColor ?? style.accent;
+        ctx.fillStyle = pillColor;
         ctx.beginPath();
         ctx.roundRect(
           x - boxPadding,
@@ -695,13 +743,14 @@ function drawCaptions(
         }
         ctx.restore();
       }
+    }
+    for (const { word, text, x, isActive } of placed) {
       ctx.fillStyle = isActive
-        ? style.accent
+        ? (look.wordBox && pillColor.toLowerCase() === style.accent.toLowerCase() ? style.color : style.accent)
         : word.highlight
           ? look.emphasisColor
           : style.color;
       ctx.fillText(text, x, y);
-      x += textWidth + space;
     }
   });
   ctx.restore();
@@ -788,8 +837,9 @@ function drawHookTitle(
         lineHeight + outline,
       );
     }
-    let x = -total / 2;
-    for (const word of words) {
+    const lefts = wordLefts(words, words.map((w) => ctx.measureText(w).width), words.map(() => space), -total / 2);
+    for (const [position, plain] of words.entries()) {
+      const x = lefts[position], word = directedText(plain);
       if (!boxed) {
         ctx.save();
         if (shadow) {
@@ -804,7 +854,6 @@ function drawHookTitle(
       // Numbers take the accent; the export also accents power words.
       ctx.fillStyle = /\d/.test(word) ? look.emphasisColor : style.color;
       ctx.fillText(word, x, y);
-      x += ctx.measureText(word).width + space;
     }
   });
   ctx.restore();
@@ -813,7 +862,7 @@ function drawHookTitle(
 export interface TextBounds { x: number; y: number; width: number; height: number }
 
 /** Selection geometry in output pixels, measured with the renderer's font. */
-export function textLayerBounds(ctx: CanvasRenderingContext2D, doc: EditDocument, width: number, height: number, time: number, layer: TextLayer, looks?: Record<string, CaptionLook>, draft?: TextDraft, fx?: HookFx): TextBounds | null {
+export function textLayerBounds(ctx: CanvasRenderingContext2D, doc: EditDocument, width: number, height: number, time: number, layer: TextLayer, looks?: Record<string, CaptionLook>, draft?: TextDraft, fx?: HookFx, captionGroup?: CaptionWord[]): TextBounds | null {
   const look = cachedLook(doc, looks);
   if (layer === "hook") {
     if (!doc.hookTitle?.trim() || hookTitleSuppressed(doc)) return null;
@@ -828,16 +877,17 @@ export function textLayerBounds(ctx: CanvasRenderingContext2D, doc: EditDocument
     return { x: x - w / 2, y: top - pad, width: w, height: lines.length * px * 1.2 + pad * 2 };
   }
   if (isFxTemplate(doc.captions.template))
-    return doc.captions.enabled ? fxCaptionBounds(doc, width, height, time, looks) : null;
-  const original = captionAt(doc, time);
-  const group = draft?.captionWords ?? original;
-  if (!original || !group?.length || !doc.captions.enabled) return null;
+    return doc.captions.enabled ? fxCaptionBounds(applyCaptionDraftToDoc(doc, draft), width, height, time, looks) : null;
+  const original = captionGroup ?? captionAt(doc, time);
+  if (!original || !doc.captions.enabled) return null;
+  const draftMatches = draft?.captionWords !== undefined && (!draft.captionKey || draft.captionKey === captionKey(doc, original));
+  const group = draftMatches ? draft.captionWords : captionPhraseAt(original, time);
+  if (!group?.length) return null;
   const transform = captionTransform(doc, original);
   const px = Math.max(1, Math.round((transform.size ?? doc.captions.size) * width * transform.scale / 1080));
   setAssFont(ctx, doc.captions.font, px);
-  const space = ctx.measureText(" ").width;
   const lines = wrapCaptionWords(ctx, group, doc.captions.uppercase, width - 120);
-  const longest = Math.max(...lines.map(line => line.reduce((sum, word) => sum + ctx.measureText(doc.captions.uppercase ? word.text.toUpperCase() : word.text).width, 0) + space * (line.length - 1)));
+  const longest = Math.max(...lines.map(line => measureCaptionLine(ctx, line, doc.captions.uppercase).total));
   const pad = Math.max(px / 5, look.strokeWidth * px / 26, 5) + 3;
   const w = longest + pad * 2, h = lines.length * px * 1.2 + pad * 2;
   return { x: width * (0.5 + transform.x) - w / 2, y: height * (doc.captions.y + transform.y) - h / 2, width: w, height: h };

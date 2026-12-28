@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -30,10 +31,21 @@ import {
   type BillingPlanId,
 } from "@/lib/billing-plans";
 import { LanguageSwitcher } from "@/components/language-switcher";
+import { ChatSettings } from "@/components/agent/chat-settings";
 import { BillingIntervalToggle, ComingSoonTag, UpgradeNudge, getUpgradeState, useBillingPlanText } from "@/components/billing/upgrade-prompt";
-import type { BillingSummary } from "@/hooks/use-billing-summary";
+import { billingSummaryKey, useBillingSummary, type BillingSummary } from "@/hooks/use-billing-summary";
+import { createOptionKeys, fetchFonts } from "@/lib/queries/create-options";
+import {
+  settingsKeys,
+  useAwaitPaidPlan,
+  usePreferences,
+  type UserPreferences,
+} from "@/lib/queries/settings-preferences";
 import { startUpgrade } from "@/lib/start-upgrade";
 import { CreatorCodeField } from "@/components/billing/creator-code-field";
+import { usePageRestored } from "@/hooks/use-page-restored";
+import { CancelSubscriptionDialog } from "@/components/billing/cancel-subscription-dialog";
+import { pickCancellationOffer } from "@/lib/cancellation-feedback";
 import { UpgradeThankYou } from "@/components/billing/upgrade-thank-you";
 import { toast } from "sonner";
 import { track } from "@/lib/datafast";
@@ -43,12 +55,41 @@ import { cn } from "@/lib/utils";
 import { DEFAULT_SITE_URL, GITHUB_URL } from "@/lib/site";
 import { FontSelectOption, type FontOption } from "@/components/font-select-option";
 
-interface UserPreferences {
-  fontFamily: string;
-  fontSize: number;
-  fontColor: string;
-  notifyOnCompletion: boolean;
-  notifyOnPublish: boolean;
+const NO_FONTS: FontOption[] = [];
+
+/** Paid and billed here: what the plan card thanks someone for after checkout. */
+const isPaidSummary = (summary: BillingSummary) => summary.monetization_enabled && summary.subscription_provider !== "grant" && isPaidBillingPlan(summary.plan);
+
+function preferencesSnapshot(preferences: UserPreferences) {
+  return JSON.stringify([
+    preferences.fontFamily,
+    preferences.fontSize,
+    preferences.fontColor,
+    preferences.notifyOnCompletion ?? true,
+    preferences.notifyOnPublish ?? false,
+  ]);
+}
+
+/** Make every font the server offers drawable by name in the font picker. */
+function injectFontFaces(fonts: FontOption[]) {
+  const fontFaceStyles = fonts.map((font) => {
+    return `
+      @font-face {
+        font-family: '${font.name}';
+        src: url('/api/fonts/${font.name}') format('truetype');
+        font-weight: normal;
+        font-style: normal;
+      }
+    `;
+  }).join('\n');
+
+  const styleElement = document.createElement('style');
+  styleElement.id = 'custom-fonts';
+  styleElement.innerHTML = fontFaceStyles;
+
+  // Remove existing custom fonts style if present
+  document.getElementById('custom-fonts')?.remove();
+  document.head.appendChild(styleElement);
 }
 
 export default function SettingsPage() {
@@ -57,19 +98,35 @@ export default function SettingsPage() {
   const [fontColor, setFontColor] = useState("#FFFFFF");
   const [completionEmails, setCompletionEmails] = useState(true);
   const [publishEmails, setPublishEmails] = useState(false);
-  const [availableFonts, setAvailableFonts] = useState<FontOption[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
-  const [isFetching, setIsFetching] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
-  const [billingSummary, setBillingSummary] = useState<BillingSummary | null>(null);
   const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null);
+  // The preferences answer the form was filled from; it is filled once, never over edits.
+  const [seeded, setSeeded] = useState(false);
   const [isBillingActionLoading, setIsBillingActionLoading] = useState(false);
+  usePageRestored(() => setIsBillingActionLoading(false));
   const [canCancelTransfer, setCanCancelTransfer] = useState(false);
   const [billingInterval, setBillingInterval] = useState<BillingInterval>("month");
   // Back from checkout: wait for the paid plan, then thank them on the plan card.
   const [celebration, setCelebration] = useState<"waiting" | "show" | null>(null);
   const { data: session, isPending, refetch: refetchSession } = useSession();
+  const userId = session?.user?.id;
+  const queryClient = useQueryClient();
+  const [billingSummary, updateBillingSummary] = useBillingSummary(Boolean(userId));
+  const fontsQuery = useQuery({ queryKey: createOptionKeys.fonts, queryFn: fetchFonts });
+  const availableFonts = fontsQuery.data ?? NO_FONTS;
+  const preferencesQuery = usePreferences(userId);
+  const firstLoad = preferencesQuery.isPending && !preferencesQuery.isFetched;
+  if (preferencesQuery.data && !seeded) {
+    const data = preferencesQuery.data;
+    setSeeded(true);
+    setFontFamily(data.fontFamily);
+    setFontSize(data.fontSize);
+    setFontColor(data.fontColor);
+    setCompletionEmails(data.notifyOnCompletion ?? true);
+    setPublishEmails(data.notifyOnPublish ?? false);
+    setSavedSnapshot(preferencesSnapshot(data));
+  }
   const socialAccess = useSocialAccess(Boolean(session?.user));
   const { teams, teamsAvailable } = useWorkspace(Boolean(session?.user));
   const t = useTranslations("settings");
@@ -81,6 +138,7 @@ export default function SettingsPage() {
   const teamConfig = getTeamBillingConfig();
   const isTeamWorkspace = billingSummary?.workspace_type === "team";
   const upgradeState = getUpgradeState(billingSummary);
+  const upgradeInterval = billingSummary?.billing_interval ?? "month";
   const paymentNeedsUpdate = upgradeState?.needsPayment ?? false;
   const currentPaidPlan = paidPlans.find((plan) => plan.id === billingSummary?.plan);
 
@@ -98,37 +156,28 @@ export default function SettingsPage() {
 
   // Stripe's webhook can land a moment after the redirect, so look again for a
   // few seconds. If the plan still isn't paid, fall back to a plain toast.
+  const awaitingPaidPlan = celebration === "waiting" && billingSummary !== null && !isPaidSummary(billingSummary);
+  const paidPlanPoll = useAwaitPaidPlan(awaitingPaidPlan, isPaidSummary);
+  const polledSummary = paidPlanPoll.data;
+  const pollExhausted = paidPlanPoll.exhausted;
+
   useEffect(() => {
     if (celebration !== "waiting" || !billingSummary) return;
-    if (billingSummary.monetization_enabled && isPaidBillingPlan(billingSummary.plan)) {
+    if (isPaidSummary(billingSummary)) {
       setCelebration("show");
       document.getElementById("plan")?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
-    let attempts = 0;
-    const timer = window.setInterval(async () => {
-      attempts += 1;
-      try {
-        const response = await fetch("/api/tasks/billing-summary", { cache: "no-store" });
-        if (response.ok) {
-          const data: BillingSummary = await response.json();
-          if (isPaidBillingPlan(data.plan)) {
-            window.clearInterval(timer);
-            setBillingSummary(data);
-            return;
-          }
-        }
-      } catch {
-        // Try again on the next tick.
-      }
-      if (attempts >= 8) {
-        window.clearInterval(timer);
-        setCelebration(null);
-        toast.success(t("toasts.ready"));
-      }
-    }, 1500);
-    return () => window.clearInterval(timer);
-  }, [celebration, billingSummary, t]);
+    if (polledSummary && isPaidSummary(polledSummary)) {
+      // Everything showing the plan (the shell too) picks it up.
+      queryClient.setQueryData(billingSummaryKey, polledSummary);
+      return;
+    }
+    if (pollExhausted) {
+      setCelebration(null);
+      toast.success(t("toasts.ready"));
+    }
+  }, [celebration, billingSummary, polledSummary, pollExhausted, queryClient, t]);
 
   const handlePlanChange = async (plan: BillingPlanId, interval: BillingInterval) => {
     setIsBillingActionLoading(true);
@@ -142,108 +191,13 @@ export default function SettingsPage() {
 
   // Load available fonts from backend and inject them into the page
   useEffect(() => {
-    const loadFonts = async () => {
-      try {
-        const response = await fetch('/api/fonts', { cache: 'no-store' });
-        if (response.ok) {
-          const data = await response.json();
-          setAvailableFonts(data.fonts || []);
-
-          // Dynamically load fonts using @font-face
-          const fontFaceStyles = data.fonts.map((font: { name: string }) => {
-            return `
-              @font-face {
-                font-family: '${font.name}';
-                src: url('/api/fonts/${font.name}') format('truetype');
-                font-weight: normal;
-                font-style: normal;
-              }
-            `;
-          }).join('\n');
-
-          // Inject font styles into the page
-          const styleElement = document.createElement('style');
-          styleElement.id = 'custom-fonts';
-          styleElement.innerHTML = fontFaceStyles;
-
-          // Remove existing custom fonts style if present
-          const existingStyle = document.getElementById('custom-fonts');
-          if (existingStyle) {
-            existingStyle.remove();
-          }
-
-          document.head.appendChild(styleElement);
-        }
-      } catch (error) {
-        console.error('Failed to load fonts:', error);
-      }
-    };
-
-    loadFonts();
-  }, []);
-
-  // Load user preferences
-  useEffect(() => {
-    const loadPreferences = async () => {
-      if (!session?.user?.id) return;
-
-      setIsFetching(true);
-      try {
-        const response = await fetch('/api/preferences');
-        if (response.ok) {
-          const data: UserPreferences = await response.json();
-          setFontFamily(data.fontFamily);
-          setFontSize(data.fontSize);
-          setFontColor(data.fontColor);
-          setCompletionEmails(data.notifyOnCompletion ?? true);
-          setPublishEmails(data.notifyOnPublish ?? false);
-          setSavedSnapshot(
-            JSON.stringify([
-              data.fontFamily,
-              data.fontSize,
-              data.fontColor,
-              data.notifyOnCompletion ?? true,
-              data.notifyOnPublish ?? false,
-            ]),
-          );
-        }
-      } catch (error) {
-        console.error('Failed to load preferences:', error);
-      } finally {
-        setIsFetching(false);
-      }
-    };
-
-    loadPreferences();
-  }, [session?.user?.id]);
-
-  useEffect(() => {
-    const fetchBillingSummary = async () => {
-      if (!session?.user?.id) return;
-
-      try {
-        const response = await fetch("/api/tasks/billing-summary", {
-          cache: "no-store",
-        });
-
-        if (!response.ok) {
-          return;
-        }
-
-        const data: BillingSummary = await response.json();
-        setBillingSummary(data);
-      } catch (fetchError) {
-        console.error("Failed to fetch billing summary:", fetchError);
-      }
-    };
-
-    fetchBillingSummary();
-  }, [session?.user?.id]);
+    if (fontsQuery.data) injectFontFaces(fontsQuery.data);
+  }, [fontsQuery.data]);
 
   const handleBillingAction = async (selectedPlan?: BillingPlanId) => {
     if (!billingSummary?.monetization_enabled) return;
 
-    const isPaid = isPaidBillingPlan(billingSummary.plan);
+    const isPaid = isPaidSummary(billingSummary);
 
     if (!isPaid) {
       // Checkout goes through startUpgrade so a remembered creator code is applied.
@@ -285,63 +239,53 @@ export default function SettingsPage() {
     }
   };
 
-  const cancelTransferRenewal = async () => {
-    if (!window.confirm(t("plan.transferCancelConfirm"))) return;
-    setIsBillingActionLoading(true);
-    try {
-      const response = await fetch("/api/billing/cancel", { method: "POST" });
-      const data: { error?: string } = await response.json();
-      if (!response.ok) throw new Error(data.error || t("plan.actionFailed"));
-      setCanCancelTransfer(false);
-      setError(null);
-      toast.success(t("plan.transferCancelSuccess"));
-    } catch (billingError) {
-      setError(billingError instanceof Error ? billingError.message : t("plan.actionFailed"));
-    } finally {
-      setIsBillingActionLoading(false);
-    }
-  };
+  const [cancelOpen, setCancelOpen] = useState(false);
 
-  const handleSavePreferences = async () => {
-    setIsLoading(true);
-    setError(null);
-    setSuccess(false);
-
-    try {
+  const savePreferences = useMutation({
+    mutationFn: async (preferences: UserPreferences) => {
       const response = await fetch('/api/preferences', {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          fontFamily,
-          fontSize,
-          fontColor,
-          notifyOnCompletion: completionEmails,
-          notifyOnPublish: publishEmails,
-        }),
+        body: JSON.stringify(preferences),
       });
 
       if (!response.ok) {
         const errorData = await response.json();
         throw new Error(errorData.error || t("save.failed"));
       }
-
+      return preferences;
+    },
+    onMutate: () => {
+      setError(null);
+      setSuccess(false);
+    },
+    onSuccess: (saved) => {
       track("preferences_saved");
-      setSavedSnapshot(JSON.stringify([fontFamily, fontSize, fontColor, completionEmails, publishEmails]));
+      queryClient.setQueryData(settingsKeys.preferences(userId ?? ""), saved);
+      setSavedSnapshot(preferencesSnapshot(saved));
       setSuccess(true);
       setTimeout(() => setSuccess(false), 3000);
-    } catch (error) {
+    },
+    onError: (error) => {
       console.error('Error saving preferences:', error);
       setError(error instanceof Error ? error.message : t("save.failed"));
-    } finally {
-      setIsLoading(false);
-    }
+    },
+  });
+  const isLoading = savePreferences.isPending;
+
+  const handleSavePreferences = () => {
+    savePreferences.mutate({
+      fontFamily,
+      fontSize,
+      fontColor,
+      notifyOnCompletion: completionEmails,
+      notifyOnPublish: publishEmails,
+    });
   };
 
-
-
-  if (isPending || (session?.user && isFetching)) {
+  if (isPending || (session?.user && firstLoad)) {
     return (
       <div role="status" aria-label={common("loading")} className="mx-auto w-full max-w-3xl space-y-6 px-4 py-8 sm:px-8 md:py-10">
         <Skeleton className="h-9 w-40" />
@@ -375,6 +319,21 @@ export default function SettingsPage() {
     billingSummary.billing_interval === "month" &&
     !billingSummary.cancel_at;
 
+  const offer = pickCancellationOffer({
+    eligible: billingSummary?.subscription_provider === "stripe" &&
+      billingSummary.subscription_status === "active" && !billingSummary.cancel_at &&
+      !isTeamWorkspace && !paymentNeedsUpdate && !canCancelTransfer,
+    currentPlan: currentPaidPlan,
+    nextPlan: upgradeState?.nextPlan,
+    interval: billingSummary?.billing_interval,
+    usagePct,
+  });
+  // The summary's period end is the paid period only for active monthly plans;
+  // yearly plans report the current month of minutes there.
+  const accessUntil = billingSummary?.subscription_status === "active" && billingSummary.billing_interval === "month"
+    ? billingSummary.period_end ?? null
+    : null;
+
   return (
     <main className={cn("mx-auto w-full max-w-3xl px-4 pt-8 sm:px-8 md:pt-10", showSaveBar ? "pb-32" : "pb-16")}>
       <h1 className="font-display text-3xl font-bold tracking-tight">{t("title")}</h1>
@@ -385,105 +344,123 @@ export default function SettingsPage() {
           <LanguageSwitcher />
         </Section>
 
+        <ChatSettings Section={Section} />
+
         <EmailChangeSection
           email={session.user.email}
           emailVerified={session.user.emailVerified}
           onChanged={() => void refetchSession()}
         />
 
-        <Section tour="settings-captions" icon={<Type className="size-4" />} title={t("captions.title")} description={t("captions.description")}>
-          <div className="grid gap-6 sm:grid-cols-[minmax(0,1fr)_150px]">
-            <div className="space-y-5">
-              <div className="space-y-2">
-                <Label htmlFor="caption-default-font" className="text-sm">{t("captions.font")}</Label>
-                <Select value={fontFamily} onValueChange={setFontFamily} disabled={isLoading}>
-                  <SelectTrigger id="caption-default-font" className="w-full"><SelectValue placeholder={t("captions.selectFont")} /></SelectTrigger>
-                  <SelectContent>
-                    {availableFonts.map((font) => (
-                      <FontSelectOption key={font.name} font={font} />
-                    ))}
-                    {availableFonts.length === 0 && <FontSelectOption font={{ name: "TikTokSans-Regular", display_name: "TikTok Sans Regular", scope: "system" }} />}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <Label className="text-sm">{t("captions.size")}</Label>
-                  <span className="text-xs tabular-nums text-muted-foreground">{fontSize}px</span>
-                </div>
-                <Slider value={[fontSize]} onValueChange={(value) => setFontSize(value[0])} max={48} min={12} step={2} disabled={isLoading} aria-label={t("captions.fontSize")} />
-              </div>
-
-              <div className="space-y-2">
-                <Label className="text-sm">{t("captions.color")}</Label>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {["#FFFFFF", "#000000", "#FFD700", "#FF6B6B", "#4ECDC4", "#45B7D1"].map((color) => (
-                    <button
-                      key={color}
-                      type="button"
-                      onClick={() => setFontColor(color)}
-                      disabled={isLoading}
-                      title={color}
-                      aria-label={t("captions.captionColor", { color })}
-                      className={cn("size-8 rounded-full border-2 transition-transform hover:scale-110 disabled:cursor-not-allowed", fontColor.toUpperCase() === color ? "border-foreground" : "border-border")}
-                      style={{ backgroundColor: color }}
-                    />
-                  ))}
-                  <label className="relative size-8 cursor-pointer overflow-hidden rounded-full border-2 border-dashed border-border" title={t("captions.customColor")}>
-                    <input type="color" value={fontColor} onChange={(e) => setFontColor(e.target.value)} disabled={isLoading} className="absolute inset-0 cursor-pointer opacity-0" aria-label={t("captions.customCaptionColor")} />
-                    <span className="absolute inset-1 rounded-full bg-[conic-gradient(red,yellow,lime,cyan,blue,magenta,red)]" />
-                  </label>
-                  <Input
-                    type="text"
-                    value={fontColor}
-                    onChange={(e) => setFontColor(e.target.value)}
-                    disabled={isLoading}
-                    placeholder="#FFFFFF"
-                    aria-label={t("captions.captionColorHex")}
-                    className="ml-1 h-8 w-24 font-mono text-xs"
-                    pattern="^#[0-9A-Fa-f]{6}$"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="relative mx-auto aspect-[9/16] w-full max-w-[150px] overflow-hidden rounded-xl bg-[radial-gradient(circle_at_50%_30%,oklch(0.5_0.05_50),oklch(0.2_0.01_50))]" aria-label={t("captions.preview")}>
-              <p
-                className="absolute inset-x-2 top-[70%] text-center font-bold leading-snug"
-                style={{
-                  color: fontColor,
-                  fontFamily: `'${fontFamily}', system-ui, sans-serif`,
-                  fontSize: `${Math.max(Math.min(fontSize * 0.5, 18), 9)}px`,
-                  textShadow: "0 2px 6px rgba(0,0,0,0.8), 0 0 2px rgba(0,0,0,0.9)",
-                }}
-              >
-                {t("captions.sample")}
-              </p>
-            </div>
+        {!seeded ? (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-5">
+            <p className="text-sm">{t("loadFailed")}</p>
+            <Button
+              variant="outline"
+              disabled={preferencesQuery.isFetching}
+              onClick={() => void preferencesQuery.refetch()}
+            >
+              {preferencesQuery.isFetching && <Loader2 aria-hidden className="size-4 animate-spin" />}
+              {t("retryLoad")}
+            </Button>
           </div>
-        </Section>
+        ) : (
+          <>
+            <Section tour="settings-captions" icon={<Type className="size-4" />} title={t("captions.title")} description={t("captions.description")}>
+              <div className="grid gap-6 sm:grid-cols-[minmax(0,1fr)_150px]">
+                <div className="space-y-5">
+                  <div className="space-y-2">
+                    <Label htmlFor="caption-default-font" className="text-sm">{t("captions.font")}</Label>
+                    <Select value={fontFamily} onValueChange={setFontFamily} disabled={isLoading}>
+                      <SelectTrigger id="caption-default-font" className="w-full"><SelectValue placeholder={t("captions.selectFont")} /></SelectTrigger>
+                      <SelectContent>
+                        {availableFonts.map((font) => (
+                          <FontSelectOption key={font.name} font={font} />
+                        ))}
+                        {availableFonts.length === 0 && <FontSelectOption font={{ name: "TikTokSans-Regular", display_name: "TikTok Sans Regular", scope: "system" }} />}
+                      </SelectContent>
+                    </Select>
+                  </div>
 
-        <Section icon={<Mail className="size-4" />} title={t("notifications.title")} description={t("notifications.description")}>
-          <div className="space-y-4">
-            <div className="flex items-center justify-between gap-4">
-              <Label htmlFor="completion-emails" className="flex-col items-start gap-0.5">
-                <span className="text-sm font-medium">{t("notifications.emails")}</span>
-                <span className="text-xs font-normal text-muted-foreground">{t("notifications.emailsHint")}</span>
-              </Label>
-              <Switch id="completion-emails" checked={completionEmails} onCheckedChange={setCompletionEmails} disabled={isLoading} />
-            </div>
-            {socialAccess === true && (
-              <div className="flex items-center justify-between gap-4 border-t pt-4">
-                <Label htmlFor="publish-emails" className="flex-col items-start gap-0.5">
-                  <span className="text-sm font-medium">{t("notifications.publishEmails")}</span>
-                  <span className="text-xs font-normal text-muted-foreground">{t("notifications.publishEmailsHint")}</span>
-                </Label>
-                <Switch id="publish-emails" checked={publishEmails} onCheckedChange={setPublishEmails} disabled={isLoading} />
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <Label className="text-sm">{t("captions.size")}</Label>
+                      <span className="text-xs tabular-nums text-muted-foreground">{fontSize}px</span>
+                    </div>
+                    <Slider value={[fontSize]} onValueChange={(value) => setFontSize(value[0])} max={48} min={12} step={2} disabled={isLoading} aria-label={t("captions.fontSize")} />
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label className="text-sm">{t("captions.color")}</Label>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {["#FFFFFF", "#000000", "#FFD700", "#FF6B6B", "#4ECDC4", "#45B7D1"].map((color) => (
+                        <button
+                          key={color}
+                          type="button"
+                          onClick={() => setFontColor(color)}
+                          disabled={isLoading}
+                          title={color}
+                          aria-label={t("captions.captionColor", { color })}
+                          className={cn("size-8 rounded-full border-2 transition-transform hover:scale-110 disabled:cursor-not-allowed", fontColor.toUpperCase() === color ? "border-foreground" : "border-border")}
+                          style={{ backgroundColor: color }}
+                        />
+                      ))}
+                      <label className="relative size-8 cursor-pointer overflow-hidden rounded-full border-2 border-dashed border-border" title={t("captions.customColor")}>
+                        <input type="color" value={fontColor} onChange={(e) => setFontColor(e.target.value)} disabled={isLoading} className="absolute inset-0 cursor-pointer opacity-0" aria-label={t("captions.customCaptionColor")} />
+                        <span className="absolute inset-1 rounded-full bg-[conic-gradient(red,yellow,lime,cyan,blue,magenta,red)]" />
+                      </label>
+                      <Input
+                        type="text"
+                        value={fontColor}
+                        onChange={(e) => setFontColor(e.target.value)}
+                        disabled={isLoading}
+                        placeholder="#FFFFFF"
+                        aria-label={t("captions.captionColorHex")}
+                        className="ml-1 h-8 w-24 font-mono text-xs"
+                        pattern="^#[0-9A-Fa-f]{6}$"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="relative mx-auto aspect-[9/16] w-full max-w-[150px] overflow-hidden rounded-xl bg-[radial-gradient(circle_at_50%_30%,oklch(0.5_0.05_50),oklch(0.2_0.01_50))]" aria-label={t("captions.preview")}>
+                  <p
+                    className="absolute inset-x-2 top-[70%] text-center font-bold leading-snug"
+                    style={{
+                      color: fontColor,
+                      fontFamily: `'${fontFamily}', system-ui, sans-serif`,
+                      fontSize: `${Math.max(Math.min(fontSize * 0.5, 18), 9)}px`,
+                      textShadow: "0 2px 6px rgba(0,0,0,0.8), 0 0 2px rgba(0,0,0,0.9)",
+                    }}
+                  >
+                    {t("captions.sample")}
+                  </p>
+                </div>
               </div>
-            )}
-          </div>
-        </Section>
+            </Section>
+
+            <Section icon={<Mail className="size-4" />} title={t("notifications.title")} description={t("notifications.description")}>
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-4">
+                  <Label htmlFor="completion-emails" className="flex-col items-start gap-0.5">
+                    <span className="text-sm font-medium">{t("notifications.emails")}</span>
+                    <span className="text-xs font-normal text-muted-foreground">{t("notifications.emailsHint")}</span>
+                  </Label>
+                  <Switch id="completion-emails" checked={completionEmails} onCheckedChange={setCompletionEmails} disabled={isLoading} />
+                </div>
+                {socialAccess === true && (
+                  <div className="flex items-center justify-between gap-4 border-t pt-4">
+                    <Label htmlFor="publish-emails" className="flex-col items-start gap-0.5">
+                      <span className="text-sm font-medium">{t("notifications.publishEmails")}</span>
+                      <span className="text-xs font-normal text-muted-foreground">{t("notifications.publishEmailsHint")}</span>
+                    </Label>
+                    <Switch id="publish-emails" checked={publishEmails} onCheckedChange={setPublishEmails} disabled={isLoading} />
+                  </div>
+                )}
+              </div>
+            </Section>
+          </>
+        )}
 
         {billingSummary?.monetization_enabled && (
           <Section id="plan" tour="settings-plan" icon={<CreditCard className="size-4" />} title={t("plan.title")} description={paymentNeedsUpdate || isPaidBillingPlan(billingSummary.plan) ? t("plan.paidDescription") : t("plan.freeDescription")}>
@@ -496,7 +473,7 @@ export default function SettingsPage() {
                 onClose={() => setCelebration(null)}
               >
                 <div className="h-full rounded-xl bg-muted/50 p-4">
-                  <div className="flex items-baseline justify-between gap-3">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                     <p className="font-semibold">
                       {plans.planName(billingSummary.plan)}
                       <span className="ml-2 text-xs font-normal capitalize text-muted-foreground">{billingSummary.subscription_status}</span>
@@ -509,7 +486,9 @@ export default function SettingsPage() {
                     <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-background"><div className="h-full rounded-full bg-brand" style={{ width: `${usagePct}%` }} /></div>
                   )}
                   <p className="mt-2 text-xs text-muted-foreground">
-                    {paymentNeedsUpdate && !upgradeState?.isPaid
+                    {billingSummary.subscription_provider === "grant" && billingSummary.trial_ends_at
+                      ? common("grantExpiry", { date: new Date(billingSummary.trial_ends_at).toLocaleString() })
+                      : paymentNeedsUpdate && !upgradeState?.isPaid
                       ? t("paymentFailed.paused")
                       : !upgradeState?.isPaid
                       ? t("plan.noneYet")
@@ -528,7 +507,7 @@ export default function SettingsPage() {
                       {billingSummary.legacy_hd
                         ? t("plan.clipsResolutionLegacy", { resolution: `${billingSummary.output_short_side}p` })
                         : t("plan.clipsResolution", { resolution: `${billingSummary.output_short_side}p` })}
-                      {billingSummary.billing_interval === "year" ? ` · ${t("plan.billedYearly")}` : ""}
+                      {billingSummary.subscription_provider !== "grant" && billingSummary.billing_interval === "year" ? ` · ${t("plan.billedYearly")}` : ""}
                     </p>
                   )}
                 </div>
@@ -537,7 +516,7 @@ export default function SettingsPage() {
               {billingSummary.cancel_at && billingSummary.subscription_provider === "stripe" && (
                 <SubscriptionCancelBanner
                   cancelAt={billingSummary.cancel_at}
-                  onRestarted={() => setBillingSummary((prev) => (prev ? { ...prev, cancel_at: null } : prev))}
+                  onRestarted={() => updateBillingSummary({ cancel_at: null })}
                 />
               )}
 
@@ -559,7 +538,7 @@ export default function SettingsPage() {
                     <Link href="/settings/team">{t("plan.manageTeam")}</Link>
                   </Button>
                 </div>
-              ) : isPaidBillingPlan(billingSummary.plan) ? (
+              ) : isPaidSummary(billingSummary) ? (
                 billingSummary.subscription_provider === "apple" ? (
                   <p className="rounded-lg border px-3 py-2 text-sm text-muted-foreground">{t("plan.appStore")}</p>
                 ) : (
@@ -581,13 +560,14 @@ export default function SettingsPage() {
                             : t("plan.upgradeMore", { plan: plans.planName(upgradeState.nextPlan.id) })
                         }
                         description={t("plan.upgradeDescription", {
-                          price: upgradeState.nextPlan.priceMonthly,
+                          price: planPrice(upgradeState.nextPlan, upgradeInterval),
+                          period: plans.t(upgradeInterval === "year" ? "perYear" : "perMonth"),
                           minutes: plans.formatMinutes(upgradeState.nextPlan.minuteLimit),
                           resolution: upgradeState.nextPlan.resolution,
                           length: plans.formatMinutes(upgradeState.nextPlan.youtubeMaxMinutes),
                         })}
                         action={t("plan.upgrade")}
-                        onAction={() => handlePlanChange(upgradeState.nextPlan!.id, billingSummary.billing_interval ?? "month")}
+                        onAction={() => handlePlanChange(upgradeState.nextPlan!.id, upgradeInterval)}
                         loading={isBillingActionLoading}
                       />
                     )}
@@ -608,6 +588,12 @@ export default function SettingsPage() {
                     ) : (
                       <Button type="button" variant="outline" onClick={() => handleBillingAction()} disabled={isBillingActionLoading}>
                         {isBillingActionLoading ? t("plan.loading") : t("plan.manage")}
+                      </Button>
+                    )}
+                    {billingSummary.subscription_provider === "stripe" && !billingSummary.cancel_at &&
+                      !canCancelTransfer && ["active", "trialing", "past_due"].includes(billingSummary.subscription_status) && (
+                      <Button type="button" variant="ghost" disabled={isBillingActionLoading} onClick={() => setCancelOpen(true)}>
+                        {t("plan.transferCancel")}
                       </Button>
                     )}
                   </div>
@@ -752,6 +738,24 @@ export default function SettingsPage() {
           </div>
         </Section>
 
+        {billingSummary && (
+          <CancelSubscriptionDialog
+            open={cancelOpen}
+            onOpenChange={setCancelOpen}
+            plan={billingSummary.plan}
+            accessUntil={accessUntil}
+            billingInterval={billingSummary.subscription_status === "active" ? billingSummary.billing_interval : undefined}
+            offer={offer}
+            onReviewOffer={handlePlanChange}
+            busy={isBillingActionLoading}
+            onCancelled={() => {
+              setCanCancelTransfer(false);
+              setError(null);
+              void queryClient.invalidateQueries({ queryKey: billingSummaryKey });
+            }}
+          />
+        )}
+
         <DeleteAccountSection
           email={session.user.email}
           hasAppStoreSubscription={
@@ -765,7 +769,7 @@ export default function SettingsPage() {
             <AlertCircle className="h-4 w-4 text-red-500" />
             <AlertDescription className="text-sm text-red-700 dark:text-red-300">
               {error}
-              {canCancelTransfer && <Button type="button" variant="outline" className="ml-3" disabled={isBillingActionLoading} onClick={cancelTransferRenewal}>{t("plan.transferCancel")}</Button>}
+              {canCancelTransfer && <Button type="button" variant="outline" className="ml-3" disabled={isBillingActionLoading} onClick={() => setCancelOpen(true)}>{t("plan.transferCancel")}</Button>}
             </AlertDescription>
           </Alert>
         )}

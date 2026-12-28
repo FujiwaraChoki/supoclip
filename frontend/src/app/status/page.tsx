@@ -6,6 +6,8 @@ import { createTranslator } from "next-intl";
 import { getLocale, getTranslations } from "next-intl/server";
 import { intlLocale } from "@/i18n/config";
 import { getPrismaClient } from "@/server/prisma";
+import { findPublicMaintenanceWindows } from "@/server/maintenance";
+import { formatMaintenanceRange, maintenancePhase } from "@/lib/maintenance";
 
 export const dynamic = "force-dynamic";
 
@@ -61,6 +63,14 @@ export default async function StatusPage() {
     console.error("Failed to load service status:", error);
     return null;
   });
+  // Planned downtime is extra information: a failed lookup leaves the component status in place.
+  const maintenance = await Promise.resolve()
+    .then(() => findPublicMaintenanceWindows())
+    .catch((error: unknown) => {
+      console.error("Failed to load maintenance windows:", error);
+      return [];
+    });
+  const now = Date.now();
   return (
     <main className="min-h-screen bg-canvas text-foreground">
       <header className="border-b bg-background">
@@ -78,6 +88,32 @@ export default async function StatusPage() {
           {t("title")}
         </h1>
         <p className="mt-3 text-muted-foreground">{t("intro")}</p>
+
+        {maintenance.length > 0 && (
+          <section aria-labelledby="status-maintenance" className="mt-8">
+            <h2 id="status-maintenance" className="text-lg font-semibold">{t("maintenance.heading")}</h2>
+            {maintenance.map((window) => {
+              const active = maintenancePhase({ startsAt: window.startsAt.toISOString(), endsAt: window.endsAt.toISOString() }, now) === "active";
+              return (
+                <article key={window.id} className="mt-4 rounded-2xl border border-blue-200 bg-background p-6 sm:p-8">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <h3 className="text-base font-semibold">{window.title}</h3>
+                    <span className="rounded-full bg-blue-100 px-3 py-1 text-sm font-semibold text-blue-900">
+                      {active ? t("maintenance.inProgress") : t("maintenance.scheduled")}
+                    </span>
+                  </div>
+                  <p className="mt-3 text-sm font-medium">
+                    <time dateTime={window.startsAt.toISOString()}>
+                      {formatMaintenanceRange({ startsAt: window.startsAt.toISOString(), endsAt: window.endsAt.toISOString() }, intlLocale(locale))}
+                    </time>{" "}
+                    {t("timezone")}
+                  </p>
+                  <p className="mt-3 whitespace-pre-line leading-7 text-muted-foreground">{window.description}</p>
+                </article>
+              );
+            })}
+          </section>
+        )}
 
         {!statuses?.length && (
           <p role="status" className="mt-8 rounded-2xl border bg-background p-6 text-muted-foreground">

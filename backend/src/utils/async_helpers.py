@@ -2,7 +2,6 @@
 Helper functions for properly running synchronous operations in async context.
 """
 import asyncio
-from functools import wraps
 from typing import Callable, TypeVar, Any
 import logging
 
@@ -44,23 +43,3 @@ async def run_in_thread(func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
     except Exception as e:
         logger.error(f"Error running {func.__name__} in thread: {e}")
         raise
-
-
-def async_wrap(func: Callable[..., T]) -> Callable[..., Any]:
-    """
-    Decorator to automatically wrap synchronous functions to run in thread pool.
-
-    Usage:
-        @async_wrap
-        def my_sync_function(arg1, arg2):
-            # ... blocking operations ...
-            return result
-
-        # Can now be awaited:
-        result = await my_sync_function(arg1, arg2)
-    """
-    @wraps(func)
-    async def wrapper(*args: Any, **kwargs: Any) -> T:
-        return await run_in_thread(func, *args, **kwargs)
-
-    return wrapper

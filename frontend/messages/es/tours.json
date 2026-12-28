@@ -57,6 +57,24 @@
       "body": "Eso es todo. Pega aquí tu primer enlace y nosotros nos encargamos del resto."
     }
   },
+  "creator-agent": {
+    "intro": {
+      "title": "Conoce a tu agente",
+      "body": "Aquí le pasas el trabajo. Dile al agente lo que quieres y él crea los clips, edita, escribe las descripciones, programa y publica, con las mismas herramientas que usas tú."
+    },
+    "talk": {
+      "title": "Pídelo como se lo pedirías a un editor",
+      "body": "Pega un enlace o adjunta un video y di lo que quieres: “tres clips para TikTok esta semana”, “quita los ehh del clip 2”, “publica el mejor mañana a las 6”. Cuando hay algo que decidir, te muestra opciones para tocar."
+    },
+    "suggestions": {
+      "title": "Ideas hechas para ti",
+      "body": "Salen de tu propia cuenta: publica clips de tu último proyecto, conviértelo en una serie o mira lo que viene. Un toque y Agent se pone a trabajar."
+    },
+    "calendar": {
+      "title": "Todo en un solo calendario",
+      "body": "Cada clip programado, publicado o fallido en un solo lugar. Arrastra una publicación a otro día para moverla, o pídele al agente que llene los huecos con tus mejores clips sin publicar, en buenos horarios. Publicar al momento siempre espera tu OK."
+    }
+  },
   "workflows": {
     "intro": {
       "title": "Presentamos los flujos",
@@ -129,5 +147,33 @@
       "body": "Cada zoom y cada sonido es un bloque aquí, y la pista de música muestra la base bajo la voz. Arrastra un bloque para moverlo, haz doble clic para cambiarlo, o selecciónalo y pulsa Supr. Haz doble clic en un hueco vacío para añadir un sonido."
     }
   },
-  "skip": "Omitir"
+  "studio-editing": {
+    "intro": {
+      "title": "Corrige un clip en el estudio",
+      "body": "¿El encuadre falla, un corte llega antes de tiempo, un subtítulo está mal? Aquí puedes cambiar cualquier clip generado. Un vistazo rápido a las tres cosas que más se corrigen."
+    },
+    "framing": {
+      "title": "Reencuádralo",
+      "body": "Un clip se abre con el encuadre que SupoClip eligió para cada plano. Pulsa «Reencuadrar a mano» en esta pestaña para tomar el control: vuelve el video completo y lo arrastras a su sitio o acercas el zoom."
+    },
+    "cuts": {
+      "title": "Mueve los cortes",
+      "body": "Arrastra cualquiera de los extremos del clip en la línea de tiempo, o pulsa Marcar entrada o Marcar salida en el cabezal de reproducción. Marcar rango quita una parte del medio. Los cortes acortan un clip; no pueden ir más allá del video del que salió."
+    },
+    "save": {
+      "title": "Guardar clip actualiza tu clip",
+      "body": "Tus cambios se guardan como borrador mientras trabajas. Pulsa Guardar clip para pasarlos al clip de tu biblioteca. Exportar descarga una copia y deja tu clip como está."
+    }
+  },
+  "skip": "Omitir",
+  "live-clipping": {
+    "intro": {
+      "title": "Recorta tu directo mientras ocurre",
+      "body": "Pega el enlace de tu canal de Twitch, Kick o YouTube mientras estás en directo. SupoClip recorta la parte más reciente, de los últimos 15 minutos a 2 horas, sin esperar al VOD."
+    },
+    "follow": {
+      "title": "O deja que siga recortando",
+      "body": "Activa “Seguir recortando cada 30 min” y llegará una nueva tanda de clips cada media hora hasta que acabe el directo. Cada tanda usa solo sus minutos nuevos y puedes detenerlo cuando quieras desde el proyecto."
+    }
+  }
 }

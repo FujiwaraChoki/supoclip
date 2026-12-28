@@ -1,8 +1,8 @@
 {
-  "title": "SupoClip – Open-Source-Videoclipper mit KI",
+  "title": "SupoClip – Lange Videos in fertige Shorts & TikToks schneiden",
   "titleTemplate": "%s | SupoClip",
-  "description": "Mach aus langen Videos untertitelte Kurzclips – mit Open-Source-KI, Viralitätsbewertung und gesichtszentrierten Hochformat-Schnitten.",
-  "openGraphDescription": "Mach aus langen Videos untertitelte Kurzclips mit Open-Source-KI.",
-  "twitterDescription": "Open-Source-KI-Clipping, Viralitätsbewertung, Untertitel und gesichtszentrierte Hochformat-Schnitte.",
+  "description": "YouTube-, Twitch- oder Kick-Link einfügen oder Video hochladen. SupoClip schneidet 9:16-Clips mit Sprecher-Tracking, Wort-für-Wort-Untertiteln und ohne Wasserzeichen. Erster Clip kostenlos.",
+  "openGraphDescription": "Mach aus langen YouTube-Videos, Twitch-/Kick-VODs und Uploads fertige 9:16-Clips ohne Wasserzeichen. Erster Clip kostenlos oder selbst mit Docker hosten.",
+  "twitterDescription": "Lange Videos in 9:16-Shorts und TikToks mit Untertiteln und ohne Wasserzeichen. Erster Clip kostenlos oder per Docker selbst hosten.",
   "category": "Videosoftware"
 }

@@ -1,5 +1,6 @@
 """Captions helpers for the video pipeline."""
 
+import re
 import unicodedata
 from typing import Any
 from typing import Callable
@@ -12,18 +13,22 @@ from ..emoji_captions import POWER_WORDS
 from pathlib import Path
 from typing import Sequence
 from typing import Tuple
+from typing import Union
 from ..edit_fx.censor import censored_words
 from ..emoji_captions import annotate_caption_words
 from ..font_registry import find_font_path
 from ..font_registry import get_font_advance_metrics
 from ..font_registry import get_font_codepoints
 from ..font_registry import get_font_family_name
+from ..font_registry import get_system_glyph_metrics
 from ..caption_templates import get_template
 from ..clip_source_map import normalize_source_ranges
 from ..emoji_captions import normalize_token
+from ..word_spacing import needs_space
 import cv2
 import numpy as np
 import tempfile
+import threading
 from .common import (
     EMOJI_FONT_NAME,
     HOOK_TITLE_MIN_SECONDS,
@@ -69,7 +74,9 @@ def caption_text_measurer(font_family: Optional[str], font_px: int):
     """Return ``measure(text) -> px`` for text rendered by libass at ``font_px``.
 
     Uses the font's own advance widths when the font file is available, and a
-    deliberately wide per-character estimate otherwise.
+    deliberately wide per-character estimate otherwise. A letter the font lacks
+    is measured in the system font libass draws it from: Tamil and Malayalam
+    letters are far wider than the Latin average, and their lines left the frame.
     """
     font_path = (
         find_font_path(font_family, allow_all_user_fonts=True) if font_family else None
@@ -77,11 +84,21 @@ def caption_text_measurer(font_family: Optional[str], font_px: int):
     metrics = get_font_advance_metrics(font_path) if font_path else None
     if metrics is None:
         return lambda text: len(text) * font_px * 0.62
-    return lambda text: metrics.text_width(text, font_px)
+
+    def width(text: str) -> float:
+        if all(ord(ch) in metrics.advances for ch in text):
+            return metrics.text_width(text, font_px)
+        total = 0.0
+        for ch in text:
+            font = metrics if ord(ch) in metrics.advances else get_system_glyph_metrics(ord(ch)) or metrics
+            total += font.text_width(ch, font_px)
+        return total
+
+    return width
 
 
 def split_caption_chunk(
-    widths: List[float], space_width: float, max_width: float
+    widths: List[float], space_width: Union[float, Sequence[float]], max_width: float
 ) -> List[Tuple[int, int]]:
     """Split one caption chunk into ``(start, end)`` runs that fit ``max_width``.
 
@@ -89,10 +106,12 @@ def split_caption_chunk(
     narrowest, and each part again, so "5,000 MILLIAMP-HOUR RECHARGEABLE
     BATTERY" becomes two balanced lines instead of one that leaves the frame.
     A single word wider than the line stays alone; the caller scales it down.
+    ``space_width`` is one width for every gap, or the gap after each word.
     """
+    gaps = space_width if not isinstance(space_width, (int, float)) else [space_width] * len(widths)
 
     def width(start: int, end: int) -> float:
-        return sum(widths[start:end]) + space_width * max(0, end - start - 1)
+        return sum(widths[start:end]) + sum(gaps[start:max(start, end - 1)])
 
     def split(start: int, end: int) -> List[Tuple[int, int]]:
         if end - start <= 1 or width(start, end) <= max_width:
@@ -148,6 +167,9 @@ def caption_center_clear_of_band(
     return max(above, int(video_height * MIN_MOVED_CAPTION_CENTER))
 
 
+_EMOJI_SUPPORT_LOCK = threading.Lock()
+
+
 def emoji_rendering_supported() -> bool:
     """Whether this environment's libass renders COLOUR emojis (cached, one-shot).
 
@@ -160,49 +182,52 @@ def emoji_rendering_supported() -> bool:
     if _EMOJI_SUPPORT_CACHE is not None:
         return _EMOJI_SUPPORT_CACHE
 
-    result = False
-    try:
-        with tempfile.TemporaryDirectory(prefix="supoclip_emojiprobe_") as probe_dir:
-            root = Path(probe_dir)
-            ass = root / "probe.ass"
-            frame = root / "probe.png"
-            ass.write_text(
-                "[Script Info]\n"
-                "ScriptType: v4.00+\nPlayResX: 120\nPlayResY: 120\n\n"
-                "[V4+ Styles]\n"
-                "Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, "
-                "BackColour, Bold, BorderStyle, Outline, Shadow, Alignment, Encoding\n"
-                f"Style: D,{EMOJI_FONT_NAME},90,&H00FFFFFF,&H00000000,&H00000000,0,1,0,0,5,1\n\n"
-                "[Events]\n"
-                "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, "
-                "Effect, Text\n"
-                "Dialogue: 0,0:00:00.00,0:00:01.00,D,,0,0,0,,"
-                "{\\pos(60,60)}\U0001F525\n",
-                encoding="utf-8",
-            )
-            fonts = FONTS_DIR if FONTS_DIR.exists() else None
-            fragment = subtitles_filter_fragment(ass, fonts)
-            command = [
-                "ffmpeg", "-y",
-                "-f", "lavfi", "-i", "color=c=black:s=120x120:d=1",
-                "-vf", fragment,
-                "-frames:v", "1",
-                str(frame),
-            ]
-            if run_ffmpeg_command(command, timeout=60).returncode == 0 and frame.exists():
-                image = cv2.imread(str(frame), cv2.IMREAD_COLOR)
-                if image is None:
-                    raise RuntimeError("probe frame unreadable")
-                arr = image.astype(np.int16)
-                spread = arr.max(axis=2) - arr.min(axis=2)  # 0 for grey/tofu
-                result = int((spread > 40).sum()) > 30
-    except Exception as exc:
-        logger.info("Emoji support probe failed (%s); disabling caption emojis", exc)
+    with _EMOJI_SUPPORT_LOCK:
+        if _EMOJI_SUPPORT_CACHE is not None:
+            return _EMOJI_SUPPORT_CACHE
         result = False
+        try:
+            with tempfile.TemporaryDirectory(prefix="supoclip_emojiprobe_") as probe_dir:
+                root = Path(probe_dir)
+                ass = root / "probe.ass"
+                frame = root / "probe.png"
+                ass.write_text(
+                    "[Script Info]\n"
+                    "ScriptType: v4.00+\nPlayResX: 64\nPlayResY: 64\n\n"
+                    "[V4+ Styles]\n"
+                    "Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, "
+                    "BackColour, Bold, BorderStyle, Outline, Shadow, Alignment, Encoding\n"
+                    f"Style: D,{EMOJI_FONT_NAME},48,&H00FFFFFF,&H00000000,&H00000000,0,1,0,0,5,1\n\n"
+                    "[Events]\n"
+                    "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, "
+                    "Effect, Text\n"
+                    "Dialogue: 0,0:00:00.00,0:00:00.10,D,,0,0,0,,"
+                    "{\\pos(32,32)}\U0001F525\n",
+                    encoding="utf-8",
+                )
+                fonts = FONTS_DIR if FONTS_DIR.exists() else None
+                fragment = subtitles_filter_fragment(ass, fonts)
+                command = [
+                    "ffmpeg", "-y", "-threads", "1",
+                    "-f", "lavfi", "-i", "color=c=black:s=64x64:d=0.1:r=10",
+                    "-vf", fragment,
+                    "-frames:v", "1",
+                    str(frame),
+                ]
+                if run_ffmpeg_command(command, timeout=60).returncode == 0 and frame.exists():
+                    image = cv2.imread(str(frame), cv2.IMREAD_COLOR)
+                    if image is None:
+                        raise RuntimeError("probe frame unreadable")
+                    arr = image.astype(np.int16)
+                    spread = arr.max(axis=2) - arr.min(axis=2)  # 0 for grey/tofu
+                    result = int((spread > 40).sum()) > 10
+        except Exception as exc:
+            logger.info("Emoji support probe failed (%s); disabling caption emojis", exc)
+            result = False
 
-    _EMOJI_SUPPORT_CACHE = result
-    logger.info("Caption colour-emoji rendering supported: %s", result)
-    return result
+        _EMOJI_SUPPORT_CACHE = result
+        logger.info("Caption colour-emoji rendering supported: %s", result)
+        return result
 
 
 # Maps an edit-time instant (seconds) to final time: the dynamic-edits time warp's ``to_output``.
@@ -249,6 +274,21 @@ def escape_ass_text(value: str) -> str:
         .replace("\r", " ")
         .strip()
     )
+
+
+def ass_text_direction(text: str) -> str:
+    """Tags opening a line that holds Arabic, Hebrew or another right-to-left script; "" for any other text.
+
+    By default libass reads every line left to right and orders each colour span on its own, so the spoken
+    word's colour moved it to the wrong side of its neighbours and the full stop landed before the sentence.
+    ``\\fe-1`` orders the line as a whole; the invisible mark sets its direction from most of its letters,
+    not from the first word (an Arabic line may well open with a Latin name).
+    """
+    classes = [unicodedata.bidirectional(ch) for ch in text]
+    rtl = sum(kind in ("R", "AL") for kind in classes)
+    if not rtl:
+        return ""
+    return "{\\fe-1}" + ("\u200f" if rtl >= classes.count("L") else "\u200e")
 
 
 def ass_font_name(font_family: Optional[str]) -> str:
@@ -318,6 +358,20 @@ def _title_width(text: str) -> int:
     return sum(2 if unicodedata.east_asian_width(character) in "WF" else 1 for character in text)
 
 
+# Width of an average Latin title character, in font sizes.
+TITLE_CHAR_EM = 0.52
+
+
+def _title_line_length(line: str) -> float:
+    """``_title_width`` for fitting a line to the frame: Tamil and its like take the width of the font that draws them."""
+    drawn = 0.0
+    for character in line:
+        # Indic and South-East Asian letters: drawn by a system font, at that font's own widths.
+        font = get_system_glyph_metrics(ord(character)) if 0x0900 <= ord(character) < 0x1100 else None
+        drawn += font.text_width(character, 1) / TITLE_CHAR_EM if font else _title_width(character)
+    return max(_title_width(line), drawn)
+
+
 def _title_lines(title: str, max_chars: int) -> List[str]:
     """One or two lines. Text written without spaces breaks between characters."""
     words = title.split()
@@ -348,6 +402,10 @@ def _balance_title_lines(words: List[str], max_chars: int) -> List[str]:
 
 
 # The hook title of a Dynamic edits clip rendered without the drawing stage (build_hook_title_ass heavy=True).
+# Height of one title line in font sizes: libass sizes a font by its ascent + descent
+# (``font_registry.FontAdvanceMetrics``), so a line is as tall as its Fontsize.
+HOOK_TITLE_LINE_HEIGHT = 1.0
+
 HOOK_HEAVY_FONT = "Poppins-ExtraBold"
 # libass sizes a font by ascender + descender (1.4 em for Poppins): this is about 0.060 of the width in em.
 HOOK_HEAVY_SIZE_FRAC = 0.084
@@ -413,12 +471,13 @@ def build_point_label_ass(
         )
         if end - start < POINT_LABEL_MIN_SECONDS:
             continue
-        max_chars = max(10, int(usable_width / (base_px * 0.52)))
+        max_chars = max(10, int(usable_width / (base_px * TITLE_CHAR_EM)))
         lines = _title_lines(text_value, max_chars)
-        longest = max(_title_width(line) for line in lines)
-        size = f"\\fs{max(24, int(usable_width / (longest * 0.52)))}" if longest > max_chars else ""
+        longest = max(_title_line_length(line) for line in lines)
+        size = f"\\fs{max(24, int(usable_width / (longest * TITLE_CHAR_EM)))}" if longest > max_chars else ""
         placement = f"\\an2\\pos({video_width // 2},{round(video_height * position_y)})" if position_y is not None else ""
-        body = "\\N".join(escape_ass_text(line) for line in lines)
+        direction = ass_text_direction(text_value)
+        body = "\\N".join(direction + escape_ass_text(line) for line in lines)
         if time_map is not None:
             start, end = time_map(start), time_map(end)
         events.append(
@@ -441,8 +500,34 @@ def build_hook_title_ass(
     time_map: Optional[TimeMap] = None,
     center_y: Optional[float] = None,
     heavy: bool = False,
+    heads: Optional[Sequence[Tuple[float, Sequence[Sequence[float]]]]] = None,
+    caption_top: Optional[float] = None,
+    avoid_band: Optional[Tuple[float, float]] = None,
+    shared_row_top: Optional[float] = None,
+    placed: Optional[Dict[str, Any]] = None,
+    caption_bands: Sequence[Tuple[float, float]] = (),
+    seams: Sequence[float] = (),
 ) -> Tuple[str, List[str]]:
     """Build the (style_line, dialogue_events) for a burned-in hook title.
+
+    ``heads`` are the heads in the composed picture while the title shows
+    ((clip seconds, [(x, y, w, h) frame fractions]), ``caption_placement``).
+    A title that would cover one at the top goes right beneath it, clear of
+    the captions (``caption_top``, a height fraction) and of text the source
+    burned in (``avoid_band``), or leaves at the camera cut that ends its
+    room. Without room there it takes the place that hides least of any
+    face, clear of the rows the captions use (``caption_bands``), if need be
+    a size smaller. ``placed`` receives ``{"beneath_head": {...}}`` or
+    ``{"clear": {...}}``. ``seams`` are heights where stacked panels meet.
+
+    A place given by the layout (``center_y``) is left only when the title
+    would cover a face there; one given by the user (``position_y``,
+    ``editor_style``) never. ``shared_row_top`` says the captions want the
+    row ``center_y`` names (a stacked two-shot's seam) and gives the top
+    edge of their line there. The title then sits just above that line when
+    it covers no head, and ``placed`` receives ``{"above_row": top}`` (or
+    ``"row_free"`` when it went elsewhere) so the caller gives the captions
+    the row.
 
     ``heavy`` is the title of a Dynamic edits clip rendered without the drawing
     stage (fx-core draws the real one, a white card): heavy white type about
@@ -479,12 +564,12 @@ def build_hook_title_ass(
     elif editor_style is not None:
         base_px = int(editor_style["base_px"])
     usable_width = video_width - 2 * max(48, int(video_width * HOOK_TITLE_SIDE_MARGIN_FRAC))
-    max_chars = max(10, int(usable_width / (base_px * 0.52)))
+    max_chars = max(10, int(usable_width / (base_px * TITLE_CHAR_EM)))
     lines = _title_lines(title_text, max_chars)
-    longest = max(_title_width(line) for line in lines)
+    longest = max(_title_line_length(line) for line in lines)
     hook_px = base_px
     if longest > max_chars:
-        fitted = int(usable_width / (longest * 0.52))
+        fitted = int(usable_width / (longest * TITLE_CHAR_EM))
         hook_px = min(base_px, max(1, fitted))
         if editor_style is not None:
             hook_px = max(30, hook_px)
@@ -520,6 +605,7 @@ def build_hook_title_ass(
     )
 
     # Accent power words / numbers in the template highlight colour.
+    direction = ass_text_direction(title_text)
     rendered_lines: List[str] = []
     for line in lines:
         spans: List[str] = []
@@ -528,7 +614,7 @@ def build_hook_title_ass(
             accented = bool(token) and (token in POWER_WORDS or any(c.isdigit() for c in token))
             color = highlight if accented else primary
             spans.append(f"{{\\c{color}}}{escape_ass_text(word)}")
-        rendered_lines.append(" ".join(spans))
+        rendered_lines.append(direction + " ".join(spans))
     text = "\\N".join(rendered_lines)
 
     start = 0.12
@@ -538,10 +624,62 @@ def build_hook_title_ass(
     if editor_style is not None and "start" in editor_style:
         start = max(0.0, min(float(editor_style["start"]), max(0.0, output_duration - .04)))
         end = max(start + min(.04, output_duration), min(float(editor_style["end"]), output_duration))
+    beneath_top: Optional[float] = None
+    title_scale = 1.0
+    if heads and editor_style is None and position_y is None:
+        from .caption_placement import SMALLER, place_title, title_above_row
+
+        # The block as libass draws it: the widest line, with the outline or the backing box around it.
+        pad = outline_px + shadow_px
+        block_width = (min(usable_width, min(longest, max_chars) * hook_px * TITLE_CHAR_EM) + 2 * pad) / video_width
+        block_height = (len(lines) * hook_px * HOOK_TITLE_LINE_HEIGHT + 2 * pad) / video_height
+        if shared_row_top is not None:
+            beneath_top = title_above_row(
+                heads, row_top=shared_row_top, block_width=block_width, block_height=block_height,
+                start=start, end=end)
+            if beneath_top is not None:
+                logger.info("Hook title placed above the caption row it shares: top at %.2f of the height", beneath_top)
+                if placed is not None:
+                    placed["above_row"] = round(beneath_top, 4)
+        if beneath_top is None:
+            slot = place_title(
+                heads,
+                home_top=margin_v / video_height if center_y is None else center_y - block_height / 2,
+                block_width=block_width,
+                block_height=block_height,
+                start=start,
+                end=end,
+                caption_top=caption_top,
+                caption_rows=caption_bands,
+                avoid=[avoid_band] if avoid_band is not None else (),
+                seams=[*seams, *([center_y] if center_y is not None else [])],
+                smaller=(SMALLER,),
+                leave_hair=center_y is None,
+                aspect=video_width / video_height,
+            )
+            end = max(start + 0.04, slot.end)
+            if slot.slot != "top":
+                beneath_top, title_scale = slot.top, slot.scale
+                logger.info("Hook title moved off a face (%s): top at %.2f of the height, until %.2f s",
+                            slot.slot, beneath_top, end)
+                if placed is not None:
+                    placed["beneath_head" if slot.slot == "beneath" else "clear"] = {
+                        "top_y": round(slot.top, 4), "end": round(end, 3),
+                        **({"scale": slot.scale} if slot.scale != 1.0 else {}),
+                    }
+                    if shared_row_top is not None and (
+                            slot.top + block_height * slot.scale <= shared_row_top
+                            or slot.top >= 2 * center_y - shared_row_top):
+                        placed["row_free"] = True
     span = max(0.001, end - start)
     fade_in, fade_out = min(.16, span / 3), min(.24, span / 3)
     entrance = f"\\fad({round(fade_in * 1000)},{round(fade_out * 1000)})"
-    if editor_style is not None:
+    if beneath_top is not None:
+        entrance += f"\\an8\\pos({video_width // 2},{round(video_height * beneath_top)})"
+        if title_scale != 1.0:
+            hook_px, outline_px, shadow_px = (round(px * title_scale) for px in (hook_px, outline_px, shadow_px))
+            entrance += f"\\fs{hook_px}\\bord{outline_px}\\shad{shadow_px}"
+    elif editor_style is not None:
         x = video_width * (0.5 + float(editor_style.get("x", 0)))
         y = margin_v + original_px * 1.2 * len(lines) / 2 + video_height * float(editor_style.get("y", 0))
         entrance += f"\\an5\\pos({round(x)},{round(y)})"
@@ -559,7 +697,7 @@ def build_hook_title_ass(
     ]
     if heavy:
         # libass has no soft shadow: a blurred, half-transparent black copy with a wider edge, under the crisp title.
-        plain = "\\N".join(escape_ass_text(line) for line in lines)
+        plain = "\\N".join(direction + escape_ass_text(line) for line in lines)
         blur = max(4, round(hook_px * 0.09))
         events.insert(0, (
             f"Dialogue: 0,{ass_timestamp(start)},{ass_timestamp(end)},Hook,,0,0,0,,"
@@ -590,6 +728,18 @@ def _passage_breaks(
 
 
 CAPTION_LINE_MAX_PAUSE_SECONDS = 1.0
+# A line sits on a shot's own caption row when it is spoken inside that shot, give or take this much.
+CAPTION_ROW_EDGE_SECONDS = 0.15
+# A line stays up until the next one when the gap is this short, and is on screen at least MIN_HOLD
+# (never past the next line's start). Same values as the look captions (edit_fx.caption_groups).
+CAPTION_LINE_BRIDGE_SECONDS = 0.30
+CAPTION_LINE_MIN_HOLD_SECONDS = 0.40
+# A line that the next one replaces sooner than this cannot be read; it joins a neighbour instead.
+CAPTION_LINE_MIN_READABLE_SECONDS = 0.30
+
+_SENTENCE_END = re.compile(r"[.!?…。！？][\"'”’)\]]*$")
+# "Mr." and "J." end with a full stop without ending a sentence.
+_NOT_A_SENTENCE_END = frozenset({"mr", "mrs", "ms", "dr", "prof", "st", "jr", "sr", "vs", "mt", "no", "etc"})
 
 
 def _pause_breaks(words: List[Dict[str, Any]]) -> List[int]:
@@ -600,15 +750,106 @@ def _pause_breaks(words: List[Dict[str, Any]]) -> List[int]:
     ]
 
 
-def _chunk_bounds(word_count: int, chunk_size: int, breaks: List[int]):
+def ends_sentence(text: str) -> bool:
+    """True when a transcript word closes a sentence ("here?", "guess.", "go!")."""
+    word = (text or "").strip()
+    if not _SENTENCE_END.search(word):
+        return False
+    bare = re.sub(r"[^\w]+", "", word, flags=re.UNICODE).lower()
+    if word.endswith(".") and (bare in _NOT_A_SENTENCE_END or (len(bare) == 1 and bare.isalpha())):
+        return False
+    return True
+
+
+def _sentence_breaks(words: List[Dict[str, Any]]) -> List[int]:
+    """Indices of words that open a sentence, so a caption line never joins the end of one sentence
+    (or speaker) to the start of the next ("SIGN. YEAH, LISTEN, LET'S")."""
+    return [
+        index for index in range(1, len(words))
+        if ends_sentence(str(words[index - 1].get("text", "")))
+    ]
+
+
+def _merge_flash_lines(
+    lines: List[Tuple[int, int]], words: List[Dict[str, Any]], chunk_size: int, hard_breaks: Iterable[int],
+) -> List[Tuple[int, int]]:
+    """Join a line that the next one would replace too soon to read to a neighbour.
+
+    In fast speech a one-word sentence ("Yeah.") is followed by the next line a fifth of a second
+    later. Such a line goes with the line after it, or with the one before when they run together,
+    as long as the result stays within ``chunk_size`` words. Lines are never joined across a pause
+    or a passage break (``hard_breaks``).
+    """
+    hard = set(hard_breaks)
+    lines = list(lines)
+    index = 0
+    while index < len(lines) - 1:
+        start, stop = lines[index]
+        next_start, next_stop = lines[index + 1]
+        shown = float(words[next_start]["start"]) - float(words[start]["start"])
+        if shown >= CAPTION_LINE_MIN_READABLE_SECONDS:
+            index += 1
+            continue
+        if next_start not in hard and next_stop - start <= chunk_size:
+            lines[index:index + 2] = [(start, next_stop)]
+            continue
+        if index and start not in hard:
+            prev_start, prev_stop = lines[index - 1]
+            gap = float(words[start]["start"]) - float(words[prev_stop - 1]["end"])
+            if stop - prev_start <= chunk_size and gap <= CAPTION_LINE_BRIDGE_SECONDS:
+                lines[index - 1:index + 1] = [(prev_start, stop)]
+                index -= 1
+                continue
+        index += 1
+    return lines
+
+
+def _line_display_ends(lines: List[Tuple[float, float]], before_cut: Iterable[int] = ()) -> List[float]:
+    """When each caption line leaves the screen, given (first word start, last word end) per line.
+
+    A line ends with its last word, stays for the minimum hold, and bridges a short gap to the next
+    line. It never overlaps the next line and never waits out a long pause. A line that is the last
+    of its passage (``before_cut``: line indices) ends with its last word, so it is gone when a
+    planned clip jumps to its next moment.
+    """
+    cut = set(before_cut)
+    ends: List[float] = []
+    for index, (start, end) in enumerate(lines):
+        if index in cut:
+            ends.append(end)
+            continue
+        shown_until = max(end, start + CAPTION_LINE_MIN_HOLD_SECONDS)
+        if index + 1 < len(lines):
+            next_start = lines[index + 1][0]
+            if next_start - shown_until <= CAPTION_LINE_BRIDGE_SECONDS:
+                shown_until = next_start
+            shown_until = min(shown_until, max(next_start, start + 0.05))
+        ends.append(shown_until)
+    return ends
+
+
+def _chunk_bounds(word_count: int, chunk_size: int, breaks: List[int], balanced: bool = False):
     """Caption lines of ``chunk_size`` words that never straddle a passage break.
 
     A line showing the next beat's words before the cut would give the edit away.
+
+    ``balanced`` shares the words between two breaks evenly over the lines they need, so a sentence
+    of five words reads 3 + 2 instead of 4 and a single word left over.
     """
     start = 0
     for limit in [*sorted(set(breaks)), word_count]:
-        while start < min(limit, word_count):
-            stop = min(limit, word_count, start + chunk_size)
+        limit = min(limit, word_count)
+        if balanced and limit > start:
+            run = limit - start
+            lines = -(-run // chunk_size)
+            base, extra = divmod(run, lines)
+            for index in range(lines):
+                stop = start + base + (1 if index < extra else 0)
+                yield start, stop
+                start = stop
+            continue
+        while start < limit:
+            stop = min(limit, start + chunk_size)
             yield start, stop
             start = stop
 
@@ -649,8 +890,24 @@ def build_assemblyai_ass_subtitles(
     time_map: Optional[TimeMap] = None,
     censor_spans: Optional[Sequence[Tuple[float, float]]] = None,
     drop_screen_words: bool = False,
+    caption_rows: Optional[Sequence[Tuple[float, float, int]]] = None,
+    caption_rows_after_hook: bool = False,
+    hook_seams: Sequence[float] = (),
+    hook_heads: Optional[Sequence[Tuple[float, Sequence[Sequence[float]]]]] = None,
+    follow_speech: bool = False,
 ) -> bool:
     """Generate animated word-synced ASS subtitles from cached AssemblyAI words.
+
+    ``caption_rows`` are (start, end, centre y in pixels) in clip seconds: a line spoken wholly inside one sits
+    on that row instead of the clip's own (a stacked two-shot's seam, see ``video_utils``). A line that reaches
+    past a row's ends keeps the clip's row. With ``caption_rows_after_hook`` the rows start once the hook title
+    has gone (the title has the seam while it shows).
+
+    ``hook_heads`` are the heads in the composed picture during the title's seconds (``media.caption_placement``).
+    A title that would cover one at the top is placed beneath it; a title given the captions' own row
+    (``caption_rows_after_hook``) sits just above that row instead when no head is there, and the captions keep the
+    row from the first word. Without them, or with a position from the studio, nothing moves.
+
 
     Renders OpusClip-style captions: a per-word active highlight that pops, an
     accent colour on emphasised power/keyword words, contextual emojis, a thick
@@ -671,6 +928,10 @@ def build_assemblyai_ass_subtitles(
     ``point_labels`` are a recap's on-screen points (``build_point_label_ass``).
     ``drop_screen_words`` leaves out words the picture already shows (a game's own subtitles) and stray
     sounds heard as words (``media/screen_words.py``).
+    ``follow_speech`` cuts ``caption_words`` into lines the way transcript words are cut, ending a line at a
+    pause and at the end of a sentence, instead of into fixed groups: the edited caption of a generated clip
+    reads the way the clip did. Without effect when ``caption_placements`` are given, which are keyed by the
+    fixed groups.
 
     Dynamic edits only (both default to off, which leaves the output unchanged):
     ``time_map`` maps every event's start and end from edit to final seconds
@@ -687,6 +948,11 @@ def build_assemblyai_ass_subtitles(
 
     relevant_words: List[Dict[str, Any]] = list(caption_words or [])
     passage_breaks: List[int] = []
+    # Lines cut from the transcript follow speech (pauses, sentences). Words handed in by the editor or
+    # an FX caption edit keep their fixed groups: per-line placements are keyed by them.
+    natural_lines = False
+    hard_breaks: List[int] = []
+    jump_breaks: set = set()
     if (
         include_captions
         and not relevant_words
@@ -707,10 +973,19 @@ def build_assemblyai_ass_subtitles(
                 passage_breaks = _passage_breaks(transcript_data, keep_ranges)
         else:
             relevant_words = get_words_in_range(transcript_data, clip_start, clip_end)
-        if transcript_data is not every_word:
-            # A caption line holds each word until the next one starts. Across a line that was left out that
-            # is many seconds of the same words, so a line ends where words were left out.
-            passage_breaks = sorted({*passage_breaks, *_pause_breaks(relevant_words)})
+        # A caption line holds each word until the next one starts. Across a pause (a laugh, a silent
+        # stretch of gameplay, a line that was left out) that is seconds of the same words with the
+        # next ones already readable, so a line ends at a pause and at the end of a sentence.
+        jump_breaks = set(passage_breaks)
+        hard_breaks = sorted({*passage_breaks, *_pause_breaks(relevant_words)})
+        passage_breaks = sorted({*hard_breaks, *_sentence_breaks(relevant_words)})
+        natural_lines = True
+    if follow_speech and include_captions and caption_words and not caption_placements:
+        # An edited caption carries the spoken words' own times, so its lines can end where speech does.
+        # In fixed groups a line with a pause inside it stays up for the whole pause.
+        hard_breaks = _pause_breaks(relevant_words)
+        passage_breaks = sorted({*hard_breaks, *_sentence_breaks(relevant_words)})
+        natural_lines = True
     if not relevant_words and not hook_title and not point_labels:
         logger.warning("No words or hook title available for ASS subtitles")
         return False
@@ -795,7 +1070,20 @@ def build_assemblyai_ass_subtitles(
         output_duration = rendered_ranges_duration(keep_ranges)
     else:
         output_duration = max(0.0, clip_end - clip_start)
+    hook_placed: Dict[str, Any] = {}
     if hook_title:
+        # The highest caption line on screen while the title shows: the clip's row, or a row of its own.
+        hook_until = hook_title_window(output_duration)
+        caption_tops = [y_pos] + [
+            int(row_y) for row_start, row_end, row_y in (caption_rows or ())
+            if not caption_rows_after_hook and row_start < hook_until and row_end > 0
+        ]
+        # The caption row the title was given (``caption_rows_after_hook``): a stacked two-shot's seam.
+        shared_rows = [
+            int(row_y) for row_start, row_end, row_y in (caption_rows or ())
+            if caption_rows_after_hook and hook_center_y is not None and row_start < hook_until and row_end > 0
+            and abs(int(row_y) - video_height * hook_center_y) <= est_text_height
+        ]
         hook_style_line, hook_events = build_hook_title_ass(
             hook_title,
             template,
@@ -804,6 +1092,18 @@ def build_assemblyai_ass_subtitles(
             output_duration,
             font_name,
             font_px,
+            heads=hook_heads,
+            avoid_band=avoid_band,
+            caption_top=((min(caption_tops) - est_text_height / 2) / video_height
+                         if (relevant_words or include_captions) else None),
+            shared_row_top=((min(shared_rows) - est_text_height / 2) / video_height
+                            if shared_rows and include_captions and relevant_words else None),
+            placed=hook_placed,
+            caption_bands=[
+                ((row - est_text_height / 2) / video_height, (row + est_text_height / 2) / video_height)
+                for row in dict.fromkeys([*caption_tops, *shared_rows])
+            ] if (relevant_words or include_captions) else (),
+            seams=hook_seams,
             # An upper-third caption seam belongs to a reaction stack. Keep
             # the headline below the source subject, off the reactor's face.
             position_y=hook_position_y if hook_position_y is not None else (
@@ -814,6 +1114,8 @@ def build_assemblyai_ass_subtitles(
             center_y=hook_center_y,
         )
         hook_style_block = f"{hook_style_line}\n"
+        if caption_layout_report is not None and hook_placed:
+            caption_layout_report["hook_placement"] = dict(hook_placed)
     if point_labels:
         point_style_line, point_events = build_point_label_ass(
             point_labels,
@@ -869,15 +1171,34 @@ def build_assemblyai_ass_subtitles(
         width = measure(text.upper() if uppercase else text)
         return width + (emoji_width if emoji_by_idx.get(index) else 0.0)
 
+    def separator(index: int) -> str:
+        """What stands between a word and the next one: nothing in scripts written without spaces."""
+        if index + 1 >= len(relevant_words) or emoji_by_idx.get(index):
+            return " "
+        texts = (str(relevant_words[at].get("text", "")).strip() for at in (index, index + 1))
+        return " " if needs_space(*texts) else ""
+
     word_widths = [display_width(index, word) for index, word in enumerate(relevant_words)]
+    separators = [separator(index) for index in range(len(relevant_words))]
+    gap_widths = [space_width if gap else 0.0 for gap in separators]
     chunk_spans: List[Tuple[int, int, float]] = []
-    for chunk_start, chunk_stop in _chunk_bounds(len(relevant_words), chunk_size, passage_breaks):
+    if caption_placements and not natural_lines:
+        # Studio saves one placement per fixed group. Split its display at long gaps
+        # but keep each original boundary so later groups never inherit the wrong position.
+        passage_breaks = sorted(set(_pause_breaks(relevant_words)).union(
+            range(chunk_size, len(relevant_words), chunk_size)
+        ))
+    line_bounds = list(_chunk_bounds(len(relevant_words), chunk_size, passage_breaks, natural_lines))
+    if natural_lines:
+        line_bounds = _merge_flash_lines(line_bounds, relevant_words, chunk_size, hard_breaks)
+    for chunk_start, chunk_stop in line_bounds:
         if wrap_lines:
             chunk_spans.append((chunk_start, chunk_stop, 1.0))
             continue
         widths = word_widths[chunk_start:chunk_stop]
-        for start, end in split_caption_chunk(widths, space_width, available_width):
-            line_width = sum(widths[start:end]) + space_width * (end - start - 1)
+        gaps = gap_widths[chunk_start:chunk_stop]
+        for start, end in split_caption_chunk(widths, gaps, available_width):
+            line_width = sum(widths[start:end]) + sum(gaps[start:end - 1])
             scale = min(1.0, available_width / line_width) if line_width > 0 else 1.0
             chunk_spans.append((chunk_start + start, chunk_start + end, scale))
 
@@ -900,8 +1221,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     def scaled(percent: int, scale: float) -> int:
         return max(1, round(percent * scale))
 
-    def line_prefix(scale: float) -> str:
-        tags = f"\\pos({x_pos},{y_pos})" + ("\\blur4" if glow else "")
+    def line_prefix(scale: float, y: Optional[int] = None) -> str:
+        tags = f"\\pos({x_pos},{y_pos if y is None else y})" + ("\\blur4" if glow else "")
         if scale < 1.0:
             tags += f"\\fscx{scaled(100, scale)}\\fscy{scaled(100, scale)}"
         return f"{{{tags}}}"
@@ -949,17 +1270,40 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         small, full = scaled(92, scale), scaled(100, scale)
         return f"\\fscx{small}\\fscy{small}\\t(0,140,\\fscx{full}\\fscy{full})"
 
+    def joined(indices: List[int], parts: List[str]) -> str:
+        return "".join(
+            part + (separators[index] if position + 1 < len(parts) else "")
+            for position, (index, part) in enumerate(zip(indices, parts))
+        )
+
     events: List[str] = []
     original_geometry = (outline_px, shadow_px, box_bord)
-    for chunk_start, chunk_stop, chunk_scale in chunk_spans:
+    # A title set above the row it shares leaves the row to the captions from the first word.
+    rows_from = (
+        hook_title_window(output_duration)
+        if (caption_rows_after_hook and hook_title and not {"above_row", "row_free"} & hook_placed.keys()) else 0.0
+    )
+    display_ends = _line_display_ends(
+        [(float(relevant_words[a]["start"]), float(relevant_words[b - 1]["end"])) for a, b, _ in chunk_spans],
+        [index for index, (_, stop, _) in enumerate(chunk_spans) if stop in jump_breaks],
+    ) if natural_lines else None
+    for line_index, (chunk_start, chunk_stop, chunk_scale) in enumerate(chunk_spans):
         chunk = relevant_words[chunk_start:chunk_stop]
         indices = list(range(chunk_start, chunk_stop))
-        chunk_end = float(chunk[-1]["end"])
+        chunk_end = display_ends[line_index] if display_ends is not None else float(chunk[-1]["end"])
         prefix = line_prefix(chunk_scale)
         entrance_tags = line_entrance(chunk_scale)
+        direction = ass_text_direction(" ".join(str(word.get("text", "")) for word in chunk))
         outline_px, shadow_px, box_bord = original_geometry
         placement = (caption_placements[chunk_start // chunk_size]
                      if caption_placements and chunk_start // chunk_size < len(caption_placements) else None)
+        if placement is None and caption_rows and time_map is None:
+            line_start = float(chunk[0]["start"])
+            for row_start, row_end, row_y in caption_rows:
+                if (line_start >= max(row_start - CAPTION_ROW_EDGE_SECONDS, rows_from)
+                        and float(chunk[-1]["end"]) <= row_end + CAPTION_ROW_EDGE_SECONDS):
+                    prefix = line_prefix(chunk_scale, int(row_y))
+                    break
         if placement is not None:
             px = placement["font_px"]
             outline_px = max(base_stroke, round(px * base_stroke / 26)) if has_outline else 0
@@ -985,12 +1329,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     gj = indices[local_j]
                     disp = render_text(gj, other)
                     parts.append(active_span(disp) if local_j == local_i else idle_span(gj, disp))
-                line = " ".join(parts)
+                line = joined(indices, parts)
                 # Entrance only on the first word's event so it plays once, not
                 # once per word.
                 entrance = f"{{{entrance_tags}}}" if (entrance_tags and local_i == 0) else ""
                 events.append(
-                    f"Dialogue: 0,{ass_timestamp(start)},{ass_timestamp(end)},Default,,0,0,0,,{prefix}{entrance}{line}"
+                    f"Dialogue: 0,{ass_timestamp(start)},{ass_timestamp(end)},Default,,0,0,0,,{prefix}{entrance}{direction}{line}"
                 )
         else:
             start = float(chunk[0]["start"])
@@ -1005,7 +1349,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 disp = render_text(gj, word)
                 color = emphasis_color if (enable_emphasis and gj in emphasis_idx) else primary
                 spans.append(f"{{{font_tag}\\c{color}}}{disp}")
-            chunk_text = " ".join(spans)
+            chunk_text = joined(indices, spans)
 
             effect = ""
             # (from %, peak %, ms to peak, ms to settle) of the scale animation
@@ -1020,7 +1364,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     f"\\t({rise},{settle},\\fscx{full}\\fscy{full})}}"
                 )
             events.append(
-                f"Dialogue: 0,{ass_timestamp(start)},{ass_timestamp(end)},Default,,0,0,0,,{prefix}{effect}{chunk_text}"
+                f"Dialogue: 0,{ass_timestamp(start)},{ass_timestamp(end)},Default,,0,0,0,,{prefix}{effect}{direction}{chunk_text}"
             )
 
     all_events = hook_events + events

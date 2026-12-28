@@ -215,8 +215,11 @@ class FakeRedis:
     async def get(self, key):
         return self.data.get(key)
 
-    async def set(self, key, value, ex=None):
+    async def set(self, key, value, ex=None, nx=False):
+        if nx and key in self.data:
+            return False
         self.data[key] = value
+        return True
 
     async def delete(self, key):
         self.data.pop(key, None)

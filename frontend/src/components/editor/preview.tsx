@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import {
   Pause,
@@ -27,7 +27,6 @@ import {
 import {
   brollAlpha,
   brollAt,
-  brollOf,
   clamp,
   documentNeedsFx,
   editDuration,
@@ -35,20 +34,24 @@ import {
   footageKey,
   footageUrl,
   frameRect,
+  framingRoom,
   fxWarp,
   locate,
   mappedFx,
   outputSize,
   outputTime,
   timecode,
+  usesGeneratedLayout,
   type BRollFootage,
   type EditDocument,
   type EditorState,
 } from "@/lib/editor/document";
 import {
+  applyCaptionDraftToDoc,
   drawEditorFrame,
   loadEditorFont,
   loadEditorFxResources,
+  onEditorFxResources,
   type BRollLayer,
   type EditorFxFrame,
   type EditorFxSession,
@@ -157,6 +160,7 @@ interface Props {
   time: number;
   onTime: (time: number) => void;
   seekRequest: { time: number; nonce: number };
+  navigate: (offset: number) => void;
   textDraft?: TextDraft;
   tab: InspectorTab;
   update: (change: (doc: EditDocument) => EditDocument, group?: string) => void;
@@ -165,8 +169,12 @@ interface Props {
   footer?: React.ReactNode;
   /** Dynamic-edit sound for the preview (lib/fx/audio-preview). */
   fxAudio?: PreviewFxAudioFactory;
+  /** Optional ref populated with a pause function that also stops warped freeze playback. */
+  pauseRef?: React.MutableRefObject<(() => void) | null>;
+  /** The user tried to drag a picture that has nowhere to go; `generated` when it is the generated layout. */
+  onReframeBlocked?: (generated: boolean) => void;
 }
-export function Preview({
+export const Preview = memo(function Preview({
   doc,
   asset,
   endpoint,
@@ -175,12 +183,15 @@ export function Preview({
   time,
   onTime,
   seekRequest,
+  navigate,
   textDraft,
   tab,
   update,
   videoRef,
   footer,
   fxAudio,
+  pauseRef,
+  onReframeBlocked,
 }: Props) {
   const t = useTranslations("editor");
   const stageRef = useRef<HTMLDivElement>(null);
@@ -190,13 +201,21 @@ export function Preview({
     audioRef = useRef<{ context: AudioContext; gain: GainNode } | null>(null);
   // One hidden, muted player per stock video, kept in step with the clip.
   const brollPlayers = useRef(new Map<string, HTMLVideoElement>());
-  const footage = [
-    ...new Map(brollOf(doc).map((b) => [footageKey(b.footage), b.footage])).entries(),
-  ] as [string, BRollFootage][];
+  const footage = useMemo(
+    () => [
+      ...new Map((doc.broll ?? []).map((b) => [footageKey(b.footage), b.footage])).entries(),
+    ] as [string, BRollFootage][],
+    [doc.broll],
+  );
+  const [fxResources, setFxResources] = useState(0);
+  useEffect(() => onEditorFxResources(() => setFxResources((v) => v + 1)), []);
   // Dynamic edits: the person matte and reaction GIFs are hidden players synced like B-roll.
   const needsFx = documentNeedsFx(doc);
-  const base: "layout" | "clean" = asset.hasLayout && doc.framing.fit === "auto" && doc.framing.aspect === "vertical" ? "layout" : "clean";
-  const mapped = useMemo(() => (needsFx ? mappedFx(doc) : []), [doc, needsFx]);
+  const base: "layout" | "clean" = usesGeneratedLayout(doc, asset) ? "layout" : "clean";
+  // Dragging moves the picture only where it has room; the generated layout at 1× has none.
+  const room = framingRoom(doc, asset);
+  const movable = room.x || room.y;
+  const mapped = useMemo(() => (needsFx ? mappedFx(doc) : []), [doc.segments, doc.fx, needsFx]); // eslint-disable-line react-hooks/exhaustive-deps
   const matteUrl = asset.matteVersion && (!asset.faceTrack || asset.faceTrack.base === base)
     && mapped.some((cue) => cue.kind === "accent" && cue.variant === "behind")
     ? `${endpoint}/media/matte.mp4?v=${encodeURIComponent(asset.matteVersion)}` : null;
@@ -218,15 +237,45 @@ export function Preview({
   useEffect(() => setMatteReady(false), [matteUrl]);
   useEffect(() => setReadyReactions((ready) => ready.filter((id) => reactionKey.split("\u0000").includes(id))), [reactionKey]);
   // The warped clock (final time F) and the dynamic-edit audio controller.
-  const warpState = useRef({ playing: false, o: 0, last: 0, internalPause: false });
+  const warpState = useRef({ playing: false, o: 0, last: 0, internalPause: false, ended: false });
   const fxAudioRef = useRef<PreviewFxAudio | null>(null);
   const audioClock = useRef<{ o: number; at: number; rate: number } | null>(null);
+  const [previewTextDraft, setPreviewTextDraft] = useState<TextDraft>();
+  const activeTextDraft = previewTextDraft ?? textDraft;
+  const renderDoc = useMemo(
+    () => (activeTextDraft?.captionWordIds?.length ? applyCaptionDraftToDoc(doc, activeTextDraft, asset.duration) : doc),
+    [doc, activeTextDraft, asset.duration],
+  );
+  const [warpDisplayTime, setWarpDisplayTime] = useState<number | null>(null);
+  const lastDisplayUpdate = useRef(0);
   const [playing, setPlaying] = useState(false),
     [loop, setLoop] = useState(true),
     [guides, setGuides] = useState(false),
     [rate, setRate] = useState(1),
     [mediaError, setMediaError] = useState(false),
     [fontError, setFontError] = useState(false);
+
+  const stopFxAudio = useCallback(() => {
+    fxAudioRef.current?.stop();
+    audioClock.current = null;
+  }, []);
+
+  const pausePlayback = useCallback(() => {
+    warpState.current.playing = false;
+    warpState.current.internalPause = false;
+    setWarpDisplayTime(null);
+    stopFxAudio();
+    videoRef.current?.pause();
+    setPlaying(false);
+  }, [stopFxAudio, videoRef]);
+
+  useEffect(() => {
+    if (!pauseRef) return;
+    pauseRef.current = pausePlayback;
+    return () => {
+      pauseRef.current = null;
+    };
+  }, [pauseRef, pausePlayback]);
   const drag = useRef<{
     x: number;
     y: number;
@@ -255,9 +304,7 @@ export function Preview({
     const warp = fxWarp(doc);
     const warped = isNontrivial(warp);
     if (warped ? warpState.current.playing : !video.paused) {
-      warpState.current.playing = false;
-      video.pause();
-      setPlaying(false);
+      pausePlayback();
       return;
     }
     if (!audioRef.current && asset.hasAudio) {
@@ -285,34 +332,64 @@ export function Preview({
         doc,
       );
     }
-    const s = doc.segments[segmentIndex];
+    const s = doc.segments[segmentIndex] ?? doc.segments[0];
+    if (!s) return;
     if (warped) {
       const at = editTimeAt(doc, segmentIndex, video.currentTime);
       let o = toOutput(warp, at);
-      if (o >= warp.outDuration - FRAME) {
+      if (warpState.current.ended || o >= warp.outDuration - FRAME || at >= editDuration(doc) - FRAME) {
         o = 0;
         video.currentTime = doc.segments[0].start;
         select(0);
       }
-      warpState.current = { playing: true, o, last: performance.now(), internalPause: false };
+      warpState.current = { playing: true, o, last: performance.now(), internalPause: false, ended: false };
       setPlaying(true);
-      if (pieceAt(warp, o)?.rate !== 0) await video.play().catch(() => setMediaError(true));
+      if (pieceAt(warp, o)?.rate !== 0) {
+        await playPreview(video, () => {
+          warpState.current.playing = false;
+          stopFxAudio();
+          setPlaying(false);
+          setMediaError(true);
+        });
+      }
       return;
     }
     if (video.currentTime < s.start || video.currentTime >= s.end - 0.01)
       video.currentTime = s.start;
     await playPreview(video, () => setMediaError(true));
-  }, [asset.hasAudio, doc, fxAudio, segmentIndex, select, videoRef]);
+  }, [asset.hasAudio, doc, fxAudio, pausePlayback, segmentIndex, select, stopFxAudio, videoRef]);
   useEffect(() => {
     if (!needsFx) return;
     void loadEditorFxResources(doc).catch(() => {});
     // Fonts and the atlas load once per page; the caption font is the only per-draft part.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [needsFx, doc.captions.font]);
+  const docRef = useRef(doc);
+  docRef.current = doc;
+  const renderDocRef = useRef(renderDoc);
+  renderDocRef.current = renderDoc;
+  // When dynamic edits are active, FX picture overlays (stickers, animated captions, progress bars, mattes)
+  // read hook timing, words, caption style, and live drafts via studioScene, so track the full renderDoc.
+  const fxPictureDoc = needsFx ? renderDoc : null;
+  // Music ducking derives its speech envelope from mapped transcript words, so update FX audio on word edits when music is active.
+  const fxAudioWords = doc.fx?.music ? doc.words : null;
+
   useEffect(() => {
-    fxAudioRef.current?.setDocument(doc);
-    audioClock.current = null;
-  }, [doc]);
+    const currentDoc = docRef.current;
+    if (fxAudio && !fxAudioRef.current && needsFx && playing && audioRef.current) {
+      fxAudioRef.current = fxAudio(
+        { context: audioRef.current.context, destination: audioRef.current.context.destination, voice: audioRef.current.gain },
+        currentDoc,
+      );
+    }
+    if (!needsFx) {
+      stopFxAudio();
+      return;
+    }
+    fxAudioRef.current?.setDocument(currentDoc);
+    // Stop active FX audio only when paused so editing while playing doesn't stutter audio.
+    if (!playing) stopFxAudio();
+  }, [doc.segments, doc.fx, doc.volume, doc.muted, fxAudioWords, fxAudio, needsFx, playing, stopFxAudio]);
   useEffect(() => () => {
     fxAudioRef.current?.dispose();
     fxAudioRef.current = null;
@@ -326,26 +403,54 @@ export function Preview({
     const video = videoRef.current;
     if (video) {
       video.muted = doc.muted;
+      video.defaultPlaybackRate = rate;
       video.playbackRate = rate;
     }
     if (audioRef.current)
       audioRef.current.gain.gain.value = doc.muted ? 0 : doc.volume;
-  }, [doc.volume, doc.muted, rate, videoRef]);
+  }, [base, doc.volume, doc.muted, rate, videoRef]);
   useEffect(() => {
     const video = videoRef.current;
     if (video) {
       video.currentTime = seekRequest.time;
       onTime(seekRequest.time);
+      warpState.current.ended = false;
+      setWarpDisplayTime(null);
       // A jump while the warped clock runs restarts it from the new place.
       if (warpState.current.playing) {
         warpState.current.o = toOutput(fxWarp(doc), editTimeAt(doc, segmentIndex, seekRequest.time));
         warpState.current.last = performance.now();
       }
-      audioClock.current = null;
+      stopFxAudio();
     }
     // Only an explicit seek request moves the playhead.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seekRequest, videoRef, onTime]);
+  // Trims, undo and restored drafts can all move the active source bounds.
+  const { start, end } = doc.segments[segmentIndex] ?? { start: 0, end: asset.duration };
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || warpState.current.playing) return;
+    if (video.currentTime < start || video.currentTime > end || (video.paused && video.currentTime === end)) {
+      video.currentTime = clamp(video.currentTime, start, end - 0.001);
+      onTime(video.currentTime);
+    }
+  }, [start, end, videoRef, onTime]);
+  const advance = useCallback((video: HTMLVideoElement) => {
+    if (!doc.segments.length) return;
+    const next = segmentIndex + 1 < doc.segments.length ? segmentIndex + 1 : loop ? 0 : null;
+    if (next === null) {
+      video.pause();
+      video.currentTime = end - 0.001;
+      onTime(video.currentTime);
+      return;
+    }
+    const resume = video.ended;
+    video.currentTime = doc.segments[next].start;
+    select(next);
+    onTime(video.currentTime);
+    if (resume) void playPreview(video, () => setMediaError(true));
+  }, [doc.segments, end, loop, onTime, segmentIndex, select]);
   useEffect(
     () => () => {
       void audioRef.current?.context.close();
@@ -353,125 +458,18 @@ export function Preview({
     [],
   );
   useEffect(() => {
-    let frame: number;
-    const warp = fxWarp(doc);
+    let frame = 0;
+    let cancelled = false;
+    const currentDoc = docRef.current;
+    const currentRenderDoc = renderDocRef.current;
+    const warp = fxWarp(currentDoc);
     const warped = isNontrivial(warp);
-    if (!warped && warpState.current.playing) warpState.current.playing = false;
-    const draw = () => {
-      const canvas = canvasRef.current,
-        video = videoRef.current;
-      if (canvas && video && video.readyState >= 2) {
-        const segment = doc.segments[segmentIndex] ?? doc.segments[0];
-        let index = Math.min(segmentIndex, doc.segments.length - 1);
-        let o: number | undefined;
-        const state = warpState.current;
-        if (warped && state.playing) {
-          const now = performance.now();
-          const tick = warpPlaybackStep(doc, warp, state.o, (now - state.last) / 1000, rate,
-            video.seeking ? null : { index, source: video.currentTime });
-          state.last = now;
-          if (tick.ended) {
-            if (loop) {
-              state.o = 0;
-              video.currentTime = doc.segments[0].start;
-              index = 0;
-              if (segmentIndex !== 0) select(0);
-              audioClock.current = null;
-            } else {
-              state.playing = false;
-              state.internalPause = !video.paused;
-              video.pause();
-              setPlaying(false);
-              state.o = warp.outDuration;
-            }
-          } else {
-            state.o = tick.o;
-            if (tick.index !== index) {
-              index = tick.index;
-              select(tick.index);
-            }
-            if (tick.seek) video.currentTime = tick.source;
-            if (tick.rate === 0) {
-              if (!video.paused) {
-                state.internalPause = true;
-                video.pause();
-              }
-            } else {
-              video.playbackRate = clamp(tick.rate * rate, 0.0625, 16);
-              video.preservesPitch = true;
-              // An ended video would restart from 0 on play(): let the clock run out the last frames instead.
-              if (video.paused && !video.ended) void video.play().catch(() => {});
-            }
-          }
-          o = state.o;
-        } else if (!video.paused && video.currentTime >= segment.end - 0.012) {
-          const next = segmentIndex + 1;
-          if (next < doc.segments.length) {
-            video.currentTime = doc.segments[next].start;
-            select(next);
-          } else if (loop) {
-            video.currentTime = doc.segments[0].start;
-            select(0);
-          } else {
-            video.pause();
-            video.currentTime = segment.end;
-          }
-        }
-        const context = canvas.getContext("2d");
-        const sourceTime = video.currentTime,
-          active = brollAt(doc, sourceTime),
-          activeKey = active ? footageKey(active.footage) : null;
-        let layer: BRollLayer | null = null;
-        for (const [key, player] of brollPlayers.current) {
-          if (key !== activeKey || !active) {
-            if (!player.paused) player.pause();
-            continue;
-          }
-          const wanted = active.offset + sourceTime - active.start;
-          // Paused scrubbing seeks precisely; playback only corrects real drift.
-          if (Math.abs(player.currentTime - wanted) > (video.paused ? 0.04 : 0.3))
-            player.currentTime = wanted;
-          player.playbackRate = video.playbackRate;
-          if (!video.paused && player.paused) void player.play().catch(() => {});
-          if (video.paused && !player.paused) player.pause();
-          if (player.readyState >= 2)
-            layer = {
-              width: player.videoWidth,
-              height: player.videoHeight,
-              alpha: brollAlpha(active, sourceTime),
-              draw: (x, y, w, h, target) => (target ?? context)?.drawImage(player, x, y, w, h),
-            };
-        }
-        const time = outputTime(doc, index, video.currentTime);
-        const fxFrame: EditorFxFrame | undefined = needsFx ? {
-          o: warped ? o ?? toOutput(warp, time) : undefined,
-          session,
-          matte: syncMatte(matteRef.current, video),
-          reaction: (cue) => syncReaction(reactionPlayers.current.get(storedCueId(cue.id)), cue, time, video),
-        } : undefined;
-        if (needsFx) {
-          for (const [id, player] of reactionPlayers.current)
-            if (!mapped.some((cue) => cue.kind === "reaction" && storedCueId(cue.id) === id && time >= cue.start && time <= cue.end) && !player.paused)
-              player.pause();
-          syncFxAudio(warped && state.playing ? state.o : toOutput(warp, time), warped ? state.playing : !video.paused);
-        }
-        if (context)
-          drawEditorFrame(
-            context,
-            doc,
-            video.videoWidth || asset.width,
-            video.videoHeight || asset.height,
-            warped && o !== undefined ? toEdit(warp, Math.min(o, warp.outDuration - 1e-6)) : time,
-            (rect, target) =>
-              target.drawImage(video, rect.x, rect.y, rect.width, rect.height),
-            asset.captionLooks,
-            layer,
-            "none",
-            fxFrame,
-          );
-      }
-      frame = requestAnimationFrame(draw);
-    };
+    if (!warped && warpState.current.playing) {
+      warpState.current.playing = false;
+      setWarpDisplayTime(null);
+      stopFxAudio();
+      if (videoRef.current?.paused) setPlaying(false);
+    }
     /** Keep the dynamic-edit audio scheduled from the F clock; reschedule on play, jumps and drift. */
     const syncFxAudio = (o: number, isPlaying: boolean) => {
       const audio = fxAudioRef.current;
@@ -489,37 +487,194 @@ export function Preview({
         audioClock.current = { o, at: now, rate };
       }
     };
-    frame = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(frame);
+    const draw = () => {
+      const canvas = canvasRef.current,
+        video = videoRef.current;
+      if (canvas && video && video.readyState >= 2) {
+        const segment = currentDoc.segments[segmentIndex] ?? currentDoc.segments[0];
+        let index = Math.min(segmentIndex, Math.max(0, currentDoc.segments.length - 1));
+        let o: number | undefined;
+        const state = warpState.current;
+        if (warped && state.playing) {
+          const now = performance.now();
+          const tick = warpPlaybackStep(currentDoc, warp, state.o, (now - state.last) / 1000, rate,
+            video.seeking ? null : { index, source: video.currentTime });
+          state.last = now;
+          if (tick.ended) {
+            if (loop) {
+              state.o = 0;
+              state.ended = false;
+              video.currentTime = currentDoc.segments[0].start;
+              index = 0;
+              if (segmentIndex !== 0) select(0);
+              stopFxAudio();
+            } else {
+              state.playing = false;
+              state.ended = true;
+              state.internalPause = !video.paused;
+              video.pause();
+              stopFxAudio();
+              setPlaying(false);
+              state.o = warp.outDuration;
+              setWarpDisplayTime(warp.outDuration);
+            }
+          } else {
+            state.o = tick.o;
+            state.ended = false;
+            if (tick.index !== index) {
+              index = tick.index;
+              select(tick.index);
+            }
+            if (tick.seek) video.currentTime = tick.source;
+            if (tick.rate === 0) {
+              if (!video.paused) {
+                state.internalPause = true;
+                video.pause();
+              }
+              if (now - lastDisplayUpdate.current >= 50) {
+                lastDisplayUpdate.current = now;
+                setWarpDisplayTime(tick.o);
+              }
+            } else {
+              setWarpDisplayTime(null);
+              video.playbackRate = clamp(tick.rate * rate, 0.0625, 16);
+              video.preservesPitch = true;
+              // An ended video would restart from 0 on play(): let the clock run out the last frames instead.
+              if (video.paused && !video.ended) void video.play().catch(() => {});
+            }
+          }
+          o = state.o;
+        } else if (segment && !video.paused && video.currentTime >= segment.end - 0.012) {
+          advance(video);
+          return;
+        }
+        const context = canvas.getContext("2d");
+        const sourceTime = video.currentTime,
+          active = brollAt(currentDoc, sourceTime),
+          activeKey = active ? footageKey(active.footage) : null;
+        let layer: BRollLayer | null = null;
+        for (const [key, player] of brollPlayers.current) {
+          if (key !== activeKey || !active) {
+            if (!player.paused) player.pause();
+            continue;
+          }
+          const wanted = active.offset + sourceTime - active.start;
+          // Paused scrubbing seeks precisely; playback only corrects real drift.
+          if (!player.seeking && Math.abs(player.currentTime - wanted) > (video.paused ? 0.04 : 0.3))
+            player.currentTime = wanted;
+          player.playbackRate = video.playbackRate;
+          if (!video.paused && player.paused) void player.play().catch(() => {});
+          if (video.paused && !player.paused) player.pause();
+          if (player.readyState >= 2)
+            layer = {
+              width: player.videoWidth,
+              height: player.videoHeight,
+              alpha: brollAlpha(active, sourceTime),
+              draw: (x, y, w, h, target) => (target ?? context)?.drawImage(player, x, y, w, h),
+            };
+        }
+        const editTime = outputTime(currentDoc, index, video.currentTime);
+        const editClock = warped && o !== undefined ? toEdit(warp, Math.min(o, warp.outDuration - 1e-6)) : editTime;
+        const fxFrame: EditorFxFrame | undefined = needsFx ? {
+          o: warped ? o ?? toOutput(warp, editTime) : undefined,
+          session,
+          matte: syncMatte(matteRef.current, video),
+          reaction: (cue) => syncReaction(reactionPlayers.current.get(storedCueId(cue.id)), cue, editClock, video),
+        } : undefined;
+        if (needsFx) {
+          for (const [id, player] of reactionPlayers.current)
+            if (!mapped.some((cue) => cue.kind === "reaction" && storedCueId(cue.id) === id && editClock >= cue.start && editClock <= cue.end) && !player.paused)
+              player.pause();
+          syncFxAudio(warped && state.playing ? state.o : toOutput(warp, editTime), warped ? state.playing : !video.paused);
+        }
+        if (context)
+          drawEditorFrame(
+            context,
+            currentRenderDoc,
+            video.videoWidth || asset.width,
+            video.videoHeight || asset.height,
+            editClock,
+            (rect, target) =>
+              target.drawImage(video, rect.x, rect.y, rect.width, rect.height),
+            asset.captionLooks,
+            layer,
+            "none",
+            fxFrame,
+          );
+      }
+    };
+    const tick = () => {
+      if (cancelled) return;
+      draw();
+      if (!cancelled) frame = requestAnimationFrame(tick);
+    };
+    if (playing) {
+      frame = requestAnimationFrame(tick);
+      return () => {
+        cancelled = true;
+        cancelAnimationFrame(frame);
+      };
+    }
+    // While paused, draw once now and repaint on media decode/seek instead of spinning a 60fps idle loop.
+    const schedule = () => {
+      if (cancelled) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (!cancelled) draw();
+      });
+    };
+    schedule();
+    const mediaElements: HTMLVideoElement[] = [];
+    if (videoRef.current) mediaElements.push(videoRef.current);
+    if (matteRef.current) mediaElements.push(matteRef.current);
+    for (const player of brollPlayers.current.values()) mediaElements.push(player);
+    for (const player of reactionPlayers.current.values()) mediaElements.push(player);
+    for (const el of mediaElements) {
+      el.addEventListener("seeked", schedule);
+      el.addEventListener("loadeddata", schedule);
+      el.addEventListener("canplay", schedule);
+    }
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+      for (const el of mediaElements) {
+        el.removeEventListener("seeked", schedule);
+        el.removeEventListener("loadeddata", schedule);
+        el.removeEventListener("canplay", schedule);
+      }
+    };
   }, [
     asset.captionLooks,
     asset.height,
     asset.width,
-    doc,
+    doc.segments,
+    doc.framing,
+    doc.effects,
+    doc.broll,
+    doc.fx,
+    doc.captions.template,
+    fxPictureDoc,
+    advance,
     loop,
     mapped,
     needsFx,
+    playing,
     rate,
+    resolution.width,
+    resolution.height,
+    seekRequest,
     segmentIndex,
     select,
     session,
+    stopFxAudio,
+    time,
+    fxResources,
     videoRef,
   ]);
-  const step = (direction: number) => {
-    const video = videoRef.current;
-    if (!video) return;
-    video.pause();
-    video.currentTime = clamp(
-      video.currentTime + direction / asset.fps,
-      0,
-      asset.duration,
-    );
-    onTime(video.currentTime);
-  };
   const hint = fontError
     ? t("preview.fontError")
     : tab === "framing"
-      ? t("preview.framingHint")
+      ? t(movable ? "preview.framingHint" : base === "layout" ? "preview.framingGeneratedHint" : "preview.framingNoRoomHint")
       : tab === "captions"
         ? t("preview.captionHint")
         : null;
@@ -567,13 +722,16 @@ export function Preview({
           <video
             ref={videoRef}
             crossOrigin="anonymous"
-            src={`${endpoint}/media/${asset.hasLayout && doc.framing.fit === "auto" && doc.framing.aspect === "vertical" ? "layout" : "clean"}.mp4`}
+            src={`${endpoint}/media/${base}.mp4${asset.mediaVersion ? `?v=${encodeURIComponent(asset.mediaVersion)}` : ""}`}
             preload="auto"
             playsInline
             className="hidden"
             onLoadedMetadata={() => {
-              if (videoRef.current)
+              if (videoRef.current) {
+                videoRef.current.defaultPlaybackRate = rate;
+                videoRef.current.playbackRate = rate;
                 videoRef.current.currentTime = Math.min(videoRef.current.duration, Math.max(0, time));
+              }
             }}
             onTimeUpdate={(e) => {
               // Changing between the generated composition and raw landscape
@@ -597,13 +755,9 @@ export function Preview({
               state.playing = false;
               setPlaying(false);
             }}
-            onEnded={() => {
-              if (warpState.current.playing) return;
-              if (loop && videoRef.current) {
-                select(0);
-                videoRef.current.currentTime = doc.segments[0].start;
-                void playPreview(videoRef.current, () => setMediaError(true));
-              } else setPlaying(false);
+            onEnded={(event) => {
+              // The media can end between animation frames, even mid-edit.
+              if (!warpState.current.playing && event.currentTarget.ended) advance(event.currentTarget);
             }}
             onError={() => setMediaError(true)}
           />
@@ -658,9 +812,13 @@ export function Preview({
             width={resolution.width}
             height={resolution.height}
             aria-label={t("preview.canvas")}
-            className={`block h-full w-full touch-none ${tab === "framing" ? "cursor-move" : "cursor-default"}`}
+            className={`block h-full w-full touch-none ${tab === "framing" && movable ? "cursor-move" : "cursor-default"}`}
             onPointerDown={(e) => {
               if (tab !== "framing") return;
+              if (!movable) {
+                onReframeBlocked?.(base === "layout");
+                return;
+              }
               drag.current = {
                 x: e.clientX,
                 y: e.clientY,
@@ -674,10 +832,11 @@ export function Preview({
               const box = e.currentTarget.getBoundingClientRect(),
                 deltaX = e.clientX - drag.current.x,
                 deltaY = e.clientY - drag.current.y;
+                const video = videoRef.current;
                 const rect = frameRect(
                   doc.framing,
-                  asset.width,
-                  asset.height,
+                  video?.videoWidth || (base === "layout" ? size.width : asset.width),
+                  video?.videoHeight || (base === "layout" ? size.height : asset.height),
                   box.width,
                   box.height,
                 );
@@ -709,7 +868,7 @@ export function Preview({
               drag.current = null;
             }}
           />
-          <TextLayers doc={doc} asset={asset} time={time} index={segmentIndex} videoRef={videoRef} update={update} resolution={resolution} timelineDraft={textDraft} fxSession={session} />
+          <TextLayers doc={doc} asset={asset} time={time} index={segmentIndex} playing={playing} videoRef={videoRef} update={update} resolution={resolution} timelineDraft={textDraft} fxSession={session} pause={pausePlayback} onPreviewDraft={setPreviewTextDraft} />
           {guides && (
             <div className="pointer-events-none absolute inset-x-[8%] top-[10%] bottom-[20%] rounded-lg border border-dashed border-white/60">
               <span className="absolute -top-5 text-[10px] text-white/70">
@@ -783,7 +942,7 @@ export function Preview({
           <ToolButton
             label={t("preview.previousFrame")}
             shortcut="←"
-            onClick={() => step(-1)}
+            onClick={() => navigate(-1 / Math.max(1, asset.fps))}
           >
             <SkipBack />
           </ToolButton>
@@ -799,7 +958,7 @@ export function Preview({
               <Play className="ml-0.5 fill-current" />
             )}
           </Button>
-          <ToolButton label={t("preview.nextFrame")} shortcut="→" onClick={() => step(1)}>
+          <ToolButton label={t("preview.nextFrame")} shortcut="→" onClick={() => navigate(1 / Math.max(1, asset.fps))}>
             <SkipForward />
           </ToolButton>
         </div>
@@ -813,9 +972,9 @@ export function Preview({
           <span className="whitespace-nowrap font-mono text-[13px] font-medium">
             {timecode(
               clamp(
-                toOutput(fxWarp(doc), outputTime(
+                warpDisplayTime ?? toOutput(fxWarp(doc), outputTime(
                   doc,
-                  Math.min(segmentIndex, doc.segments.length - 1),
+                  Math.min(segmentIndex, Math.max(0, doc.segments.length - 1)),
                   time,
                 )),
                 0,
@@ -832,7 +991,7 @@ export function Preview({
       {footer}
     </Panel>
   );
-}
+});
 
 /** The matte frame for the picture's source time, or null while it is out of step (the text then stays in front). */
 function syncMatte(matte: HTMLVideoElement | null, video: HTMLVideoElement): EditorMediaFrame | null {
@@ -850,7 +1009,9 @@ function syncMatte(matte: HTMLVideoElement | null, video: HTMLVideoElement): Edi
 function syncReaction(player: HTMLVideoElement | undefined, cue: ReactionCue, time: number, video: HTMLVideoElement): EditorMediaFrame | null {
   if (!player) return null;
   const length = Number.isFinite(player.duration) && player.duration > 0 ? player.duration : Infinity;
-  const wanted = (time - cue.start) % length;
+  const elapsed = Math.max(0, time - cue.start);
+  const wanted = Number.isFinite(length) ? elapsed % length : elapsed;
+  player.playbackRate = video.playbackRate;
   if (Math.abs(player.currentTime - wanted) > (video.paused ? 0.04 : 0.3) && !player.seeking) player.currentTime = wanted;
   if (!video.paused && player.paused) void player.play().catch(() => {});
   if (video.paused && !player.paused) player.pause();

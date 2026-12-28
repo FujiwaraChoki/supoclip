@@ -1,12 +1,13 @@
 "use client";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
-import { clamp, textTransform, uid, type CaptionTransform, type EditDocument, type TextLayer } from "@/lib/editor/document";
+import { clamp, textTransform, uid, type CaptionTransform, type EditDocument, type LayerTransform, type TextLayer } from "@/lib/editor/document";
 import type { TextBounds, TextEditorLayout } from "@/lib/editor/render";
 import { keepTextInFrame, resizeTextScale, TEXT_CORNERS, type TextCorner } from "@/lib/editor/text-transform";
+import { isFxTemplate } from "@/lib/fx/core/types";
 import { InlineText } from "./inline-text";
 
-export function TransformableText({ doc, layer, captionId, rowShift = 0, label, value, buttonLabel, bounds, width, height, frame, measure, pause, update, onDraft, editorLayout, formatValue, onCommit }: {
+export function TransformableText({ doc, layer, captionId, rowShift = 0, label, value, buttonLabel, bounds, width, height, frame, measure, dragTransform, pause, update, onDraft, editorLayout, formatValue, onCommit }: {
   doc: EditDocument;
   layer: TextLayer;
   captionId?: string;
@@ -20,6 +21,8 @@ export function TransformableText({ doc, layer, captionId, rowShift = 0, label, 
   height: number;
   frame: React.RefObject<HTMLDivElement | null>;
   measure: (doc: EditDocument) => TextBounds | null;
+  /** The transform a gesture starts from, when it is more than the document's own (the hook title's automatic place). */
+  dragTransform?: (doc: EditDocument) => LayerTransform;
   pause: () => void;
   update: (change: (doc: EditDocument) => EditDocument, group?: string) => void;
   onDraft: (text: string | null) => void;
@@ -29,7 +32,7 @@ export function TransformableText({ doc, layer, captionId, rowShift = 0, label, 
 }) {
   const t = useTranslations("editor");
   const [editing, setEditing] = useState(false);
-  const drag = useRef<{ doc: EditDocument; bounds: TextBounds; group: string; sx: number; sy: number; corner?: TextCorner; x: number; y: number } | null>(null);
+  const drag = useRef<{ doc: EditDocument; bounds: TextBounds; group: string; sx: number; sy: number; transform: CaptionTransform; corner?: TextCorner; x: number; y: number } | null>(null);
   const placement = (document: EditDocument): CaptionTransform => {
     const own = captionId ? document.captionTransforms?.[captionId] : undefined;
     if (own) return own;
@@ -41,14 +44,14 @@ export function TransformableText({ doc, layer, captionId, rowShift = 0, label, 
     pause();
     const rect = frame.current?.getBoundingClientRect();
     if (!rect?.width || !rect.height) return;
-    drag.current = { doc, bounds, group: `gesture:${uid()}`, sx: width / rect.width, sy: height / rect.height, corner, x, y };
+    drag.current = { doc, bounds, group: `gesture:${uid()}`, sx: width / rect.width, sy: height / rect.height, transform: dragTransform?.(doc) ?? placement(doc), corner, x, y };
   };
   const move = (dx: number, dy: number) => {
     const start = drag.current;
     if (!start) return;
     dx *= start.sx;
     dy *= start.sy;
-    const original = placement(start.doc);
+    const original = start.transform;
     let transform = { ...original, x: original.x + dx / width, y: original.y + dy / height };
     if (start.corner) transform = { ...original, scale: resizeTextScale(start.bounds, start.corner, dx, dy, original.scale) };
     const withTransform = (base: EditDocument): EditDocument => captionId
@@ -72,7 +75,22 @@ export function TransformableText({ doc, layer, captionId, rowShift = 0, label, 
     transform = keepTextInFrame(transform, nextBounds, width, height);
     update(current => withTransform(current), start.group);
   };
-  const scale = frame.current ? frame.current.getBoundingClientRect().width / width : 0.3;
+  const [frameWidth, setFrameWidth] = useState<number | null>(null);
+  useEffect(() => {
+    const el = frame.current;
+    if (!el) return;
+    const measureFrame = () => {
+      const next = el.getBoundingClientRect().width;
+      if (next > 0) setFrameWidth(next);
+    };
+    measureFrame();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measureFrame);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [frame]);
+  const scale = frameWidth ? frameWidth / width : (frame.current ? frame.current.getBoundingClientRect().width / width : 0.3);
+  const fxCaptionEdit = layer === "captions" && isFxTemplate(doc.captions.template);
   return <div role="group" aria-label={`${t("preview.region")}: ${label}`} className="group pointer-events-none absolute rounded-sm ring-1 ring-transparent hover:ring-sky-400 focus-within:ring-sky-400"
     style={{ left: `${bounds.x / width * 100}%`, top: `${bounds.y / height * 100}%`, width: `${bounds.width / width * 100}%`, height: `${bounds.height / height * 100}%` }}>
     <InlineText value={value} label={label} buttonLabel={buttonLabel} multiline maxLength={layer === "hook" ? 200 : 960}
@@ -82,7 +100,15 @@ export function TransformableText({ doc, layer, captionId, rowShift = 0, label, 
       onEditing={setEditing}
       onDraft={onDraft}
       formatValue={formatValue}
-      editorStyle={editorLayout ? {
+      editorStyle={fxCaptionEdit ? {
+        color: doc.captions.color,
+        WebkitTextFillColor: doc.captions.color,
+        backgroundColor: "rgba(12, 10, 9, 0.82)",
+        caretColor: doc.captions.accent,
+        borderColor: "rgba(56, 189, 248, 0.8)",
+        padding: "2px 6px",
+        borderRadius: "6px",
+      } : editorLayout ? {
         color: "transparent", WebkitTextFillColor: "transparent", caretColor: editorLayout.caretColor ?? doc.captions.color, textShadow: "none", borderColor: "transparent", boxShadow: "none",
         ...(editorLayout.fontFamily ? { fontFamily: `"${editorLayout.fontFamily}", sans-serif`, textTransform: "none" as const } : {}),
         fontSize: editorLayout.fontSize * scale, lineHeight: `${editorLayout.lineHeight * scale}px`,

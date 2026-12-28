@@ -61,6 +61,35 @@ function mockFetches(summary: Record<string, unknown>) {
 }
 
 describe("settings plan section", () => {
+  it.each([
+    ["year", "$249.90/yr", "$24.99/mo"],
+    ["month", "$24.99/mo", "$249.90/yr"],
+  ])("shows the Creator upgrade price for a Pro subscriber billed by %s", async (interval, expected, other) => {
+    mockFetches(billing({
+      plan: "pro",
+      subscription_status: "active",
+      subscription_provider: "stripe",
+      billing_interval: interval,
+      minute_limit: 600,
+      can_create_task: true,
+      upgrade_required: false,
+    }));
+    render(<SettingsPage />);
+
+    expect(await screen.findByText(expected, { exact: false })).toBeInTheDocument();
+    expect(screen.queryByText(other, { exact: false })).not.toBeInTheDocument();
+  });
+
+  it.each(["pro", "scale"])("offers checkout during a %s evaluation without billing controls", async (plan) => {
+    mockFetches(billing({ plan, subscription_status: "trialing", subscription_provider: "grant",
+      trial_ends_at: "2030-01-01T12:00:00Z", minute_limit: 600, can_create_task: true, upgrade_required: false }));
+    render(<SettingsPage />);
+    expect(await screen.findByText("Choose Pro")).toBeInTheDocument();
+    expect(screen.getByText("Choose Creator")).toBeInTheDocument();
+    expect(screen.getByText(/Temporary access ends/)).toBeInTheDocument();
+    expect(screen.queryByText("Manage Billing")).not.toBeInTheDocument();
+  });
+
   it("keeps cancellation available when a transfer holds the billing portal", async () => {
     const summary = billing({ plan: "pro", subscription_status: "active", subscription_provider: "stripe", billing_interval: "month" });
     const request = vi.fn(async (input: RequestInfo | URL) => {
@@ -72,14 +101,22 @@ describe("settings plan section", () => {
       return Response.json({ ok: true });
     });
     vi.stubGlobal("fetch", request);
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
-    try {
-      render(<SettingsPage />);
-      fireEvent.click(await screen.findByRole("button", { name: "Manage Billing" }));
-      fireEvent.click(await screen.findByRole("button", { name: "Cancel subscription" }));
-      await waitFor(() => expect(request).toHaveBeenCalledWith("/api/billing/cancel", { method: "POST" }));
-      expect(confirm).toHaveBeenCalledOnce();
-    } finally { confirm.mockRestore(); }
+    render(<SettingsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Manage Billing" }));
+    await screen.findByText("Billing transfer is being verified.");
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel subscription" }));
+    // A held transfer has no offer: feedback, then confirmation.
+    expect(await screen.findByText("Step 1 of 2")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("textbox", { name: /Why are you cancelling/ }), { target: { value: "Moving to a team plan" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByText("Step 2 of 2")).toBeInTheDocument();
+    expect(request).not.toHaveBeenCalledWith("/api/billing/cancel", expect.anything());
+    fireEvent.click(screen.getByRole("button", { name: "Cancel subscription" }));
+    await waitFor(() => expect(request).toHaveBeenCalledWith("/api/billing/cancel", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason: "Moving to a team plan" }),
+    }));
   });
   beforeEach(() => {
     useSocialAccessMock.mockReturnValue(false);
@@ -92,6 +129,57 @@ describe("settings plan section", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it.each(["http", "network"])("waits for a successful retry after a %s failure", async (failure) => {
+    let available = false;
+    let finishRetry!: () => void;
+    const retryPending = new Promise<void>((resolve) => { finishRetry = resolve; });
+    const request = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).includes("/api/preferences")) return Response.json({ fonts: [] });
+      if (init?.method === "PATCH") return Response.json(preferences);
+      if (!available) {
+        if (failure === "network") throw new TypeError("Offline");
+        return Response.json({}, { status: 503 });
+      }
+      await retryPending;
+      return Response.json({ ...preferences, fontSize: 32, notifyOnCompletion: false });
+    });
+    vi.stubGlobal("fetch", request);
+    render(<SettingsPage />);
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(screen.queryByLabelText(/Completion emails/)).not.toBeInTheDocument();
+    available = true;
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Try again" })).toBeDisabled());
+    expect(retry).toBeInTheDocument();
+    finishRetry();
+    const toggle = await screen.findByRole("switch", { name: /Completion emails/ });
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    fireEvent.click(await screen.findByRole("button", { name: "Save Preferences" }));
+    await waitFor(() => {
+      const patch = request.mock.calls.find(([, init]) => init?.method === "PATCH");
+      expect(patch?.[0]).toBe("/api/preferences");
+      expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ ...preferences, fontSize: 32 });
+    });
+  });
+
+  it.each([
+    [600, "120 / 600 min used"],
+    [null, "120 min used"],
+  ])("labels used minutes for a plan with a limit of %s", async (limit, label) => {
+    mockFetches(billing({
+      plan: "pro",
+      subscription_status: "active",
+      usage_minutes: 120,
+      minute_limit: limit,
+      can_create_task: true,
+      upgrade_required: false,
+    }));
+    render(<SettingsPage />);
+
+    expect(await screen.findByText(label)).toBeInTheDocument();
   });
 
   it("shows plan cards for a free account", async () => {
@@ -180,5 +268,33 @@ describe("settings plan section", () => {
         }),
       ),
     );
+  });
+
+  it("after checkout, looks again until the paid plan lands and then thanks on the plan card", async () => {
+    window.history.replaceState(null, "", "/settings?billing=success");
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    let summaryCalls = 0;
+    const request = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("billing-summary")) {
+        summaryCalls += 1;
+        // The redirect beats Stripe's webhook: the first answer is still free.
+        return Response.json(summaryCalls === 1
+          ? billing({})
+          : billing({ plan: "pro", subscription_status: "active", subscription_provider: "stripe", billing_interval: "month" }));
+      }
+      if (url.includes("/api/preferences")) return Response.json(preferences);
+      if (url.includes("/api/fonts")) return Response.json({ fonts: [] });
+      return Response.json({});
+    });
+    vi.stubGlobal("fetch", request);
+
+    render(<SettingsPage />);
+
+    expect(await screen.findByRole("button", { name: "Manage Billing" })).toBeInTheDocument();
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+    expect(window.location.search).toBe("");
+    expect(summaryCalls).toBe(2);
   });
 });

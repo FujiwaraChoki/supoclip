@@ -4,15 +4,17 @@
 // lower part of the letters, and it follows the moving face. It rises 40u while fading in over 200 ms. The person is
 // then redrawn over the text with a `picture` op with `cutout: true`. When the matte window reports no person (or the
 // scene has no matte at t) the words are drawn in front instead, at 0.85 opacity with a shadow.
-import type { DrawOp } from "../host";
-import type { DrawerContext } from "../registry";
-import type { AccentCue } from "../types";
-import { clamp01, easeOutCubic, progress } from "../easing";
-import { cutoutOp, textOp } from "../layout";
-import { BASE_LOOKS, baseCaptionOps } from "./base";
-import { registerAccent, registerCaptionStyle } from "../registry";
-import { widthAt } from "./anchor";
-import { activeLook, lookCaptionOps } from "./looks";
+import type { DrawOp } from "../host.ts";
+import type { DrawerContext } from "../registry.ts";
+import type { AccentCue } from "../types.ts";
+import { clamp01, easeOutCubic, progress } from "../easing.ts";
+import { cutoutOp, textOp } from "../layout.ts";
+import { trimAfterWord } from "../script.ts";
+import { BASE_LOOKS, baseCaptionOps } from "./base.ts";
+import { registerAccent, registerCaptionStyle } from "../registry.ts";
+import { widthAt } from "./anchor.ts";
+import { joinWords } from "../spacing.ts";
+import { activeLook, lookCaptionOps } from "./looks.ts";
 
 /** §11.1 behind constants (px in u). */
 export const BEHIND = {
@@ -32,7 +34,7 @@ export const BEHIND = {
 
 /** The words as drawn: upper case, at most two words (the resolver sends 1–2; user text is trimmed to fit). */
 export function behindText(text: string): string {
-  return text.trim().split(/\s+/).filter(Boolean).slice(0, 2).join(" ").toLocaleUpperCase();
+  return joinWords(text.trim().split(/\s+/).filter(Boolean).slice(0, 2)).toLocaleUpperCase();
 }
 
 /** Font size: 92 % of the width, capped at 450u and 25 % of the height. */
@@ -62,7 +64,7 @@ export const LOOK_BEHIND = {
 
 export function lookBehindText(text: string): string {
   const word = text.trim().split(/\s+/).filter(Boolean)[0] ?? "";
-  return word.replace(/^[^\p{L}\p{N}$€£¥#]+|[^\p{L}\p{N}%]+$/gu, "").toLocaleLowerCase();
+  return trimAfterWord(word.replace(/^[^\p{L}\p{N}$€£¥#]+/u, ""), "%").toLocaleLowerCase();
 }
 
 function lookBehindOps(cue: AccentCue, dc: DrawerContext): DrawOp[] {

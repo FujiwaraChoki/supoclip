@@ -1,3 +1,5 @@
+import { catalogKey } from "@/i18n/config";
+import { links } from "../../messages/en/marketing.json";
 import { blogPosts } from "./blog-posts";
 import { getRelatedMarketingLinks, marketingLinks } from "./marketing-links";
 import { seoPages } from "./seo-pages";
@@ -13,6 +15,17 @@ describe("marketing link registry", () => {
     ];
     for (const href of expected) expect(hrefs, href).toContain(href);
     expect(hrefs.size).toBe(marketingLinks.length);
+  });
+
+  it("has card copy for each registered destination", () => {
+    for (const { href } of marketingLinks) {
+      expect(links, href).toHaveProperty(catalogKey(href), expect.objectContaining({
+        title: expect.any(String),
+        description: expect.any(String),
+        eyebrow: expect.any(String),
+        label: expect.any(String),
+      }));
+    }
   });
 
   it("gives every page three valid related links that never point to itself", () => {

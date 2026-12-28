@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 
@@ -7,8 +8,19 @@ import { backendTraceHeaders } from "@/server/backend-api";
 import { restorePastDueEntitlement } from "@/server/stripe-subscription-sync";
 import { getVerifiedActiveTeamId } from "@/server/workspace";
 
-export async function GET() {
-  const session = await auth.api.getSession({ headers: await headers() });
+function matchesWeakEtag(ifNoneMatch: string | null, etag: string): boolean {
+  if (!ifNoneMatch) return false;
+  const normalize = (tag: string) => tag.trim().replace(/^[Ww]\//, "").trim();
+  const target = normalize(etag);
+  return ifNoneMatch.split(",").some((part) => {
+    const token = part.trim();
+    return token === "*" || normalize(token) === target;
+  });
+}
+
+export async function GET(request: Request) {
+  const incomingHeaders = await headers();
+  const session = await auth.api.getSession({ headers: incomingHeaders });
   if (!session?.user?.id) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -42,12 +54,24 @@ export async function GET() {
   }
 
   const traceId = upstream.headers.get("x-trace-id");
+  const responseHeaders: Record<string, string> = {
+    "Content-Type": upstream.headers.get("content-type") || "application/json",
+    "Cache-Control": "private, no-cache",
+    ...(traceId ? { "x-trace-id": traceId } : {}),
+  };
+
+  if (upstream.status === 200) {
+    const etag = `W/"${createHash("sha256").update(responseText).digest("hex").slice(0, 32)}"`;
+    responseHeaders.ETag = etag;
+    const ifNoneMatch = request?.headers?.get("if-none-match") ?? incomingHeaders?.get("if-none-match") ?? null;
+    if (matchesWeakEtag(ifNoneMatch, etag)) {
+      return new NextResponse(null, { status: 304, headers: responseHeaders });
+    }
+  }
+
   return new NextResponse(responseText, {
     status: upstream.status,
-    headers: {
-      "Content-Type": upstream.headers.get("content-type") || "application/json",
-      ...(traceId ? { "x-trace-id": traceId } : {}),
-    },
+    headers: responseHeaders,
   });
 }
 

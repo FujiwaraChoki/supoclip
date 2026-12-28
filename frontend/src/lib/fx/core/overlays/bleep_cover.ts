@@ -5,9 +5,9 @@
 //            0.45 × the mouth width tall, rotated with the head tilt;
 //   pixelate the bar's bounding box, mosaic blocks of 24u px.
 // Nothing draws when there are no landmarks at t (no face, or a face without landmarks).
-import type { DrawOp } from "../host";
-import { placeAt, rectOp, round3 } from "../layout";
-import { registerCue, type CueDrawer, type DrawerContext } from "../registry";
+import type { DrawOp } from "../host.ts";
+import { placeAt, rectOp, round3 } from "../layout.ts";
+import { registerCue, type CueDrawer, type DrawerContext } from "../registry.ts";
 
 export const MOUTH_EXTEND = 0.35;
 export const BAR_HEIGHT = 0.45;

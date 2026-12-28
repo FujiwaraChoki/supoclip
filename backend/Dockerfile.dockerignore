@@ -1,0 +1,17 @@
+# Only send backend image inputs and the browser-independent renderer.
+**
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/LICENSE
+!backend/src/**
+!backend/fonts/**
+!backend/transitions/**
+!backend/fx_library/**
+!frontend/src/lib/fx/core/**/*.ts
+frontend/src/lib/fx/core/**/*.test.ts
+frontend/src/lib/fx/core/**/*.testkit.ts
+frontend/src/lib/fx/core/test-utils
+**/__pycache__
+**/*.pyc
+**/*.egg-info
+**/.env*

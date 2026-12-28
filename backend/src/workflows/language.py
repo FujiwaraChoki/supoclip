@@ -1,8 +1,9 @@
 """Language helpers for workflow planning: punctuation, scripts and labels.
 
 Sentence punctuation here covers CJK, Arabic, Devanagari, Armenian and
-Ethiopic marks. ``media.common.SENTENCE_END_RE`` stays ASCII-only on purpose:
-highlights must not change.
+Ethiopic marks. Highlights read it too, through the sentence units
+(``media.sentence_bounds``); ``media.common.SENTENCE_END_RE`` is the ASCII-only
+pattern of the word-level snap that remains for transcripts without word timings.
 """
 
 from __future__ import annotations
@@ -204,6 +205,27 @@ def _script_counts(text: str, limit: int = 6000) -> tuple[dict[str, int], int]:
     return counts, letters
 
 
+def title_script_mismatch(title: str, speech: str) -> bool:
+    """Catch Latin headlines over non-Latin speech without guessing a language.
+
+    Leave mixed-script titles, single names and spoken Latin phrases alone.
+    A shared script cannot distinguish e.g. English from Spanish.
+    """
+    def latin(char: str) -> bool:
+        return unicodedata.name(char, "").startswith("LATIN ")
+
+    if any(not latin(char) for char in title if char.isalpha()):
+        return False
+    words = re.findall(r"[^\W\d_]+", title.casefold())
+    if len(words) < 2:
+        return False
+    letters = [char for char in speech if char.isalpha()]
+    if not letters or sum(latin(char) for char in letters) > len(letters) * 0.2:
+        return False
+    spoken = set(re.findall(r"[^\W\d_]+", speech.casefold()))
+    return sum(word not in spoken for word in words) >= 2
+
+
 def detect_script_language(text: str) -> Optional[str]:
     """A language code when one script that identifies it makes up most letters.
 
@@ -225,6 +247,11 @@ def detect_script_language(text: str) -> Optional[str]:
             return "ur"
         return "fa" if sample & _PERSIAN_LETTERS else "ar"
     return _SCRIPT_LANGUAGE.get(script)
+
+
+def is_no_space_char(char: str) -> bool:
+    """Whether one character belongs to a script written without spaces (々 and 〇 stand for a Han character)."""
+    return char in "々〇" or _script(char) in _NO_SPACE_SCRIPTS
 
 
 def is_no_space(language: Optional[str], sample_text: str) -> bool:

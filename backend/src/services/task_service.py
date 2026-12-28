@@ -8,7 +8,7 @@ from subprocess import SubprocessError
 from typing import Dict, Any, Optional, Callable
 import math
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 import asyncio
 import copy
@@ -32,7 +32,7 @@ from ..repositories.task_checkpoint_repository import TaskCheckpointRepository, 
 from .video_service import VideoService
 from .clip_service import ClipEditingMixin, fill_output_starts
 from ..repositories.edit_transaction import serialized_task_edit, task_edit_transaction, TaskCancelled
-from ..repositories.task_run_guard import exclusive_task_run, task_run_guard
+from ..repositories.task_run_guard import TaskRunBusy, exclusive_task_run, task_run_guard
 from ..repositories.generation_allowance_guard import generation_allowance_guard
 from .billing_service import BillingService, reduced_media_limits
 from .email_previews import (
@@ -47,16 +47,18 @@ from .task_completion_email_service import (
     TaskCompletionRecipient,
 )
 from ..config import Config, get_config
-from ..youtube_utils import cleanup_downloaded_files, extract_video_id
+from ..transcription_profile import transcription_profile
+from ..youtube_utils import cleanup_downloaded_files, get_youtube_video_id
 from ..youtube_proxy import YouTubeGeoRestrictedError, is_age_restricted_error
 from ..source_range import SourceRange, media_duration, public_range_fields
 from ..youtube_source import load_time_map, localize_segment, restore_clip_timeline, transcript_source_for
 from ..clip_cleanup import normalize_clip_cleanup_settings
 from ..clip_duration import clip_duration, validate_clip_length
-from ..ai import TRANSCRIPT_ANALYSIS_CACHE_VERSION
-from ..clip_source_map import load_clip_caption_settings, normalize_source_ranges, source_range_bounds
+from ..ai import TRANSCRIPT_ANALYSIS_CACHE_VERSION, sanitize_hook_title
+from ..clip_source_map import normalize_source_ranges, source_range_bounds
 from ..media.timeline import seconds_to_mmss
 from ..workflows.boundaries import cleanup_key
+from ..onboarding.preview import is_locked_preview, locked_moments, mark_preview_used, pick_preview
 from ..workflows.contracts import OUTLINE_VERSION, WorkflowSpec, workflow_spec_from_task
 from ..workflows.errors import WorkflowError
 from ..media_storage import MediaStorage, media_work
@@ -193,6 +195,15 @@ class TaskService(ClipEditingMixin):
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     @staticmethod
+    def _build_transcript_cache_key(media_key: str, config: Config, processing_mode: str) -> str:
+        """Partition text and derived plans while keeping media available to old edits."""
+        # Even the default model gets a new key. Old shared rows have no provenance
+        # and may contain another provider's text. Task checkpoints are versioned separately.
+        profile = transcription_profile(config, processing_mode)
+        payload = f"{media_key}|{json.dumps(profile, sort_keys=True)}"
+        return hashlib.sha256(payload.encode()).hexdigest()
+
+    @staticmethod
     def _build_analysis_cache_key(cache_key: str, clip_length: str = "auto") -> str:
         """Row holding the analysis for a preset. Auto keeps the source row.
 
@@ -256,27 +267,23 @@ class TaskService(ClipEditingMixin):
 
         return self._task_age_seconds(task) >= self.config.queued_task_timeout_seconds
 
-    async def _queued_job_is_missing(self, task: Dict[str, Any]) -> bool:
-        """Confirm this reservation has no queued/running ARQ job, not worker health.
-
-        A heartbeat gap cannot invalidate a healthy backlog. Redis outages leave
-        reservations intact until job existence can be checked again.
-        """
-        metadata = await self.task_repo.load_source_metadata(self.db, task["id"])
-        job_id = metadata.get("processing_job_id")
+    async def _job_is_missing(self, task: Dict[str, Any], job_id: Optional[str], redis=None) -> bool:
+        """Keep live jobs and reservations whose Redis state cannot be verified."""
+        queued = task["status"] == "queued"
         if not job_id:
-            # Old tasks predate tracked job IDs. Give their jobs the full ARQ
-            # retention window instead of dropping them during a worker restart.
-            return self._task_age_seconds(task) >= max(
-                self.config.queued_task_timeout_seconds, expires_extra_ms / 1000
-            )
+            # Legacy queued jobs have no tracked ID. Allow full ARQ retention.
+            return not queued or self._task_age_seconds(task) >= expires_extra_ms / 1000
+
+        # A dead worker can leave the job payload behind long after its running
+        # lease expires. Only queued tasks need the payload check as well.
+        keys = [in_progress_key_prefix + job_id]
+        if queued:
+            keys.insert(0, job_key_prefix + job_id)
         try:
-            pool = await JobQueue.get_pool()
-            return not bool(await pool.exists(
-                job_key_prefix + job_id, in_progress_key_prefix + job_id
-            ))
+            pool = redis if redis is not None else await JobQueue.get_pool()
+            return not await pool.exists(*keys)
         except Exception:
-            logger.exception("Could not verify queued job for task %s", task["id"])
+            logger.exception("Could not verify job for task %s", task["id"])
             return False
 
     def _is_stale_processing_task(self, task: Dict[str, Any]) -> bool:
@@ -330,7 +337,7 @@ class TaskService(ClipEditingMixin):
 
         if source_type == "youtube":
             try:
-                video_id = extract_video_id(url)
+                video_id = get_youtube_video_id(url)
                 if video_id:
                     try:
                         if not range_dir:
@@ -385,9 +392,13 @@ class TaskService(ClipEditingMixin):
         edit_style: Optional[Dict[str, Any]] = None,
         idempotency: Optional[tuple[str, str]] = None,
         team_id: Optional[str] = None,
+        preview: bool = False,
+        source_metadata: Optional[Dict[str, Any]] = None,
     ) -> str:
         """
         Create a new task with associated source.
+
+        ``preview``: a free preview project (onboarding/preview.py). It is never charged.
         Returns the task ID.
 
         With ``idempotency`` (key, request hash), raises ``TaskIdempotencyReplay``
@@ -446,12 +457,14 @@ class TaskService(ClipEditingMixin):
                 include_broll=include_broll,
                 processing_mode=processing_mode,
                 source_duration_seconds=source_duration_seconds,
-                charge_minutes=self.config.monetization_enabled,
+                charge_minutes=self.config.monetization_enabled and not preview,
                 workflow=workflow,
                 workflow_options=workflow_options,
                 **({"edit_style": edit_style} if edit_style else {}),
                 **({"idempotency": idempotency} if idempotency else {}),
                 **({"team_id": team_id} if team_id else {}),
+                **({"preview": {"status": "pending"}} if preview else {}),
+                **({"source_metadata": source_metadata} if source_metadata else {}),
             )
         except TaskIdempotencyReplay:
             # The task insert rolled back. Drop the source made for it.
@@ -547,6 +560,7 @@ class TaskService(ClipEditingMixin):
         video_path: Optional[Path] = None
         range_dir: Optional[str] = None
         pending_clip_path: Optional[Path] = None
+        pending_clip_paths: set[Path] = set()
         clips_output_dir = Path(self.config.temp_dir) / "clips"
         spec: Optional[WorkflowSpec] = None
         # Finished output from an earlier attempt, which may carry edits, exports
@@ -571,7 +585,8 @@ class TaskService(ClipEditingMixin):
             prior_outputs = bool(await self.clip_repo.get_clips_by_task(self.db, task_id))
             # New tasks already have an atomic acceptance charge. Recover queued
             # legacy jobs with missing durations before doing paid processing.
-            if self.config.monetization_enabled and user_id:
+            # A free preview is never charged (onboarding/preview.py); unlocking it charges first.
+            if self.config.monetization_enabled and user_id and not is_locked_preview(task_row):
                 async with generation_allowance_guard(
                     self.db,
                     user_id,
@@ -586,6 +601,12 @@ class TaskService(ClipEditingMixin):
                     )
             started_at = datetime.utcnow()
             stage_timings: Dict[str, float] = {}
+            created = task_row.get("created_at")
+            if isinstance(created, datetime):
+                if created.tzinfo is not None:
+                    created = created.astimezone(timezone.utc).replace(tzinfo=None)
+                # Includes earlier attempts on retries, so this is not pure queue time.
+                stage_timings["created_to_start_seconds"] = round(max(0, (started_at - created).total_seconds()), 3)
             billing = (
                 await BillingService(self.db, self.config).get_usage_summary(
                     user_id,
@@ -600,9 +621,10 @@ class TaskService(ClipEditingMixin):
             source_range = SourceRange.from_metadata(
                 await self.task_repo.load_source_metadata(self.db, task_id)
             )
-            cache_key = self._build_cache_key(
+            media_key = self._build_cache_key(
                 url, source_type, processing_mode, download_quality, source_range
             )
+            cache_key = self._build_transcript_cache_key(media_key, self.config, processing_mode)
             if spec.legacy:
                 analysis_cache_key = self._build_analysis_cache_key(cache_key, clip_length)
             else:
@@ -752,6 +774,7 @@ class TaskService(ClipEditingMixin):
                 **({"source_range": source_range} if source_range is not None else {}),
             )
             range_dir = result.get("source_range_dir")
+            stage_timings.update(result.get("stage_seconds", {}))
             stage_timings["pipeline_seconds"] = round(
                 perf_counter() - pipeline_start, 3
             )
@@ -766,10 +789,21 @@ class TaskService(ClipEditingMixin):
 
             # Render clips incrementally: render, save, notify one at a time
             segments_to_render = result.get("segments_to_render", [])
+            # A free preview renders only its best clip; the others are listed, locked.
+            preview_index: Optional[int] = None
+            if is_locked_preview(task_row) and segments_to_render:
+                preview_index = pick_preview(segments_to_render)
+                async with self._processing_transaction(task_id):
+                    await self.task_repo.merge_preview(self.db, task_id, {
+                        "found": len(segments_to_render),
+                        "rendered_position": preview_index + 1,
+                        "locked": locked_moments(segments_to_render, preview_index),
+                    })
             if not segments_to_render:
                 await self.cache_repo.upsert_cache(
                     self.db,
                     cache_key=cache_key,
+                    media_cache_key=media_key,
                     source_url=url,
                     source_type=source_type,
                     video_path=MediaStorage().source_reference(url) if url.startswith("upload://s3/") else result.get("video_path"),
@@ -783,6 +817,7 @@ class TaskService(ClipEditingMixin):
             await self.cache_repo.upsert_cache(
                 self.db,
                 cache_key=cache_key,
+                media_cache_key=media_key,
                 source_url=url,
                 source_type=source_type,
                 video_path=MediaStorage().source_reference(url) if url.startswith("upload://s3/") else result.get("video_path"),
@@ -804,7 +839,7 @@ class TaskService(ClipEditingMixin):
 
             video_path = Path(result["video_path"])
             time_map = await run_in_thread(load_time_map, video_path)
-            total_clips = len(segments_to_render)
+            total_clips = 1 if preview_index is not None else len(segments_to_render)
             clips_output_dir = Path(self.config.temp_dir) / "clips"
             clips_output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -849,10 +884,11 @@ class TaskService(ClipEditingMixin):
                 set_user_id(user_id)
 
             async def _merge_beats(position: int, beats: Dict[str, Any]) -> None:
-                # Re-read so one clip's beats never replace another's (the checkpoint patch is a top-level replace).
-                merged = dict(checkpoint.get("edit_beats") or {})
-                merged[str(position)] = beats
-                await save_checkpoint({"edit_beats": merged})
+                # Serialise DB checkpoint writes when multiple clips render concurrently.
+                async with session_lock:
+                    merged = dict(checkpoint.get("edit_beats") or {})
+                    merged[str(position)] = beats
+                    await save_checkpoint({"edit_beats": merged})
             broll_session = BRollSession()
             wants_previews: Optional[bool] = None  # checked once a clip renders
             # (virality, render order, still) for each saved clip.
@@ -860,39 +896,43 @@ class TaskService(ClipEditingMixin):
             noun = OUTPUT_NOUNS.get(spec.workflow, "clip")
             rendered_meta: list[tuple[Dict[str, Any], list]] = []
 
-            for i, segment in enumerate(segments_to_render):
-                # Check cancellation
-                await check_cancelled()
-                if i + 1 in completed_positions:
-                    continue
+            pending_segments = [
+                (i, segment)
+                for i, segment in enumerate(segments_to_render)
+                if (i + 1 not in completed_positions)
+                and (preview_index is None or i == preview_index)
+            ]
+            clip_concurrency = max(
+                1, int(getattr(self.config, "clip_render_concurrency", 2))
+            )
 
-                # Update progress: 70-95% spread across clips
-                clip_progress = 70 + int(
-                    ((i + 1) / total_clips) * 25
-                ) if total_clips > 0 else 95
-                await update_progress(
-                    clip_progress,
-                    f"Creating {noun} {i + 1}/{total_clips}...",
-                )
-
+            async def _render_segment(seg_index: int, seg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                 # A partial download is a concatenated timeline. Render against
                 # local timestamps, then store the clip against the source.
-                render_segment = localize_segment(segment, time_map) if time_map else segment
+                render_segment = localize_segment(seg, time_map) if time_map else seg
+                if seg.get("use_source_title"):
+                    # A task's title can be edited. Keep it out of the shared source cache.
+                    title = task_row.get("source_title")
+                    if title and title not in ("Twitch Video", "Uploaded Video"):
+                        render_segment = {
+                            **render_segment,
+                            "hook_title": sanitize_hook_title(title) or seg.get("hook_title"),
+                        }
                 # A planned output carries its own cap (a 90s recap is not cut at 60s).
                 max_clip_seconds = (
-                    float(segment["max_seconds"])
-                    if segment.get("max_seconds")
+                    float(seg["max_seconds"])
+                    if seg.get("max_seconds")
                     else clip_duration(clip_length).maximum
                 )
 
-                async def render_clip():
+                async def render_once():
                     # Built per attempt: a retry reads the beats the first attempt checkpointed (no second model call).
                     job = (
                         FxJob(
                             style=edit_style,
                             task_id=task_id,
-                            clip_index=i,
-                            cached_beats=(checkpoint.get("edit_beats") or {}).get(str(i)),
+                            clip_index=seg_index,
+                            cached_beats=(checkpoint.get("edit_beats") or {}).get(str(seg_index)),
                             on_beats=_merge_beats,
                         )
                         if fx_on
@@ -901,7 +941,7 @@ class TaskService(ClipEditingMixin):
                     return await self.video_service.create_single_clip(
                         video_path,
                         render_segment,
-                        i,
+                        seg_index,
                         clips_output_dir,
                         font_family,
                         font_size,
@@ -917,107 +957,184 @@ class TaskService(ClipEditingMixin):
                         **({"fx": job} if job else {}),
                     )
 
-                clip_info = await render_clip()
-                if clip_info is None and segment.get("required"):
+                info = await render_once()
+                if info is None and seg.get("required"):
                     # A series without part 3 is not a series: try once more, then fail loudly.
                     await check_cancelled()
-                    logger.warning("Required %s %d failed to render; retrying once", noun, i + 1)
-                    clip_info = await render_clip()
-                    if clip_info is None:
+                    logger.warning("Required %s %d failed to render; retrying once", noun, seg_index + 1)
+                    info = await render_once()
+                return info
+
+            inflight: Dict[int, asyncio.Task] = {}
+            next_launch = 0
+
+            def _fill_render_window(limit: int = clip_concurrency) -> None:
+                nonlocal next_launch
+                while len(inflight) < limit and next_launch < len(pending_segments):
+                    seg_idx, seg_obj = pending_segments[next_launch]
+                    inflight[seg_idx] = asyncio.create_task(_render_segment(seg_idx, seg_obj))
+                    next_launch += 1
+
+            try:
+                for i, segment in pending_segments:
+                    # Check cancellation
+                    await check_cancelled()
+
+                    # Update progress: 70-95% spread across clips
+                    shown_index = 1 if preview_index is not None else i + 1
+                    clip_progress = 70 + int(
+                        (shown_index / total_clips) * 25
+                    ) if total_clips > 0 else 95
+                    await update_progress(
+                        clip_progress,
+                        f"Creating {noun} {shown_index}/{total_clips}...",
+                    )
+
+                    if len(pending_segments) > 1:
+                        # Give the first visible output a bounded head start on
+                        # wide workers. Never reorder the saved plan or a series.
+                        if next_launch == 0 and not prior_outputs and min(clip_concurrency, len(pending_segments)) >= 4:
+                            _fill_render_window(1)
+                            await asyncio.wait([inflight[i]], timeout=1.0)
+                        _fill_render_window()
+                        render_task = inflight.pop(i)
+                        clip_info = await render_task
+                    else:
+                        clip_info = await _render_segment(i, segment)
+
+                    if clip_info is None and segment.get("required"):
                         raise WorkflowError(
                             "render_incomplete", _render_failure_message(spec, segment)
                         )
-                pending_clip_path = Path(clip_info["path"]) if clip_info else None
-                await check_cancelled()
-                if clip_info is None:
-                    failed_positions.append(i + 1)
-                    continue
-                # Take the email still now: once saved, the clip may move to S3/R2.
-                if wants_previews is None:
-                    wants_previews = await self._completion_email_wanted(task_id)
-                preview = (
-                    await run_in_thread(
-                        clip_preview, Path(clip_info["path"]), clip_info.get("hook_title")
-                    )
-                    if wants_previews
-                    else None
-                )
-                if time_map:
-                    clip_info = await run_in_thread(
-                        restore_clip_timeline, clip_info, time_map, segment
-                    )
-                workflow_fields: Dict[str, Any] = {}
-                if segment.get("hook_type") == "fallback":
-                    # The segment spans the stretch the render looked in; the labels show what the clip plays.
-                    played = source_range_bounds(normalize_source_ranges(clip_info.get("keep_ranges")))
-                    if played:
-                        clip_info["start_time"] = seconds_to_mmss(math.floor(played[0]))
-                        clip_info["end_time"] = seconds_to_mmss(math.floor(played[1]))
-                if segment.get("planned"):
-                    # Labels show the source span the clip plays, on the original timeline.
-                    bounds = source_range_bounds(normalize_source_ranges(segment.get("source_ranges")))
-                    if bounds:
-                        clip_info["start_time"] = seconds_to_mmss(bounds[0])
-                        clip_info["end_time"] = seconds_to_mmss(bounds[1])
-                    meta = copy.deepcopy(segment.get("workflow_meta") or {})
-                    group_output_starts = clip_info.get("group_output_starts") or []
-                    fill_output_starts(meta.get("points"), group_output_starts)
-                    fill_output_starts(meta.get("beats"), group_output_starts)
-                    rendered_meta.append((segment, group_output_starts))
-                    workflow_fields = {
-                        "workflow_role": segment.get("workflow_role"),
-                        "part_number": segment.get("part_number"),
-                        "workflow_meta": meta or None,
-                    }
-
-                async with self._processing_transaction(task_id):
+                    pending_clip_path = Path(clip_info["path"]) if clip_info else None
+                    if pending_clip_path is not None:
+                        pending_clip_paths.add(pending_clip_path)
                     await check_cancelled()
-                    clip_order = max(clip_ids_by_order, default=0) + 1
-                    # Save to DB immediately
-                    clip_id = await self.clip_repo.create_clip(
-                        self.db,
-                        task_id=task_id,
-                        filename=clip_info["filename"],
-                        file_path=clip_info["path"],
-                        start_time=clip_info["start_time"],
-                        end_time=clip_info["end_time"],
-                        duration=clip_info["duration"],
-                        text=clip_info.get("text", ""),
-                        relevance_score=clip_info.get("relevance_score", 0.0),
-                        reasoning=clip_info.get("reasoning", ""),
-                        clip_order=clip_order,
-                        virality_score=clip_info.get("virality_score", 0),
-                        hook_score=clip_info.get("hook_score", 0),
-                        engagement_score=clip_info.get("engagement_score", 0),
-                        value_score=clip_info.get("value_score", 0),
-                        shareability_score=clip_info.get("shareability_score", 0),
-                        hook_type=clip_info.get("hook_type"),
-                        hook_title=clip_info.get("hook_title"),
-                        **workflow_fields,
-                        **({"fx_meta": clip_info["fx_meta"]} if clip_info.get("fx_meta") else {}),
+                    if clip_info is None:
+                        failed_positions.append(i + 1)
+                        continue
+                    # Refill only after validating the result and cancellation.
+                    # A single encoder can now overlap the upload safely.
+                    if len(pending_segments) > 1:
+                        _fill_render_window()
+                    # Take the email still now (once saved, the clip may move to S3/R2),
+                    # skipping extraction when we already have MAX_CLIP_PREVIEWS higher-ranked clips.
+                    if wants_previews is None:
+                        async with session_lock:
+                            wants_previews = await self._completion_email_wanted(task_id)
+                    clip_score = clip_info.get("virality_score") or 0
+                    need_preview = bool(wants_previews) and (
+                        len(clip_previews) < MAX_CLIP_PREVIEWS
+                        or clip_score > min(item[0] for item in clip_previews)
                     )
-
-                    # Update task's clip IDs array
-                    next_clip_ids = {**clip_ids_by_order, clip_order: clip_id}
-                    await self.task_repo.update_task_clips(
-                        self.db, task_id, [next_clip_ids[order] for order in sorted(next_clip_ids)]
+                    preview = (
+                        await run_in_thread(
+                            clip_preview, Path(clip_info["path"]), clip_info.get("hook_title")
+                        )
+                        if need_preview
+                        else None
                     )
-                    await save_checkpoint({"completed_positions": sorted(completed_positions | {i + 1})})
+                    if time_map:
+                        clip_info = await run_in_thread(
+                            restore_clip_timeline, clip_info, time_map, segment
+                        )
+                    workflow_fields: Dict[str, Any] = {}
+                    if segment.get("hook_type") == "fallback":
+                        # The segment spans the stretch the render looked in; the labels show what the clip plays.
+                        played = source_range_bounds(normalize_source_ranges(clip_info.get("keep_ranges")))
+                        if played:
+                            clip_info["start_time"] = seconds_to_mmss(math.floor(played[0]))
+                            clip_info["end_time"] = seconds_to_mmss(math.floor(played[1]))
+                    if segment.get("planned"):
+                        # Labels show the source span the clip plays, on the original timeline.
+                        bounds = source_range_bounds(normalize_source_ranges(segment.get("source_ranges")))
+                        if bounds:
+                            clip_info["start_time"] = seconds_to_mmss(bounds[0])
+                            clip_info["end_time"] = seconds_to_mmss(bounds[1])
+                        meta = copy.deepcopy(segment.get("workflow_meta") or {})
+                        group_output_starts = clip_info.get("group_output_starts") or []
+                        fill_output_starts(meta.get("points"), group_output_starts)
+                        fill_output_starts(meta.get("beats"), group_output_starts)
+                        rendered_meta.append((segment, group_output_starts))
+                        workflow_fields = {
+                            "workflow_role": segment.get("workflow_role"),
+                            "part_number": segment.get("part_number"),
+                            "workflow_meta": meta or None,
+                        }
 
-                    await check_cancelled()
-                pending_clip_path = None
-                clip_ids_by_order[clip_order] = clip_id
-                completed_positions.add(i + 1)
-                if preview:
-                    clip_previews.append((clip_info.get("virality_score") or 0, i, preview))
+                    persist_start = perf_counter()
+                    async with session_lock:
+                        async with self._processing_transaction(task_id):
+                            await check_cancelled()
+                            clip_order = max(clip_ids_by_order, default=0) + 1
+                            # Save to DB immediately
+                            clip_id = await self.clip_repo.create_clip(
+                                self.db,
+                                task_id=task_id,
+                                filename=clip_info["filename"],
+                                file_path=clip_info["path"],
+                                start_time=clip_info["start_time"],
+                                end_time=clip_info["end_time"],
+                                duration=clip_info["duration"],
+                                text=clip_info.get("text", ""),
+                                relevance_score=clip_info.get("relevance_score", 0.0),
+                                reasoning=clip_info.get("reasoning", ""),
+                                clip_order=clip_order,
+                                virality_score=clip_info.get("virality_score", 0),
+                                hook_score=clip_info.get("hook_score", 0),
+                                engagement_score=clip_info.get("engagement_score", 0),
+                                value_score=clip_info.get("value_score", 0),
+                                shareability_score=clip_info.get("shareability_score", 0),
+                                hook_type=clip_info.get("hook_type"),
+                                hook_title=clip_info.get("hook_title"),
+                                **workflow_fields,
+                                **({"fx_meta": clip_info["fx_meta"]} if clip_info.get("fx_meta") else {}),
+                            )
 
-                # Notify frontend via SSE
-                if clip_ready_callback:
-                    clip_record = await self.clip_repo.get_clip_by_id(
-                        self.db, clip_id
+                            # Update task's clip IDs array
+                            next_clip_ids = {**clip_ids_by_order, clip_order: clip_id}
+                            await self.task_repo.update_task_clips(
+                                self.db, task_id, [next_clip_ids[order] for order in sorted(next_clip_ids)]
+                            )
+                            await save_checkpoint({"completed_positions": sorted(completed_positions | {i + 1})})
+                            if preview_index is not None and user_id:
+                                # The free preview is used up by the clip it gives, in the same commit: a preview
+                                # cancelled or failing after this keeps its clip, and mustn't leave another free one.
+                                await mark_preview_used(self.db, user_id)
+
+                            await check_cancelled()
+                    if pending_clip_path is not None:
+                        pending_clip_paths.discard(pending_clip_path)
+                    pending_clip_path = None
+                    stage_timings["persist_seconds"] = round(
+                        stage_timings.get("persist_seconds", 0) + perf_counter() - persist_start, 3
                     )
-                    if clip_record:
-                        await clip_ready_callback(i, total_clips, clip_record)
+                    stage_timings.setdefault("first_saved_seconds", elapsed_seconds(started_at))
+                    clip_ids_by_order[clip_order] = clip_id
+                    completed_positions.add(i + 1)
+                    if preview:
+                        clip_previews.append((clip_info.get("virality_score") or 0, i, preview))
+
+                    # Notify frontend via SSE
+                    if clip_ready_callback:
+                        async with session_lock:
+                            clip_record = await self.clip_repo.get_clip_by_id(
+                                self.db, clip_id
+                            )
+                        if clip_record:
+                            await clip_ready_callback(shown_index - 1, total_clips, clip_record)
+            finally:
+                # A single prefetched render can still be writing when the
+                # preceding save fails. Drain it so cleanup gets the file path.
+                if clip_concurrency > 1:
+                    for leftover in inflight.values():
+                        if not leftover.done():
+                            leftover.cancel()
+                if inflight:
+                    done_results = await asyncio.gather(*inflight.values(), return_exceptions=True)
+                    for item in done_results:
+                        if isinstance(item, dict) and item.get("path"):
+                            pending_clip_paths.add(Path(item["path"]))
 
             stage_timings["render_seconds"] = round(
                 perf_counter() - render_start, 3
@@ -1086,6 +1203,7 @@ class TaskService(ClipEditingMixin):
                     "workflow": spec.workflow,
                     "has_instructions": bool(spec.options.instructions),
                     "source_kind": source_kind(source_type, url),
+                    **stage_timings,
                     "clip_count": len(clip_ids),
                     "processing_seconds": elapsed_seconds(started_at),
                     "cache_hit": cache_hit,
@@ -1108,13 +1226,16 @@ class TaskService(ClipEditingMixin):
             logger.error(f"Error processing task {task_id}: {e}")
             # Clear failed writes before recording the terminal error state.
             await self.db.rollback()
-            if pending_clip_path and pending_clip_path != video_path:
-                try:
-                    if pending_clip_path.resolve().is_relative_to(clips_output_dir.resolve()):
-                        pending_clip_path.unlink(missing_ok=True)
-                        pending_clip_path.with_suffix(".source_map.json").unlink(missing_ok=True)
-                except OSError:
-                    logger.warning("Could not remove unfinished clip %s", pending_clip_path)
+            if pending_clip_path is not None:
+                pending_clip_paths.add(pending_clip_path)
+            for leftover_path in pending_clip_paths:
+                if leftover_path != video_path:
+                    try:
+                        if leftover_path.resolve().is_relative_to(clips_output_dir.resolve()):
+                            leftover_path.unlink(missing_ok=True)
+                            leftover_path.with_suffix(".source_map.json").unlink(missing_ok=True)
+                    except OSError:
+                        logger.warning("Could not remove unfinished clip %s", leftover_path)
             if str(e) == "Task cancelled":
                 await self.task_repo.update_task_status(
                     self.db,
@@ -1266,7 +1387,7 @@ class TaskService(ClipEditingMixin):
         source = await run_in_thread(
             source_preview,
             source_path=source_path,
-            youtube_video_id=extract_video_id(url) if source_type == "youtube" and url else None,
+            youtube_video_id=get_youtube_video_id(url) if source_type == "youtube" and url else None,
         )
         previews = TaskPreviews(source=source, clips=clip_previews)
 
@@ -1313,65 +1434,120 @@ class TaskService(ClipEditingMixin):
             and TaskCompletionEmailService(self.config).is_configured
         )
 
-    async def get_task_with_clips(self, task_id: str) -> Optional[Dict[str, Any]]:
-        """Get task details with all clips."""
-        task = await self.task_repo.get_task_by_id(self.db, task_id)
+    async def _hydrate_clips(self, clips: list[Dict[str, Any]]) -> list[Dict[str, Any]]:
+        """Strip internal file paths and load optional caption settings concurrently."""
+        if not clips:
+            return []
+        storage = MediaStorage()
+
+        async def _load_caption_settings(clip: Dict[str, Any]):
+            file_path = clip.get("file_path")
+            if not file_path:
+                return None
+            return await run_in_thread(storage.caption_settings, file_path)
+
+        caption_settings_list = await asyncio.gather(
+            *(_load_caption_settings(clip) for clip in clips)
+        )
+        return [
+            {
+                **{key: value for key, value in clip.items() if key != "file_path"},
+                "caption_settings": caption_settings,
+            }
+            for clip, caption_settings in zip(clips, caption_settings_list)
+        ]
+
+    async def get_task_clips(self, task_id: str) -> list[Dict[str, Any]]:
+        """Get hydrated public clip payloads for a task without reloading task metadata."""
+        clips = await self.clip_repo.get_clips_by_task(self.db, task_id)
+        return await self._hydrate_clips(clips)
+
+    async def _fail_stale_task(self, task: Dict[str, Any], redis=None) -> Optional[bool]:
+        """Return None if skipped, otherwise whether the conditional update won."""
+        if self._is_stale_queued_task(task):
+            message = "The queued job is no longer available. Please retry this generation."
+        elif self._is_stale_processing_task(task):
+            message = "Processing stopped before it finished. Please retry this generation."
+        else:
+            return None
+
+        task_id = task["id"]
+        if "processing_job_id" in task:
+            job_id = task["processing_job_id"]
+        else:
+            metadata = await self.task_repo.load_source_metadata(self.db, task_id)
+            job_id = metadata.get("processing_job_id")
+        if not await self._job_is_missing(task, job_id, redis):
+            return None
+
+        try:
+            # A worker can still own the run after losing its Redis lease.
+            async with self._task_run_guard(task_id):
+                changed = await self.task_repo.update_task_status(
+                    self.db,
+                    task_id,
+                    "error",
+                    progress=0,
+                    progress_message=message,
+                    error_code="task_stalled",
+                    expected_statuses=[task["status"]],
+                    expected_activity=(task.get("updated_at") or task["created_at"], job_id),
+                )
+                if changed:
+                    logger.warning("Recovered stalled %s task %s", task["status"], task_id)
+                return changed
+        except TaskRunBusy:
+            return None
+
+    async def sweep_stale_tasks(self, redis) -> int:
+        """Recover abandoned generations even when nobody opens their task page."""
+        candidates = await self.task_repo.stale_task_candidates(
+            self.db, self.config.queued_task_timeout_seconds,
+            self.config.processing_task_timeout_seconds,
+        )
+        # Release the read transaction before probing a potentially long queue.
+        await self.db.commit()
+        recovered = 0
+        for task in candidates:
+            try:
+                if await self._fail_stale_task(task, redis):
+                    recovered += 1
+            except Exception:
+                await self.db.rollback()
+                logger.exception("Could not recover stalled task %s", task["id"])
+        return recovered
+
+    async def get_task_with_clips(
+        self,
+        task_id: str,
+        *,
+        include_clips: bool = True,
+        task: Optional[Dict[str, Any]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Get task details with optional clips.
+
+        Callers that already authorized and loaded the task row can pass
+        ``task`` to avoid a duplicate database round-trip.
+        """
+        task = dict(task) if task is not None else await self.task_repo.get_task_by_id(self.db, task_id)
 
         if not task:
             return None
 
-        if self._is_stale_queued_task(task) and await self._queued_job_is_missing(task):
-            timeout_seconds = self.config.queued_task_timeout_seconds
-            logger.warning(
-                f"Task {task_id} stuck in queued status for over {timeout_seconds}s; marking as error"
-            )
-            await self.task_repo.update_task_status(
-                self.db,
-                task_id,
-                "error",
-                progress=0,
-                progress_message=(
-                    "The queued job is no longer available. Please retry this generation."
-                ),
-                expected_statuses=["queued"],
-            )
+        if await self._fail_stale_task(task) is not None:
+            # Re-read even if another request or the worker won the update.
             task = await self.task_repo.get_task_by_id(self.db, task_id)
             if not task:
                 return None
 
-        if self._is_stale_processing_task(task):
-            timeout_seconds = self.config.processing_task_timeout_seconds
-            logger.warning(
-                f"Task {task_id} stuck in processing status for over {timeout_seconds}s; marking as error"
-            )
-            await self.task_repo.update_task_status(
-                self.db,
-                task_id,
-                "error",
-                progress=0,
-                progress_message=(
-                    "Task stalled during processing (worker likely stopped or timed out). "
-                    "Check the worker logs (docker-compose logs -f worker) and try again."
-                ),
-                expected_statuses=["processing"],
-            )
-            task = await self.task_repo.get_task_by_id(self.db, task_id)
-            if not task:
-                return None
+        if include_clips:
+            clips = await self.clip_repo.get_clips_by_task(self.db, task_id)
+            task["clips"] = await self._hydrate_clips(clips)
+            task["clips_count"] = len(clips)
+        else:
+            count = await self.clip_repo.get_clips_count(self.db, task_id)
+            task["clips_count"] = int(count or 0)
 
-        # Get clips
-        clips = await self.clip_repo.get_clips_by_task(self.db, task_id)
-        task["clips"] = [
-            {
-                **{key: value for key, value in clip.items() if key != "file_path"},
-                "caption_settings": await run_in_thread(
-                    MediaStorage().caption_settings,
-                    clip["file_path"],
-                ) if clip.get("file_path") else None,
-            }
-            for clip in clips
-        ]
-        task["clips_count"] = len(clips)
         settings = await self._load_task_source_settings(task_id)
         # The picked part (null for a whole video): clip times are on the source's
         # timeline, so these only label the task and bound its links.
@@ -1382,12 +1558,23 @@ class TaskService(ClipEditingMixin):
         return task
 
     async def get_user_tasks(
-        self, user_id: str, limit: int = 50, *, team_id: Optional[str] = None
+        self,
+        user_id: str,
+        limit: int = 50,
+        *,
+        team_id: Optional[str] = None,
+        offset: int = 0,
     ) -> list[Dict[str, Any]]:
-        """Get all tasks for a user or team workspace."""
+        """One page of a user or team workspace's tasks, newest first."""
         return await self.task_repo.get_user_tasks(
-            self.db, user_id, limit, team_id=team_id
+            self.db, user_id, limit, team_id=team_id, offset=offset
         )
+
+    async def count_user_tasks(
+        self, user_id: str, *, team_id: Optional[str] = None
+    ) -> int:
+        """Every task in a user or team workspace."""
+        return await self.task_repo.count_user_tasks(self.db, user_id, team_id=team_id)
 
     @serialized_task_edit
     async def delete_task(self, task_id: str) -> None:
@@ -1401,7 +1588,7 @@ class TaskService(ClipEditingMixin):
                 path = str(self.video_service.resolve_local_video_path(source_url))
             await queue_delete(self.db, path)
         elif source_url and MediaStorage().enabled:
-            video_id = extract_video_id(source_url)
+            video_id = get_youtube_video_id(source_url)
             if video_id:
                 await queue_delete(self.db, MediaStorage().youtube_metadata_reference(video_id))
         # Delete all clips for this task

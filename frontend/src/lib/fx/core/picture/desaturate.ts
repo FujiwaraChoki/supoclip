@@ -1,9 +1,9 @@
 // Desaturate picture modifier (§11.2): `saturate(1 − amount) brightness(1 − dim)` on the picture for the cue's span
 // (the drama drop under kinetic text and serious beats). Hard in, hard out, like a cut.
-import { clamp01 } from "../easing";
-import { round3 } from "../layout";
-import { registerPicture } from "../registry";
-import type { CueOf } from "../types";
+import { clamp01 } from "../easing.ts";
+import { round3 } from "../layout.ts";
+import { registerPicture } from "../registry.ts";
+import type { CueOf } from "../types.ts";
 
 export const desaturateFilters = (cue: Pick<CueOf<"desaturate">, "amount" | "dim">): string[] => {
   const out: string[] = [];

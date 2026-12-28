@@ -21,6 +21,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from .prompts import TITLE_LANGUAGE_RULE
+
 ChapterKind = Literal["content", "story", "intro", "outro", "sponsor", "tangent", "qa", "banter"]
 VideoFormat = Literal["interview", "podcast", "monologue", "tutorial", "lecture", "vlog", "news", "story", "other"]
 
@@ -123,14 +125,16 @@ class SeriesSkip(BaseModel):
 
 class SeriesPartDraft(BaseModel):
     end_unit: int = Field(description="Last unit of this part; the next part starts right after it")
-    title: str = Field(description="A working label of 2-5 words; final titles are written once the cuts are final")
+    title: str = Field(
+        description="A working label of 2-5 words; final titles are written once the cuts are final. " + TITLE_LANGUAGE_RULE
+    )
     best_line: int = Field(description="The unit in this part a viewer would quote")
 
 
 class SeriesDraft(BaseModel):
     story_analysis: str = Field(description="At most 100 words: setup, complications, payoff, where the cliffhangers are")
     premise: str = Field(description="What this series is about, as a viewer would say it, at most 20 words")
-    series_title: str = Field(description="2-6 words")
+    series_title: str = Field(description="2-6 words. " + TITLE_LANGUAGE_RULE)
     start_unit: int
     skips: list[SeriesSkip]
     parts: list[SeriesPartDraft]
@@ -141,7 +145,7 @@ class SeriesFix(BaseModel):
     action: Literal["end_earlier", "end_later", "drop_units", "restore_units", "retitle", "none"]
     unit: int = Field(description="end_earlier/end_later: the unit to end on; drop/restore: first unit; else -1")
     last_unit: int = Field(description="drop/restore: last unit; else -1")
-    new_title: str = Field(description="retitle only, else empty")
+    new_title: str = Field(description="retitle only, else empty. " + TITLE_LANGUAGE_RULE)
     reason: str
 
 
@@ -181,14 +185,14 @@ class SeriesColdOpen(BaseModel):
 
 class PartCopy(BaseModel):
     part: int
-    title: str
+    title: str = Field(description=TITLE_LANGUAGE_RULE)
     delivers: str
     ends_on: str
     post_caption: str
 
 
 class SeriesCopy(BaseModel):
-    series_title: str
+    series_title: str = Field(description=TITLE_LANGUAGE_RULE)
     parts: list[PartCopy]
 
 
@@ -220,7 +224,7 @@ class TopicMoment(BaseModel):
     evidence_unit: int = Field(description="The unit that proves it is about the topic")
     relevance: int = Field(description="0-100")
     standalone: int = Field(description="0-100")
-    hook_title: str = Field(description="3-9 words")
+    hook_title: str = Field(description="3-9 words. " + TITLE_LANGUAGE_RULE)
     hook_type: Literal["question", "statement", "statistic", "story", "contrast", "none"]
     hook_score: int = Field(description="0-25")
     engagement_score: int = Field(description="0-25")
@@ -252,7 +256,9 @@ class TopicRank(BaseModel):
     standalone: int = Field(description="0-100, as a stranger who saw no other candidate; at most 50 if it needs one")
     score: int = Field(description="0-100: comparative value as a clip about the topic")
     same_point_as: int = Field(description="candidate_id of a better-ranked clip making the same point, else -1")
-    title: str = Field(description="3-9 words for the clip exactly as shown; every claim in it is said in the clip")
+    title: str = Field(
+        description="3-9 words for the clip exactly as shown; every claim in it is said in the clip. " + TITLE_LANGUAGE_RULE
+    )
     reason: str = Field(description="One short sentence")
 
 
@@ -279,7 +285,7 @@ class RecapPoint(BaseModel):
 class RecapDraft(BaseModel):
     editorial_notes: str = Field(description="Think first, at most 120 words")
     spine: str = Field(description="One sentence: the question this recap answers and the answer it reaches")
-    title: str = Field(description="3-9 words")
+    title: str = Field(description="3-9 words. " + TITLE_LANGUAGE_RULE)
     opener: UnitSpan = Field(description="Frames the whole video; plays first; at most 10 s")
     opener_answered_by: int = Field(description="1-based point that answers the opener, 0 when none")
     points: list[RecapPoint] = Field(description="In video order")
@@ -296,7 +302,9 @@ class RecapFinalCut(BaseModel):
     viewer_notes: str = Field(description="At most 120 words, as someone who never saw the video")
     verdict: Literal["ship", "fix"] = Field(description="ship when the cut you were shown already works")
     beats: list[RecapFinalBeat] = Field(description="The complete final cut in play order")
-    title: str = Field(description="3-9 words: the recap's answer as a claim the viewer hears proven")
+    title: str = Field(
+        description="3-9 words: the recap's answer as a claim the viewer hears proven. " + TITLE_LANGUAGE_RULE
+    )
     why: str = Field(description="What this cut says, in order, naming only what plays, at most 45 words")
 
 
@@ -329,11 +337,15 @@ class TrailerDraft(BaseModel):
     reclaimed: list[TrailerReclaimed] = Field(description="Up to 5 [OFF LIMITS] ranges that only raise the question")
     beats: list[TrailerBeat] = Field(description="Play order, 4-6 beats")
     stranger_read: str = Field(description="At most 60 words: the beats as a stranger hears them; what gets lost?")
-    title_candidates: list[str] = Field(description="Written last: exactly 3 titles, 3-8 words, every noun heard in the beats")
+    title_candidates: list[str] = Field(
+        description="Written last: exactly 3 titles, 3-8 words, every noun heard in the beats. " + TITLE_LANGUAGE_RULE
+    )
 
 
 class TrailerTitles(BaseModel):
-    titles: list[str] = Field(description="Exactly 3 titles, 3-8 words, every noun heard in the beats")
+    titles: list[str] = Field(
+        description="Exactly 3 titles, 3-8 words, every noun heard in the beats. " + TITLE_LANGUAGE_RULE
+    )
 
 
 class ButtonPick(BaseModel):

@@ -76,7 +76,7 @@ def cue(kind, cue_id, start, end=None, **fields):
 # ----------------------------------------------------------------------------- scene fixtures (G2)
 
 def scene_cases():
-    return sorted(SCENE_FIXTURES.glob("*.json"))
+    return sorted(p for p in SCENE_FIXTURES.glob("*.json") if p.name != "_inputs.json")
 
 
 def test_scene_fixtures_cover_the_studio_cases():
@@ -89,7 +89,10 @@ def test_scene_fixtures_cover_the_studio_cases():
 
 @pytest.mark.parametrize("path", scene_cases(), ids=lambda p: p.stem)
 def test_python_reproduces_scene_fixture(path):
-    fixture = json.loads(path.read_text(encoding="utf-8"))
+    shared = json.loads((SCENE_FIXTURES / "_inputs.json").read_text(encoding="utf-8"))
+    fixture = json.loads(path.read_text(encoding="utf-8"), object_hook=lambda obj: (
+        shared[obj["$input"]] if "$input" in obj else obj
+    ))
     assert fixture["family"] == "scene" and fixture["case"] == path.stem and fixture["fn"] == "studio_scene"
     inp = fixture["input"]
     document = EditDocument.model_validate(inp["document"])
@@ -303,6 +306,18 @@ def test_request_and_scene_carry_the_documents_progress_colour():
     # Generation requests keep the default; a malformed value never reaches the drawer.
     assert fx_chain.FxRequest(plan=request.plan, words=[], caption=None).progress_color == fx_chain.FX_PROGRESS_COLOR
     assert fx_chain._progress_color("orange") == fx_chain.FX_PROGRESS_COLOR
+
+
+def test_an_older_title_offset_reaches_fx_core_unchanged_and_a_new_one_with_its_anchor():
+    def hook(transform):
+        document = doc([("a", 0.0, 5.0)], [cue("flash", "f", 0.5, 0.8)], hookTitle="The big secret",
+                       textTransforms={"hook": transform})
+        return studio.studio_scene(document, source_w=360, source_h=640, base="clean").model_dump(mode="json")["hook"]
+
+    old = hook({"x": 0.1, "y": 0.2, "scale": 1.5})
+    assert (old["x"], old["y"], old["scale"]) == (0.1, 0.2, 1.5) and "anchor" not in old
+    assert hook({"x": 0.1, "y": 0.2, "scale": 1.5, "anchor": {"top": 0.5, "scale": 0.8, "end": 3.1}}) == {
+        **old, "anchor": {"top": 0.5, "scale": 0.8, "end": 3.1}}
 
 
 def test_caption_layer_x_moves_fx_captions_and_own_transforms_replace_it():

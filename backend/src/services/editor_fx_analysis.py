@@ -129,6 +129,27 @@ async def editor_fx_analysis(ctx, task_id: str, clip_id: str, filename: str) -> 
     asset = session["asset"]
     media_version = asset.get("mediaVersion")
     document = (session.get("draft") or {}).get("document") or session.get("original") or {}
+    if isinstance(document, dict) and document.get("fx") is None:
+        # Mirror GET /editor and POST /fx/analysis: drafts saved before dynamic edits
+        # seed their FX cues from the clip's sidecar.
+        try:
+            from ..clip_source_map import load_clip_edit_fx
+            from ..database import AsyncSessionLocal
+            from .editor_service import doc_fx_from_sidecar
+            from .task_service import TaskService
+
+            async with AsyncSessionLocal() as db:
+                clip = await TaskService(db).clip_repo.get_clip_by_id(db, clip_id)
+            if clip and clip.get("task_id") == task_id:
+                meta_path = await run_in_thread(
+                    MediaStorage().local_path, clip["file_path"], metadata_only=True
+                )
+                sidecar = await run_in_thread(load_clip_edit_fx, meta_path)
+                seeded = doc_fx_from_sidecar(sidecar, float(asset.get("duration") or 0.0))
+                if seeded is not None:
+                    document = {**document, "fx": seeded}
+        except Exception:
+            logger.warning("editor_fx_analysis_sidecar_failed key=%s", key, exc_info=True)
     base = session_base(document, asset)
     _, need_matte = analysis_needs(document)
     todo_face = not _face_done(asset, base)

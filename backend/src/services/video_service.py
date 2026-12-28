@@ -4,9 +4,12 @@ Video service - handles video processing business logic.
 
 import asyncio
 import copy
+import inspect
 import math
+import os
 import shutil
 import tempfile
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Callable, Awaitable
@@ -67,6 +70,9 @@ from ..video_utils import (
     get_absolute_words_in_range,
     fx_broll_windows,
     fx_junctions,
+    clip_output_path,
+    rendered_clip_info,
+    save_render_timeline,
     save_fx_render,
     FX_HOOK_WINDOW_START,
 )
@@ -90,18 +96,31 @@ from ..media.common import hook_title_window
 from ..media.fx_chain import FxRenderInput
 from ..broll import BRollSession, broll_configured, broll_overlays_for, plan_clip_broll
 from ..clip_source_map import (
+    save_clip_vertical_layout,
     normalize_source_ranges,
-    save_clip_broll,
-    save_clip_source_ranges,
 )
-from ..ai import get_most_relevant_parts_by_transcript, max_final_clips_for_duration
+from ..ai import (
+    get_most_relevant_parts_by_transcript,
+    hook_title_for_speech,
+    max_final_clips_for_duration,
+    sanitize_hook_title,
+    short_source_speech_bounds,
+)
 from ..clip_openings import OPENING_HOOK_PENALTY, opening_text_issue, review_opening
 from ..clip_duration import clip_duration
+from ..transcription_profile import transcription_profile
 from ..config import get_config
 from ..workflows.contracts import PlanCache, PlanContext, WorkflowResult, WorkflowSpec
 from ..workflows.durations import workflow_budget
-from ..media.fallback_window import SCAN_SECONDS as FALLBACK_SCAN_SECONDS
-from ..media.source_limits import normalize_source_media, probe_media_duration
+from ..workflows.language import title_script_mismatch
+from ..media.fallback_window import SCAN_SECONDS as FALLBACK_SCAN_SECONDS, fallback_span
+from ..media.source_limits import (
+    exceeds_output_limits,
+    normalize_source_media,
+    probe_media_duration,
+    probe_video_geometry,
+)
+_DEFAULT_NORMALIZE_SOURCE_MEDIA = normalize_source_media
 from ..media.upload_ingest import (
     materialize_stored_upload,
     persist_local_upload,
@@ -109,10 +128,18 @@ from ..media.upload_ingest import (
     upload_needs_remote_copy,
 )
 from ..media_storage import MediaStorage
-from ..source_range import SourceRange, cut_audio_range, private_link, shift_segment
+from ..source_range import (
+    SourceRange,
+    cut_audio_range,
+    private_link,
+    restored_segment,
+    segment_end_seconds,
+    shift_segment,
+)
 from ..media.mp4_fragments import fragmented_mp4_duration
 from ..media.ffmpeg import (
     cap_video_short_side,
+    clip_thumbnail_path,
     ffprobe_duration,
     ffprobe_video_size,
     output_offsets_for_ranges,
@@ -128,13 +155,17 @@ from ..media.render_ranges import (
     resolve_render_ranges,
     segment_bounds,
 )
-from ..media.timeline import get_words_for_keep_ranges
+from ..media.timeline import get_words_for_keep_ranges, parse_transcript_lines, prefetch_audio_peak_times
 from ..media.visual_suitability import (
     is_visually_static,
+    segment_static_analysis,
     segment_static_fraction,
     segment_shows_interruption_notice,
     still_picture_shows_face,
 )
+
+_DEFAULT_SEGMENT_STATIC_FRACTION = segment_static_fraction
+_DEFAULT_STILL_PICTURE_SHOWS_FACE = still_picture_shows_face
 from ..stream_source import (
     PROCESSING_OPERATION,
     StreamSourceError,
@@ -148,6 +179,8 @@ from ..stream_source import (
 logger = logging.getLogger(__name__)
 UPLOAD_URL_PREFIX = "upload://"
 OPENING_CONTEXT_SECONDS = 10.0
+# Published Twitch clips run up to 60 seconds. Allow for container padding.
+TWITCH_CLIP_MAX_SECONDS = 61.0
 # Probing an upload in storage happens inside the create-task request. Give up
 # well before the proxy in front of the API (60 s) so the caller gets an answer.
 UPLOAD_PROBE_TIMEOUT_SECONDS = 40
@@ -288,7 +321,7 @@ def _fx_timeline_hash(keep_ranges: List[tuple], output_offsets: Optional[List[fl
     return beats_timeline_hash(ranges, output_offsets, words)
 
 
-def _fx_clip_seconds(keep_ranges: List[tuple], output_offsets: Optional[List[float]]) -> float:
+def _clip_timeline_seconds(keep_ranges: List[tuple], output_offsets: Optional[List[float]]) -> float:
     """E duration of the stage-1 render before the probe clamp (AR-M13)."""
     if output_offsets is not None:
         return rendered_duration(keep_ranges, output_offsets)
@@ -372,7 +405,7 @@ def _resolve_fx(
 ) -> FxPlan:
     """``resolve`` with the generation inputs of FINAL §6.1.2.3 (cuts at junction centres, passage breaks, B-roll
     windows, the hook band, the built-in asset manifest). Pure apart from reading the committed manifest."""
-    duration = _fx_clip_seconds(keep_ranges, output_offsets)
+    duration = _clip_timeline_seconds(keep_ranges, output_offsets)
     cuts, breaks = fx_junctions(keep_ranges, output_offsets, group_output_starts)
     index = fx_assets.load_index()
     return resolve(
@@ -447,7 +480,7 @@ async def plan_clip_fx(
     words, timing = words_with_timing(raw_words, lines)
     language = (transcript or {}).get("language_code") if isinstance(transcript, dict) else None
     current_hash = _fx_timeline_hash(keep_ranges, output_offsets, words, time_map)
-    clip_seconds = _fx_clip_seconds(keep_ranges, output_offsets)
+    clip_seconds = _clip_timeline_seconds(keep_ranges, output_offsets)
     stored = stored or {}
     seed = plan_seed(task_id, clip_index)
 
@@ -495,7 +528,7 @@ async def plan_clip_fx(
     if beats is None and reuse_plan is None:
         if style.active:
             # Rule 5: the beat model, concurrently with B-roll planning.
-            beats, placements = await _gather_beats(
+            beats, placements = await asyncio.gather(
                 _llm_beats(words, clip_seconds, timing, language), broll or no_broll()
             )
             rule = "llm"
@@ -527,9 +560,21 @@ async def _ready(value):
     return value
 
 
-async def _gather_beats(beats_coro, broll_coro):
-    beats, placements = await asyncio.gather(beats_coro, broll_coro)
-    return beats, placements
+async def _prepare_fx_render(
+    planned: _FxPlanned,
+    job: FxJob,
+    scratch: Path,
+    beats_lock: Optional[asyncio.Lock] = None,
+) -> None:
+    """Checkpoint new beats and keep only reactions with a local file."""
+    if planned.rule == "llm" and planned.beats is not None and job.on_beats is not None:
+        # Batch clips share a checkpoint. A failed write only costs a model call on retry.
+        async with beats_lock or nullcontext():
+            try:
+                await job.on_beats(job.clip_index, planned.beats.model_dump(mode="json"))
+            except Exception as exc:
+                logger.warning("Could not checkpoint the beats of clip %d: %s", job.clip_index + 1, exc)
+    planned.plan, planned.reaction_files = await _attach_reaction_files(planned.plan, scratch)
 
 
 async def resolve_upload_for_edit(video_service, url: str) -> Path:
@@ -566,6 +611,52 @@ def _sync_plan_ranges(plan: Dict[str, Any], segments: List[Dict[str, Any]]) -> N
                 item for item in items
                 if not isinstance(item, dict) or all(plays(r) for r in item.get("ranges") or [])
             ]
+
+
+SCORE_KEYS = ("hook_score", "engagement_score", "value_score", "shareability_score")
+
+
+def stored_segment_scores(segment: Dict[str, Any]) -> Dict[str, Any]:
+    """Scores of a segment that was stored as JSON, in the shape clips are saved with.
+
+    A checkpoint keeps the model's answer, with the scores nested under ``virality``. The shared
+    analysis cache keeps the render payload, where the same scores are top-level keys. Both are
+    read here, so a clip made from a cached analysis keeps its score and hook type.
+    """
+    virality = segment.get("virality")
+    if hasattr(virality, "model_dump"):
+        virality = virality.model_dump()
+    if isinstance(virality, dict) and virality:
+        return {
+            "virality_score": virality.get("total_score", 0),
+            **{key: virality.get(key, 0) for key in SCORE_KEYS},
+            "hook_type": virality.get("hook_type"),
+        }
+    return {
+        "virality_score": segment.get("virality_score") or 0,
+        **{key: segment.get(key) or 0 for key in SCORE_KEYS},
+        "hook_type": segment.get("hook_type"),
+    }
+
+
+def cached_scores_were_lost(segments: List[Any]) -> bool:
+    """True for a cached analysis whose every moment carries a stored score of zero.
+
+    Until scores were read from both stored shapes, a run that started from the cache wrote the
+    analysis back with every score at zero. A moment the model picked never scores zero, and a
+    starter clip for a video without speech (``fallback``) has no score to lose.
+    """
+    stored = [segment for segment in segments if isinstance(segment, dict) and "virality_score" in segment]
+    if not stored or len(stored) != len(segments):
+        return False
+    return all(
+        not segment.get("virality_score") and not segment.get("hook_type") and not segment.get("virality")
+        for segment in stored
+    )
+
+
+# Clips per task whose edges the model reviews (one small call each).
+EDGE_REVIEW_MAX_CLIPS = 24
 
 
 class VideoService:
@@ -639,6 +730,89 @@ class VideoService:
         return sorted(words, key=lambda word: word["start"])
 
     @staticmethod
+    async def _review_segment_edges(
+        segments: List[Dict[str, Any]],
+        video_path: Path,
+        clip_length: str = "auto",
+    ) -> List[Dict[str, Any]]:
+        """Let the model check where each highlight opens and closes; store the edges it and the code agree on.
+
+        The labels are resolved to sentences first (``media.sentence_bounds``). The model then sees the
+        sentences around each edge and may move it a few sentences: to the question an opening answers, to
+        the line that names "he", to the answer or the payoff a closing stops short of. ``apply_edge_review``
+        accepts a move only onto a sentence edge, close by and inside the length range. The result is stored
+        as ``edge_seconds`` (first word start, last word end), which the render resolves exactly. Segments
+        that already carry them, or that have explicit ranges, are left alone. Any failure keeps the
+        rule-based edges.
+        """
+        from ..ai import review_clip_edges
+        from ..media.sentence_bounds import apply_edge_review, edge_review_request, resolve_units, unit_index_for
+
+        if not get_config().clip_edge_review:
+            return segments
+        index = unit_index_for(video_path)
+        if index is None:
+            return segments
+        bounds = clip_duration(clip_length)
+        requests: List[Dict[str, Any]] = []
+        resolved: Dict[int, tuple[int, int]] = {}
+        for number, segment in enumerate(segments, start=1):
+            if len(requests) >= EDGE_REVIEW_MAX_CLIPS:
+                break  # best-first list: the tail is reserve that rarely renders
+            if (segment.get("edge_seconds") or segment.get("source_ranges") or segment.get("keep_ranges")
+                    or segment.get("hook_type") == "fallback"):
+                continue
+            try:
+                start = parse_timestamp_to_seconds(str(segment.get("start_time") or ""))
+                end = parse_timestamp_to_seconds(str(segment.get("end_time") or ""))
+                units = resolve_units(index, float(start), float(end), float(bounds.maximum))
+            except Exception:
+                units = None
+            if units is None:
+                continue
+            resolved[number] = units
+            # What the clip is about: a leftover of the topic before, or a payoff that comes one line after
+            # the cut, can only be told against it.
+            requests.append(edge_review_request(
+                index, units[0], units[1], number,
+                title=str(segment.get("hook_title") or ""), about=str(segment.get("reasoning") or "")[:400]))
+        if not requests:
+            return segments
+        chosen = await review_clip_edges(requests)
+        moved = 0
+        for number, (first, last) in resolved.items():
+            segment = segments[number - 1]
+            opening_id, closing_id = chosen.get(number, (first, last))
+            new_first, new_last = apply_edge_review(
+                index, first, last, opening_id, closing_id, float(bounds.minimum), float(bounds.maximum))
+            if (opening_id, closing_id) != (new_first, new_last):
+                logger.info(
+                    "Edge review proposal for clip %s-%s not taken as given (asked %+d / %+d sentences, applied %+d / %+d)",
+                    segment.get("start_time"), segment.get("end_time"),
+                    opening_id - first, closing_id - last, new_first - first, new_last - last,
+                )
+            if (new_first, new_last) != (first, last):
+                moved += 1
+                logger.info(
+                    "Edge review moved clip %s-%s: opens %d sentence(s) %s, closes %d sentence(s) %s",
+                    segment.get("start_time"), segment.get("end_time"),
+                    abs(new_first - first), "earlier" if new_first < first else "later",
+                    abs(new_last - last), "later" if new_last > last else "earlier",
+                )
+                segment["start_time"] = seconds_to_mmss(math.floor(index.unit(new_first).start))
+                segment["end_time"] = seconds_to_mmss(math.floor(index.unit(new_last).end))
+                segment["text"] = index.text(new_first, new_last)
+                hook_start = segment.get("hook_start_time")
+                try:
+                    if hook_start and parse_timestamp_to_seconds(str(hook_start)) < index.unit(new_first).start:
+                        segment["hook_start_time"] = segment["hook_end_time"] = None
+                except Exception:
+                    segment["hook_start_time"] = segment["hook_end_time"] = None
+            segment["edge_seconds"] = [round(index.unit(new_first).start, 3), round(index.unit(new_last).end, 3)]
+        logger.info("Edge review: %d of %d clips moved", moved, len(resolved))
+        return segments
+
+    @staticmethod
     def _refine_segment_openings(
         segments: List[Dict[str, Any]],
         transcript_data: Optional[Dict[str, Any]],
@@ -651,6 +825,9 @@ class VideoService:
         list is re-sorted so the demoted clip no longer leads.
         """
         min_duration = clip_duration(clip_length).minimum
+        # "Mas...", "Pero...", "Dar..." lean on the line before as "But..." does.
+        language = (transcript_data or {}).get("language_code") if isinstance(transcript_data, dict) else None
+        language = language if isinstance(language, str) else None
         penalised = False
         for segment in segments:
             # Cached analyses were reviewed when first stored; a second pass
@@ -668,14 +845,14 @@ class VideoService:
             # Earlier words show where the opening sentence really starts.
             words = VideoService._segment_words(transcript_data, start - OPENING_CONTEXT_SECONDS, end)
             if words:
-                review = review_opening(words, start, end, min_duration)
+                review = review_opening(words, start, end, min_duration, language=language)
                 issue, should_penalise = review.issue, review.penalise
                 if review.start is not None and review.start <= start:
                     # The trim target is not after the stored start, so the
                     # opening stays as it is; rank it like an untrimmable one.
                     should_penalise = True
             else:
-                issue = opening_text_issue(str(segment.get("text") or ""))
+                issue = opening_text_issue(str(segment.get("text") or ""), language)
                 review = None
                 should_penalise = issue is not None
             if review is not None and review.start is not None and review.start > start:
@@ -726,34 +903,41 @@ class VideoService:
         return segments
 
     @staticmethod
-    def _drop_static_segments(
-        video_path: Path, segments: List[Dict[str, Any]]
-    ) -> List[Dict[str, Any]]:
-        """Leave out segments whose picture is one still frame (slate, card, black).
+    def _check_segment_visual_suitability(
+        video_path: Path, segment: Dict[str, Any]
+    ) -> tuple[Optional[float], bool, bool]:
+        """Return (static_fraction, is_static, has_notice) for one candidate segment."""
+        fraction: Optional[float] = None
+        notice = False
+        is_static = False
+        try:
+            start = parse_timestamp_to_seconds(str(segment.get("start_time") or ""))
+            end = parse_timestamp_to_seconds(str(segment.get("end_time") or ""))
+            # Planned (topic) segments are judged on what they play, not their labels.
+            planned = normalize_source_ranges(segment.get("source_ranges"))
+            ranges = local_ranges_for(video_path, planned or [(start, end)])
+            decoded_frames = None
+            if segment_static_fraction is _DEFAULT_SEGMENT_STATIC_FRACTION:
+                from concurrent.futures import ThreadPoolExecutor
 
-        Selection only reads the transcript, so a strong passage spoken over a
-        "footage unavailable" card would otherwise lead the results. When every
-        segment is static (an audio podcast with cover art), all are kept.
-        """
-        notices = [False] * len(segments)
-        fractions: List[Optional[float]] = []
-        static: List[bool] = []
-        for segment, notice in zip(segments, notices):
-            fraction: Optional[float] = None
-            is_static = False
-            try:
-                start = parse_timestamp_to_seconds(str(segment.get("start_time") or ""))
-                end = parse_timestamp_to_seconds(str(segment.get("end_time") or ""))
-                # Planned (topic) segments are judged on what they play, not their labels.
-                planned = normalize_source_ranges(segment.get("source_ranges"))
-                ranges = local_ranges_for(video_path, planned or [(start, end)])
+                with ThreadPoolExecutor(max_workers=2) as sub_pool:
+                    static_fut = sub_pool.submit(segment_static_analysis, video_path, ranges)
+                    notice_fut = sub_pool.submit(segment_shows_interruption_notice, video_path, ranges)
+                    fraction, decoded_frames = static_fut.result()
+                    notice = notice_fut.result()
+            else:
                 fraction = segment_static_fraction(video_path, ranges)
                 notice = segment_shows_interruption_notice(video_path, ranges)
-                notices[len(static)] = notice
-                is_static = is_visually_static(fraction) or notice
-                # A presenter in front of a fixed backdrop barely moves either;
-                # only a held picture without a face is a card or placeholder.
-                if is_static and still_picture_shows_face(video_path, ranges):
+            is_static = is_visually_static(fraction) or notice
+            # A presenter in front of a fixed backdrop barely moves either;
+            # only a held picture without a face is a card or placeholder.
+            if is_static:
+                has_face = (
+                    still_picture_shows_face(video_path, ranges, frames=decoded_frames)
+                    if (decoded_frames is not None and still_picture_shows_face is _DEFAULT_STILL_PICTURE_SHOWS_FACE)
+                    else still_picture_shows_face(video_path, ranges)
+                )
+                if has_face:
                     logger.info(
                         "Segment %s-%s holds one picture for %.0f%% but shows a face; keeping it",
                         segment.get("start_time"),
@@ -761,27 +945,100 @@ class VideoService:
                         (fraction or 0.0) * 100,
                     )
                     is_static = False
-            except Exception as exc:
-                logger.warning(
-                    "Visual check unavailable for segment %s-%s: %s",
-                    segment.get("start_time"),
-                    segment.get("end_time"),
-                    exc,
-                )
-                is_static = False
-            fractions.append(fraction)
-            static.append(is_static)
+        except Exception as exc:
+            logger.warning(
+                "Visual check unavailable for segment %s-%s: %s",
+                segment.get("start_time"),
+                segment.get("end_time"),
+                exc,
+            )
+            is_static = False
+        return fraction, is_static, notice
 
-        if not any(static):
+    @staticmethod
+    def _drop_static_segments(
+        video_path: Path,
+        segments: List[Dict[str, Any]],
+        *,
+        allow_all_static: bool = True,
+        status_out: Optional[Dict[str, Any]] = None,
+        max_keep: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
+        """Leave out segments whose picture is one still frame (slate, card, black).
+
+        Selection only reads the transcript, so a strong passage spoken over a
+        "footage unavailable" card would otherwise lead the results. When every
+        segment is static (an audio podcast with cover art), all are kept.
+        When ``max_keep`` is provided, evaluates rank-ordered batches in parallel
+        and stops as soon as ``max_keep`` usable segments are confirmed.
+        """
+        if not segments:
+            if status_out is not None:
+                status_out["any_notice"] = False
             return segments
-        if all(static) and not any(notices):
+
+        from concurrent.futures import ThreadPoolExecutor
+
+        parallel = (
+            len(segments) > 1
+            and segment_static_fraction is _DEFAULT_SEGMENT_STATIC_FRACTION
+        )
+        max_workers = min(8, max(2, os.cpu_count() or 4))
+
+        def _eval_batch(batch: List[Dict[str, Any]]) -> List[tuple[Optional[float], bool, bool]]:
+            if parallel and len(batch) > 1:
+                with ThreadPoolExecutor(max_workers=min(max_workers, len(batch))) as pool:
+                    return list(
+                        pool.map(
+                            lambda seg: VideoService._check_segment_visual_suitability(video_path, seg),
+                            batch,
+                        )
+                    )
+            return [
+                VideoService._check_segment_visual_suitability(video_path, seg)
+                for seg in batch
+            ]
+
+        evaluated_segments: List[Dict[str, Any]] = []
+        fractions: List[Optional[float]] = []
+        static: List[bool] = []
+        notices: List[bool] = []
+
+        if max_keep is not None and max_keep > 0 and max_keep < len(segments):
+            cursor = 0
+            kept_count = 0
+            while cursor < len(segments) and kept_count < max_keep:
+                needed = max_keep - kept_count
+                batch = segments[cursor : cursor + needed]
+                cursor += len(batch)
+                results = _eval_batch(batch)
+                for seg, (fraction, is_static, notice) in zip(batch, results):
+                    evaluated_segments.append(seg)
+                    fractions.append(fraction)
+                    static.append(is_static)
+                    notices.append(notice)
+                    if not is_static:
+                        kept_count += 1
+        else:
+            results = _eval_batch(segments)
+            for seg, (fraction, is_static, notice) in zip(segments, results):
+                evaluated_segments.append(seg)
+                fractions.append(fraction)
+                static.append(is_static)
+                notices.append(notice)
+
+        if status_out is not None:
+            status_out["any_notice"] = any(notices)
+        if not any(static):
+            return evaluated_segments if max_keep is not None else segments
+        if allow_all_static and all(static) and not any(notices):
             logger.warning(
                 "Every selected segment shows a still picture; keeping them all "
                 "because the whole source looks static"
             )
             return segments
         kept = []
-        for segment, fraction, is_static in zip(segments, fractions, static):
+        for segment, fraction, is_static in zip(evaluated_segments, fractions, static):
             if is_static:
                 logger.warning(
                     "Dropping segment %s-%s: one still picture covers %.0f%% of it "
@@ -811,16 +1068,36 @@ class VideoService:
     @staticmethod
     def _log_static_parts(video_path: Path, segments: List[Dict[str, Any]]) -> None:
         """Warn about series parts that hold a still picture; parts are never dropped."""
-        for segment in segments:
+        if not segments:
+            return
+
+        def _check(segment: Dict[str, Any]) -> tuple[Optional[bool], Optional[Exception]]:
             try:
-                if VideoService._picture_is_static(video_path, segment.get("source_ranges") or []):
-                    logger.warning(
-                        "Part %s holds one still picture for most of its length; keeping it",
-                        segment.get("part_number"),
-                    )
+                return (
+                    bool(VideoService._picture_is_static(video_path, segment.get("source_ranges") or [])),
+                    None,
+                )
             except Exception as exc:
+                return None, exc
+
+        if len(segments) > 1:
+            from concurrent.futures import ThreadPoolExecutor
+
+            workers = min(8, max(2, os.cpu_count() or 4), len(segments))
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                outcomes = list(pool.map(_check, segments))
+        else:
+            outcomes = [_check(segments[0])]
+
+        for segment, (is_static, exc) in zip(segments, outcomes):
+            if exc is not None:
                 logger.warning(
                     "Visual check unavailable for part %s: %s", segment.get("part_number"), exc
+                )
+            elif is_static:
+                logger.warning(
+                    "Part %s holds one still picture for most of its length; keeping it",
+                    segment.get("part_number"),
                 )
 
     @staticmethod
@@ -961,7 +1238,14 @@ class VideoService:
         cached = WorkflowResult.from_cache_json(
             cached_analysis_json, workflow_spec.workflow, units_fingerprint
         )
-        if cached is not None:
+        # Replan translated titles together with their copies in the plan and part metadata.
+        if cached is not None and not any(
+            title_script_mismatch(
+                (segment.get("workflow_meta") or {}).get("title") or segment.get("hook_title") or "",
+                segment.get("text") or "",
+            )
+            for segment in cached.segments
+        ):
             logger.info("Reusing the cached %s plan", workflow_spec.workflow)
             return cached
 
@@ -1003,8 +1287,13 @@ class VideoService:
         video_duration: Optional[float],
         transcript: str,
         target_duration: int,
+        action_span: Optional[tuple[float, float]] = None,
     ) -> Dict[str, Any]:
-        """Create a bounded starter clip when AI analysis selects no segments."""
+        """Create a bounded starter clip when AI analysis selects no segments.
+
+        ``action_span`` is the stretch of sustained action found in a video without speech
+        (``_locate_fallback_action``); without one the clip comes from the opening of the video.
+        """
         fallback_duration = max(1.0, float(target_duration or 30))
         if video_duration and video_duration > 0:
             # Never past the source's end: a 24.6s video plays 0-24.6s, not 0-25s.
@@ -1014,21 +1303,30 @@ class VideoService:
         scan_duration = max(fallback_duration, FALLBACK_SCAN_SECONDS)
         if video_duration and video_duration > 0:
             scan_duration = min(scan_duration, float(video_duration))
+        scan_start = 0.0
+        located = action_span is not None and action_span[1] - action_span[0] >= fallback_duration
+        if located:
+            scan_start, scan_duration = float(action_span[0]), float(action_span[1] - action_span[0])
 
         transcript_preview = " ".join((transcript or "").split())
         if len(transcript_preview) > 240:
             transcript_preview = f"{transcript_preview[:237]}..."
 
         return {
-            "start_time": "00:00",
-            # MM:SS rounds, so the label floors to stay inside the source and
+            # MM:SS rounds, so the labels floor to stay inside the source and
             # the render plays the exact range.
-            "end_time": seconds_to_mmss(math.floor(scan_duration)),
-            "source_ranges": [[0.0, scan_duration]],
+            "start_time": seconds_to_mmss(math.floor(scan_start)),
+            "end_time": seconds_to_mmss(math.floor(scan_start + scan_duration)),
+            "source_ranges": [[scan_start, scan_start + scan_duration]],
             "fallback_seconds": fallback_duration,
+            # A stored fallback without this mark comes from the opening, and the source is searched when
+            # it is read back: it may have been stored before sources were searched at all.
+            **({"fallback_kind": "action"} if located else {}),
             "text": transcript_preview,
             "relevance_score": 0.25,
             "reasoning": (
+                "This video has little speech to select from, so SupoClip picked its busiest stretch of action."
+                if located else
                 "AI analysis did not identify a strong standalone segment, "
                 "so SupoClip generated the first available portion of the video."
             ),
@@ -1040,6 +1338,34 @@ class VideoService:
             "hook_type": "fallback",
             "hook_title": None,
         }
+
+    @staticmethod
+    async def _locate_fallback_action(
+        media_path: Path,
+        video_duration: Optional[float],
+        target_duration: float,
+        transcript_data: Optional[Dict[str, Any]],
+    ) -> Optional[tuple[float, float]]:
+        """Where a video without speech has its action, to make the fallback clip from; None for its opening.
+
+        ``media_path`` is whatever was analysed: the full video, or its sound alone when the picture is
+        fetched afterwards (media/fallback_window.py). Never fails the task: the opening stands.
+        """
+        try:
+            return await run_in_thread(
+                fallback_span, media_path, video_duration, max(1.0, float(target_duration or 30)), transcript_data,
+            )
+        except Exception:
+            logger.exception("Action search failed; the fallback clip comes from the opening")
+            return None
+
+    @staticmethod
+    def _fallback_from_opening(segments: List[Dict[str, Any]]) -> bool:
+        """True for a stored selection that is only a fallback taken from the opening of the video."""
+        return bool(segments) and all(
+            segment.get("hook_type") == "fallback" and segment.get("fallback_kind") != "action"
+            for segment in segments
+        )
 
     @staticmethod
     def resolve_local_video_path(url: str) -> Path:
@@ -1199,6 +1525,35 @@ class VideoService:
         return prepared if isinstance(prepared, Path) else path
 
     @staticmethod
+    async def _prepare_source_for_pipeline(path: Path) -> Path:
+        """Ensure upload durability while deferring 4K/120fps/HDR normalization to per-clip render.
+
+        Full-file transcoding of a 4K/60 or 4K/HDR upload takes minutes before a
+        single clip starts, whereas ``render_reframed_clip_ffmpeg`` already scales
+        each clip to 1080p, caps FPS at 60, and applies Hable BT.709 tone-mapping
+        in one pass. Rare anamorphic sources exceeding 1080p still normalize upfront
+        so layout geometry stays square-pixel accurate.
+        """
+        if (
+            VideoService.prepare_source is not _DEFAULT_PREPARE_SOURCE
+            or normalize_source_media is not _DEFAULT_NORMALIZE_SOURCE_MEDIA
+        ):
+            return await VideoService.prepare_source(path)
+        from ..media.upload_ingest import ensure_local_upload_durable
+
+        target = Path(path)
+        await ensure_local_upload_durable(target)
+        geometry = await run_in_thread(probe_video_geometry, target)
+        if (
+            geometry is not None
+            and geometry.anamorphic
+            and exceeds_output_limits(geometry.display_width, geometry.display_height, geometry.fps)
+        ):
+            prepared = await run_in_thread(normalize_source_media, target)
+            return prepared if isinstance(prepared, Path) else target
+        return target
+
+    @staticmethod
     async def get_video_title(url: str) -> str:
         """
         Get video title asynchronously.
@@ -1219,7 +1574,7 @@ class VideoService:
     ) -> str:
         """
         Generate transcript from video using the configured provider
-        (assemblyai, whisper, or youtube_captions).
+        (assemblyai, soniox, whisper, or youtube_captions).
         Runs in thread pool to avoid blocking.
         """
         logger.info(f"Generating transcript for: {video_path}")
@@ -1243,12 +1598,17 @@ class VideoService:
         performance_context: Optional[str] = None,
         clip_length: str = "auto",
         instructions: Optional[str] = None,
+        *,
+        source_duration: Optional[float] = None,
+        spoken_words: Optional[List[Dict[str, Any]]] = None,
     ) -> Any:
         """
         Analyze transcript with AI to find relevant segments.
         This is already async, no need to wrap.
         ``instructions`` (the user's steering text) reaches the prompt only
         when set, so the call without them is unchanged.
+        ``spoken_words`` are the transcript's timed words, which show the
+        analysis where the speech is.
         """
         logger.info("Starting AI analysis of transcript")
         relevant_parts = await get_most_relevant_parts_by_transcript(
@@ -1257,7 +1617,9 @@ class VideoService:
             performance_context=performance_context,
             clip_length=clip_length,
             include_reserve=True,
+            source_duration=source_duration,
             **({"instructions": instructions} if instructions else {}),
+            **({"spoken_words": spoken_words} if spoken_words else {}),
         )
         logger.info(
             f"AI analysis complete: {len(relevant_parts.most_relevant_segments)} segments found"
@@ -1284,11 +1646,7 @@ class VideoService:
             transcript = await run_in_thread(load_cached_transcript_data, video_path)
             words = get_words_for_keep_ranges(transcript, keep_ranges, output_offsets) if transcript else []
             # The renderer crossfades between kept ranges, which shortens the clip.
-            clip_seconds = (
-                rendered_duration(keep_ranges, output_offsets)
-                if output_offsets is not None
-                else rendered_ranges_duration(keep_ranges)
-            )
+            clip_seconds = _clip_timeline_seconds(keep_ranges, output_offsets)
             orientation = "portrait"
             target_short_side = 1080
             if output_format == "original":
@@ -1336,35 +1694,6 @@ class VideoService:
         stores the ready plan in ``segment["edit_fx"]``. The synchronous batch
         renderer only consumes it.
         """
-        if fx_jobs:
-            with tempfile.TemporaryDirectory(prefix="supoclip_fx_") as fx_scratch:
-                return await VideoService._create_video_clips(
-                    video_path, segments, font_family, font_size, font_color, caption_template, output_format,
-                    add_subtitles, cleanup_settings, max_short_side, max_clip_seconds, include_broll,
-                    fx_jobs, Path(fx_scratch),
-                )
-        return await VideoService._create_video_clips(
-            video_path, segments, font_family, font_size, font_color, caption_template, output_format,
-            add_subtitles, cleanup_settings, max_short_side, max_clip_seconds, include_broll, None, None,
-        )
-
-    @staticmethod
-    async def _create_video_clips(
-        video_path: Path,
-        segments: List[Dict[str, Any]],
-        font_family: Optional[str],
-        font_size: Optional[int],
-        font_color: Optional[str],
-        caption_template: str,
-        output_format: str,
-        add_subtitles: bool,
-        cleanup_settings: Optional[Dict[str, Any]],
-        max_short_side: Optional[int],
-        max_clip_seconds: float,
-        include_broll: bool,
-        fx_jobs: Optional[Dict[int, FxJob]],
-        fx_scratch: Optional[Path],
-    ) -> List[Dict[str, Any]]:
         logger.info(f"Creating {len(segments)} video clips subtitles={add_subtitles}")
         clips_output_dir = Path(get_config().temp_dir) / "clips"
         clips_output_dir.mkdir(parents=True, exist_ok=True)
@@ -1404,37 +1733,45 @@ class VideoService:
         else:
             segments = [{**segment, "broll": [], "broll_overlays": []} for segment in segments]
 
-        if fx_jobs:
-            segments = await VideoService._plan_segments_fx(
-                video_path, segments, fx_jobs, caption_template, cleanup_settings, max_clip_seconds, fx_scratch,
-            )
+        with ExitStack() as resources:
+            extra_batch_kwargs: Dict[str, Any] = {}
+            if fx_jobs:
+                scratch = resources.enter_context(tempfile.TemporaryDirectory(prefix="supoclip_fx_"))
+                segments = await VideoService._plan_segments_fx(
+                    video_path, segments, fx_jobs, caption_template, cleanup_settings, max_clip_seconds, Path(scratch),
+                )
 
-        clips_info = await run_in_thread(
-            create_clips_with_transitions,
-            video_path,
-            segments,
-            clips_output_dir,
-            font_family,
-            font_size,
-            font_color,
-            caption_template,
-            output_format,
-            add_subtitles,
-            cleanup_settings,
-            max_clip_seconds=max_clip_seconds,
-            **({"fx_enabled": True} if fx_jobs else {}),
-        )
+                extra_batch_kwargs["fx_enabled"] = True
+            if max_short_side and "max_short_side" in inspect.signature(create_clips_with_transitions).parameters:
+                extra_batch_kwargs["max_short_side"] = max_short_side
+
+            clips_info = await run_in_thread(
+                create_clips_with_transitions,
+                video_path,
+                segments,
+                clips_output_dir,
+                font_family,
+                font_size,
+                font_color,
+                caption_template,
+                output_format,
+                add_subtitles,
+                cleanup_settings,
+                max_clip_seconds=max_clip_seconds,
+                **extra_batch_kwargs,
+            )
 
         if max_short_side:
             for clip_info in clips_info:
                 try:
-                    await run_in_thread(cap_video_short_side, Path(clip_info["path"]), max_short_side)
-                    # The re-encode can shift the length by a frame.
-                    clip_info["duration"] = await run_in_thread(
-                        rendered_clip_duration,
-                        Path(clip_info["path"]),
-                        clip_info.get("keep_ranges") or [],
-                    )
+                    changed = await run_in_thread(cap_video_short_side, Path(clip_info["path"]), max_short_side)
+                    if changed:
+                        # The re-encode can shift the length by a frame.
+                        clip_info["duration"] = await run_in_thread(
+                            rendered_clip_duration,
+                            Path(clip_info["path"]),
+                            clip_info.get("keep_ranges") or [],
+                        )
                 except Exception as e:
                     logger.warning(f"Keeping full-size clip {clip_info.get('filename')}: {e}")
 
@@ -1449,7 +1786,7 @@ class VideoService:
         caption_template: str,
         cleanup_settings: Optional[Dict[str, Any]],
         max_clip_seconds: float,
-        fx_scratch: Optional[Path],
+        fx_scratch: Path,
     ) -> List[Dict[str, Any]]:
         """Resolve each segment's effects before the batch render (§6.1.3, §13.1).
 
@@ -1458,9 +1795,14 @@ class VideoService:
         ``fx_words``, downloaded reactions to ``fx_reaction_files``, and ``edit_style`` (the current style). A
         segment whose job is missing or not FX-active renders legacy (rule 1) with its FX keys removed.
         """
-        planned_segments: List[Dict[str, Any]] = []
-        for index, segment in enumerate(segments):
-            segment = dict(segment)
+        # Plan independent clips concurrently so LLM beat generation, face tracking
+        # and reaction fetches overlap across the batch while keeping output order.
+        fx_concurrency = max(1, min(8, len(segments)))
+        gate = asyncio.Semaphore(fx_concurrency)
+        beats_lock = asyncio.Lock()
+
+        async def _plan_one(index: int, raw_segment: Dict[str, Any]) -> Dict[str, Any]:
+            segment = dict(raw_segment)
             job = fx_jobs.get(index)
             stored = {key: segment.pop(key, None) for key in ("edit_fx", "edit_beats", "edit_style", "face_track")}
             segment.pop("edit_fx_warp", None)
@@ -1468,52 +1810,49 @@ class VideoService:
                 segment.pop(key, None)
             if job is None or not fx_active(job.style, caption_template):
                 # Rule 1: off + legacy template is checked first, so FX → legacy never resolves.
-                planned_segments.append(segment)
-                continue
-            try:
-                resolved = await run_in_thread(
-                    resolve_render_ranges,
-                    video_path,
-                    segment,
-                    cleanup_settings,
-                    float(segment.get("max_seconds") or max_clip_seconds),
-                )
-                planned, _ = await plan_clip_fx(
-                    video_path=video_path,
-                    keep_ranges=resolved.keep_ranges,
-                    output_offsets=resolved.output_offsets,
-                    group_output_starts=resolved.group_output_starts,
-                    style=job.style,
-                    template=caption_template,
-                    task_id=job.task_id,
-                    clip_index=job.clip_index,
-                    hook_title=burned_hook_title(segment),
-                    max_clip_seconds=float(segment.get("max_seconds") or max_clip_seconds),
-                    # Placements are already planned above; their windows keep cues off the cutaways.
-                    broll=_ready(list(segment.get("broll") or [])),
-                    stored=stored,
-                    cached_beats=job.cached_beats,
-                    recompute_cleanup=bool(segment.pop("fx_cleanup_recomputed", False)),
-                )
-                if planned.rule == "llm" and planned.beats is not None and job.on_beats is not None:
-                    try:
-                        await job.on_beats(job.clip_index, planned.beats.model_dump(mode="json"))
-                    except Exception as exc:  # noqa: BLE001
-                        logger.warning("Could not checkpoint the beats of clip %d: %s", index + 1, exc)
-                plan, files = await _attach_reaction_files(planned.plan, fx_scratch or Path(get_config().temp_dir))
-            except Exception as exc:  # noqa: BLE001 - decorative layers never cost the clip (§0.4.7)
-                logger.warning("fx_planning_failed clip=%d (%s); rendering without effects", index + 1, exc)
-                planned_segments.append(segment)
-                continue
-            segment["edit_fx"] = plan.model_dump(mode="json")
+                return segment
+            async with gate:
+                try:
+                    resolved = await run_in_thread(
+                        resolve_render_ranges,
+                        video_path,
+                        segment,
+                        cleanup_settings,
+                        float(segment.get("max_seconds") or max_clip_seconds),
+                    )
+                    planned, _ = await plan_clip_fx(
+                        video_path=video_path,
+                        keep_ranges=resolved.keep_ranges,
+                        output_offsets=resolved.output_offsets,
+                        group_output_starts=resolved.group_output_starts,
+                        style=job.style,
+                        template=caption_template,
+                        task_id=job.task_id,
+                        clip_index=job.clip_index,
+                        hook_title=burned_hook_title(segment),
+                        max_clip_seconds=float(segment.get("max_seconds") or max_clip_seconds),
+                        # Placements are already planned above; their windows keep cues off the cutaways.
+                        broll=_ready(list(segment.get("broll") or [])),
+                        stored=stored,
+                        cached_beats=job.cached_beats,
+                        recompute_cleanup=bool(segment.pop("fx_cleanup_recomputed", False)),
+                    )
+                    await _prepare_fx_render(planned, job, fx_scratch, beats_lock)
+                except Exception as exc:  # noqa: BLE001 - decorative layers never cost the clip (§0.4.7)
+                    logger.warning("fx_planning_failed clip=%d (%s); rendering without effects", index + 1, exc)
+                    return segment
+            segment["edit_fx"] = planned.plan.model_dump(mode="json")
             segment["edit_beats"] = planned.beats.model_dump(mode="json") if planned.beats is not None else None
             segment["edit_style"] = job.style.to_json()
             segment["fx_words"] = planned.words
-            segment["fx_reaction_files"] = {cue_id: str(path) for cue_id, path in files.items()}
+            segment["fx_reaction_files"] = {cue_id: str(path) for cue_id, path in planned.reaction_files.items()}
             if planned.face_track:
                 segment["face_track"] = planned.face_track
-            planned_segments.append(segment)
-        return planned_segments
+            return segment
+
+        if len(segments) <= 1:
+            return [await _plan_one(0, segments[0])] if segments else []
+        return list(await asyncio.gather(*(_plan_one(i, seg) for i, seg in enumerate(segments))))
 
     @staticmethod
     async def create_single_clip(
@@ -1545,39 +1884,6 @@ class VideoService:
         the effects here, renders them through the fx chain, and records the FX
         sidecar keys; the returned ``clip_info`` then carries ``fx_meta``.
         """
-        if fx is not None:
-            with tempfile.TemporaryDirectory(prefix="supoclip_fx_") as fx_scratch:
-                return await VideoService._create_single_clip(
-                    video_path, segment, clip_index, output_dir, font_family, font_size, font_color,
-                    caption_template, output_format, add_subtitles, cleanup_settings, max_short_side,
-                    max_clip_seconds, include_broll, broll_session, fx, Path(fx_scratch),
-                )
-        return await VideoService._create_single_clip(
-            video_path, segment, clip_index, output_dir, font_family, font_size, font_color,
-            caption_template, output_format, add_subtitles, cleanup_settings, max_short_side,
-            max_clip_seconds, include_broll, broll_session, None, None,
-        )
-
-    @staticmethod
-    async def _create_single_clip(
-        video_path: Path,
-        segment: Dict[str, Any],
-        clip_index: int,
-        output_dir: Path,
-        font_family: Optional[str],
-        font_size: Optional[int],
-        font_color: Optional[str],
-        caption_template: str,
-        output_format: str,
-        add_subtitles: bool,
-        cleanup_settings: Optional[Dict[str, Any]],
-        max_short_side: Optional[int],
-        max_clip_seconds: float,
-        include_broll: bool,
-        broll_session: Optional[BRollSession],
-        fx: Optional[FxJob],
-        fx_scratch: Optional[Path],
-    ) -> Optional[Dict[str, Any]]:
         try:
             start_seconds, end_seconds = segment_bounds(segment)
             duration = end_seconds - start_seconds
@@ -1588,102 +1894,102 @@ class VideoService:
                 )
                 return None
 
-            unique_suffix = uuid.uuid4().hex[:12]
-            clip_filename = (
-                f"clip_{clip_index + 1}_"
-                f"{segment['start_time'].replace(':', '')}-"
-                f"{segment['end_time'].replace(':', '')}_"
-                f"{unique_suffix}.mp4"
-            )
-            clip_path = output_dir / clip_filename
-            resolved = resolve_render_ranges(
-                video_path, segment, cleanup_settings, max_clip_seconds
+            clip_path = clip_output_path(output_dir, clip_index, segment)
+            # Sentence edges can run ffmpeg and the local speech recogniser (media.edge_listen), which
+            # waits on a lock shared with every other render: on the event loop that froze the whole
+            # worker (polling, heartbeats, progress) for minutes.
+            resolved = await run_in_thread(
+                resolve_render_ranges, video_path, segment, cleanup_settings, max_clip_seconds
             )
             keep_ranges = resolved.keep_ranges
             output_offsets = resolved.output_offsets
-            clip_text = resolved.text
             start_seconds, end_seconds = resolved.bounds
 
-            broll_placements: List[Dict[str, Any]] = []
-            planned_fx: Optional[_FxPlanned] = None
-            if fx is not None:
-                # B-roll planning runs as its own task, so a failed FX plan still gets its placements once.
-                broll_task = asyncio.ensure_future(VideoService.plan_broll(
-                    video_path, keep_ranges, output_format, max_short_side, broll_session,
-                    **({"output_offsets": output_offsets} if output_offsets is not None else {}),
-                )) if include_broll else None
-                try:
-                    planned_fx, broll_placements = await plan_clip_fx(
-                        video_path=video_path,
-                        keep_ranges=keep_ranges,
-                        output_offsets=output_offsets,
-                        group_output_starts=resolved.group_output_starts,
-                        style=fx.style,
-                        template=caption_template,
-                        task_id=fx.task_id,
-                        clip_index=fx.clip_index,
-                        hook_title=burned_hook_title(segment),
-                        max_clip_seconds=max_clip_seconds,
-                        broll=broll_task,
-                        cached_beats=fx.cached_beats,
+            with ExitStack() as resources:
+                broll_placements: List[Dict[str, Any]] = []
+                planned_fx: Optional[_FxPlanned] = None
+                if fx is not None:
+                    scratch = resources.enter_context(tempfile.TemporaryDirectory(prefix="supoclip_fx_"))
+                    # B-roll planning runs as its own task, so a failed FX plan still gets its placements once.
+                    broll_task = asyncio.ensure_future(VideoService.plan_broll(
+                        video_path, keep_ranges, output_format, max_short_side, broll_session,
+                        **({"output_offsets": output_offsets} if output_offsets is not None else {}),
+                    )) if include_broll else None
+                    try:
+                        planned_fx, broll_placements = await plan_clip_fx(
+                            video_path=video_path,
+                            keep_ranges=keep_ranges,
+                            output_offsets=output_offsets,
+                            group_output_starts=resolved.group_output_starts,
+                            style=fx.style,
+                            template=caption_template,
+                            task_id=fx.task_id,
+                            clip_index=fx.clip_index,
+                            hook_title=burned_hook_title(segment),
+                            max_clip_seconds=max_clip_seconds,
+                            broll=broll_task,
+                            cached_beats=fx.cached_beats,
+                        )
+                        await _prepare_fx_render(planned_fx, fx, Path(scratch))
+                    except Exception as exc:  # noqa: BLE001 - decorative layers never cost the clip (§0.4.7)
+                        logger.warning("fx_planning_failed clip=%d (%s); rendering without effects", clip_index + 1, exc)
+                        planned_fx = None
+                        broll_placements = []
+                        if broll_task is not None:
+                            try:
+                                broll_placements = await broll_task
+                            except Exception as broll_exc:  # noqa: BLE001
+                                logger.warning("B-roll planning failed for clip %d: %s", clip_index + 1, broll_exc)
+                elif include_broll:
+                    broll_placements = await VideoService.plan_broll(
+                        video_path, keep_ranges, output_format, max_short_side, broll_session,
+                        **({"output_offsets": output_offsets} if output_offsets is not None else {}),
                     )
-                    if planned_fx.rule == "llm" and planned_fx.beats is not None and fx.on_beats is not None:
-                        try:
-                            await fx.on_beats(fx.clip_index, planned_fx.beats.model_dump(mode="json"))
-                        except Exception as exc:  # noqa: BLE001 - the checkpoint only saves a model call on retry
-                            logger.warning("Could not checkpoint the beats of clip %d: %s", clip_index + 1, exc)
-                    plan, reaction_files = await _attach_reaction_files(planned_fx.plan, fx_scratch)
-                    planned_fx.plan = plan
-                    planned_fx.reaction_files = reaction_files
-                except Exception as exc:  # noqa: BLE001 - decorative layers never cost the clip (§0.4.7)
-                    logger.warning("fx_planning_failed clip=%d (%s); rendering without effects", clip_index + 1, exc)
-                    planned_fx = None
-                    broll_placements = []
-                    if broll_task is not None:
-                        try:
-                            broll_placements = await broll_task
-                        except Exception as broll_exc:  # noqa: BLE001
-                            logger.warning("B-roll planning failed for clip %d: %s", clip_index + 1, broll_exc)
-            elif include_broll:
-                broll_placements = await VideoService.plan_broll(
-                    video_path, keep_ranges, output_format, max_short_side, broll_session,
-                    **({"output_offsets": output_offsets} if output_offsets is not None else {}),
-                )
-            broll_overlays = await broll_overlays_for(broll_placements)
-            render_report: Dict[str, Any] = {}
-            point_labels = point_labels_for(segment.get("workflow_meta"), resolved.group_output_starts)
+                broll_overlays = await broll_overlays_for(broll_placements)
+                render_report: Dict[str, Any] = {}
+                point_labels = point_labels_for(segment.get("workflow_meta"), resolved.group_output_starts)
 
-            success = await run_in_thread(
-                create_optimized_clip,
-                video_path,
-                start_seconds,
-                end_seconds,
-                clip_path,
-                add_subtitles,
-                font_family,
-                font_size,
-                font_color,
-                caption_template,
-                output_format,
-                keep_ranges,
-                burned_hook_title(segment),
-                extend_to_sentence=False,
-                layout_report=render_report,
-                broll_overlays=broll_overlays,
-                **({"output_offsets": output_offsets} if output_offsets is not None else {}),
-                **({"point_labels": point_labels} if point_labels else {}),
-                **({"fx": FxRenderInput(
-                    plan=planned_fx.plan,
-                    words=planned_fx.words,
-                    reaction_files=planned_fx.reaction_files,
-                )} if planned_fx is not None else {}),
-            )
+                try:
+                    success = await run_in_thread(
+                        create_optimized_clip,
+                        video_path,
+                        start_seconds,
+                        end_seconds,
+                        clip_path,
+                        add_subtitles,
+                        font_family,
+                        font_size,
+                        font_color,
+                        caption_template,
+                        output_format,
+                        keep_ranges,
+                        burned_hook_title(segment),
+                        extend_to_sentence=False,
+                        layout_report=render_report,
+                        broll_overlays=broll_overlays,
+                        **({"output_offsets": output_offsets} if output_offsets is not None else {}),
+                        **({"point_labels": point_labels} if point_labels else {}),
+                        **({"fx": FxRenderInput(
+                            plan=planned_fx.plan,
+                            words=planned_fx.words,
+                            reaction_files=planned_fx.reaction_files,
+                        )} if planned_fx is not None else {}),
+                        **({"max_short_side": max_short_side} if max_short_side else {}),
+                    )
+                except asyncio.CancelledError:
+                    # run_in_thread waits for the worker thread to finish before
+                    # propagating cancellation, so clean up any file it wrote.
+                    try:
+                        clip_path.unlink(missing_ok=True)
+                        clip_path.with_suffix(".source_map.json").unlink(missing_ok=True)
+                        clip_thumbnail_path(clip_path).unlink(missing_ok=True)
+                    except OSError:
+                        logger.warning("Could not remove cancelled clip %s", clip_path)
+                    raise
 
             if not success:
                 logger.error(f"Failed to create clip {clip_index + 1}")
                 return None
-            if not render_report.get("broll_applied"):
-                broll_placements = []
 
             if max_short_side:
                 try:
@@ -1692,14 +1998,7 @@ class VideoService:
                     # A higher-resolution clip beats losing the clip entirely.
                     logger.warning(f"Keeping full-size clip {clip_index + 1}: {e}")
 
-            from ..media.ffmpeg import output_offsets_for_ranges
-            save_clip_source_ranges(
-                clip_path, keep_ranges, output_offsets or output_offsets_for_ranges(keep_ranges)
-            )
-            save_clip_broll(clip_path, broll_placements)
-            if render_report.get("caption_y") is not None:
-                from ..clip_source_map import save_clip_caption_settings
-                save_clip_caption_settings(clip_path, {"position_y": render_report["caption_y"], "position_is_center": True})
+            save_render_timeline(clip_path, resolved, render_report, broll_placements)
             fx_meta = None
             if planned_fx is not None:
                 # After the 720p cap (§0.4.3): the sidecar records the render, not the resolution.
@@ -1710,56 +2009,25 @@ class VideoService:
                     report=render_report,
                     template=caption_template,
                 )
+            elif render_report.get("vertical_layout"):
+                save_clip_vertical_layout(clip_path, render_report["vertical_layout"])
             # Store what plays, after crossfades and the resolution cap.
             cleaned_duration = await run_in_thread(
                 rendered_clip_duration, clip_path, keep_ranges, output_offsets
             )
+            cutaways = len(broll_placements) if render_report.get("broll_applied") else 0
             logger.info(
                 f"Created clip {clip_index + 1}: {cleaned_duration:.1f}s"
-                + (f" with {len(broll_placements)} B-roll cutaways" if broll_placements else "")
+                + (f" with {cutaways} B-roll cutaways" if cutaways else "")
             )
-            return {
-                "clip_id": clip_index + 1,
-                "filename": clip_filename,
-                "path": str(clip_path),
-                "start_time": segment["start_time"],
-                "end_time": segment["end_time"],
-                "duration": cleaned_duration,
-                "text": clip_text,
-                "relevance_score": segment.get("relevance_score", 0.0),
-                "reasoning": segment.get("reasoning", ""),
-                "virality_score": segment.get("virality_score", 0),
-                "hook_score": segment.get("hook_score", 0),
-                "engagement_score": segment.get("engagement_score", 0),
-                "value_score": segment.get("value_score", 0),
-                "shareability_score": segment.get("shareability_score", 0),
-                "hook_type": segment.get("hook_type"),
-                "hook_title": segment.get("hook_title"),
-                "keep_ranges": keep_ranges,
-                "output_offsets": output_offsets,
-                "group_output_starts": resolved.group_output_starts,
-                **({"fx_meta": fx_meta} if fx_meta is not None else {}),
-            }
+            # Single clips can come from a manual selection without analysis scores.
+            return rendered_clip_info(
+                clip_index, clip_path, {"relevance_score": 0.0, "reasoning": "", **segment},
+                resolved, cleaned_duration, fx_meta,
+            )
         except Exception as e:
             logger.error(f"Error creating clip {clip_index + 1}: {e}")
             return None
-
-    @staticmethod
-    async def apply_single_transition(
-        prev_clip_path: Path,
-        current_clip_info: Dict[str, Any],
-        clip_index: int,
-        output_dir: Path,
-    ) -> Dict[str, Any]:
-        """Return the original clip info.
-
-        Standalone exports intentionally do not depend on adjacent clips.
-        """
-        logger.info(
-            "Skipping inter-clip transition for clip %s to preserve standalone exports",
-            clip_index + 1,
-        )
-        return current_clip_info
 
     @staticmethod
     def determine_source_type(url: str) -> str:
@@ -1773,6 +2041,31 @@ class VideoService:
             raise ValueError("Only YouTube URLs or upload:// references are supported")
         source, _kind, _source_id = detect_stream_source(url)
         return source
+
+    @staticmethod
+    def _full_twitch_clip(
+        duration: float, transcript: str, transcript_data: Optional[Dict[str, Any]]
+    ) -> Dict[str, Any]:
+        """The creator already chose the cut. Keep even the pauses between words."""
+        ranges = [[0.0, duration]]
+        text = get_transcript_text_in_range(transcript_data or {}, 0.0, duration)
+        if not text:
+            text = " ".join(line["text"] for line in parse_transcript_lines(transcript)) or transcript
+        return {
+            "start_time": "00:00",
+            "end_time": seconds_to_mmss(duration),
+            "planned": True,
+            "source_ranges": ranges,
+            "keep_ranges": ranges,
+            "output_offsets": [0.0],
+            "max_seconds": duration,
+            "workflow_meta": {"planned": True, "ranges": ranges, "max_seconds": duration},
+            "text": text,
+            "relevance_score": 1.0,
+            "reasoning": "The creator selected this entire Twitch clip.",
+            "use_source_title": True,
+            "hook_title": sanitize_hook_title(text),
+        }
 
     @staticmethod
     async def _select_highlight_segments(
@@ -1813,10 +2106,20 @@ class VideoService:
             try:
                 cached_analysis = json.loads(cached_analysis_json)
                 segments = cached_analysis.get("most_relevant_segments", [])
+                has_checkpoint = any(checkpoint.get(key) for key in ("analysis", "candidates", "segments"))
                 if not segments and not (checkpoint.get("candidates") or checkpoint.get("segments")):
                     logger.info(
                         "Ignoring cached transcript analysis with no clip segments"
                     )
+                elif not has_checkpoint and (
+                    cached_scores_were_lost(segments)
+                    or (
+                        segments
+                        and all(isinstance(segment, dict) and segment.get("hook_type") == "fallback" for segment in segments)
+                        and short_source_speech_bounds(transcript, file_duration, clip_length) is not None
+                    )
+                ):
+                    logger.info("Ignoring cached transcript analysis without usable ranked moments")
                 else:
 
                     class _SimpleResult:
@@ -1847,12 +2150,19 @@ class VideoService:
             except Exception as exc:
                 logger.warning("Clip signal extraction failed: %s", exc)
                 clip_signals = None
+            try:
+                # Word timings show the analysis where people actually talk.
+                spoken_words = (load_cached_transcript_data(video_path) or {}).get("words")
+            except Exception:
+                spoken_words = None
             relevant_parts = await VideoService.analyze_transcript(
                 transcript,
                 clip_signals=clip_signals,
                 performance_context=performance_context,
                 clip_length=clip_length,
+                source_duration=file_duration,
                 **({"instructions": instructions} if instructions else {}),
+                **({"spoken_words": spoken_words} if spoken_words else {}),
             )
 
         await save_checkpoint({"analysis": {
@@ -1875,21 +2185,13 @@ class VideoService:
         transcript_data = load_cached_transcript_data(video_path)
         for segment in ([] if prepared_segments else raw_segments):
             if isinstance(segment, dict):
-                virality = segment.get("virality") or {}
-                if hasattr(virality, "model_dump"):
-                    virality = virality.model_dump()
                 segment_payload = {
                     "start_time": segment.get("start_time"),
                     "end_time": segment.get("end_time"),
                     "text": segment.get("text", ""),
                     "relevance_score": segment.get("relevance_score", 0.0),
                     "reasoning": segment.get("reasoning", ""),
-                    "virality_score": virality.get("total_score", 0),
-                    "hook_score": virality.get("hook_score", 0),
-                    "engagement_score": virality.get("engagement_score", 0),
-                    "value_score": virality.get("value_score", 0),
-                    "shareability_score": virality.get("shareability_score", 0),
-                    "hook_type": virality.get("hook_type"),
+                    **stored_segment_scores(segment),
                     "hook_title": segment.get("hook_title"),
                     "hook_start_time": segment.get("hook_start_time"),
                     "hook_end_time": segment.get("hook_end_time"),
@@ -1900,7 +2202,7 @@ class VideoService:
                     # A starter clip read back from an earlier analysis of the same video: it stays a
                     # fallback, with the span to look in and its target length, not a 90-second selection.
                     segment_payload["hook_type"] = "fallback"
-                    for key in ("source_ranges", "fallback_seconds"):
+                    for key in ("source_ranges", "fallback_seconds", "fallback_kind"):
                         if segment.get(key) is not None:
                             segment_payload[key] = segment[key]
             else:
@@ -1944,31 +2246,79 @@ class VideoService:
             # The creator's count replaces the length-based default, up to the server's limit.
             clip_limit = min(max_clips, max(clip_limit, runtime_config.max_clips))
         # Retain a bounded reserve until picture checks finish, so a rejected
-        # slate can be replaced by the next already-ranked candidate.
+        # slate can be replaced by the next already-ranked candidate. Cap before
+        # edge review so tail segments that are immediately dropped never trigger
+        # extra LLM edge-review calls.
         if not prepared_segments:
             segments_json = segments_json[: min(24, max(1, clip_limit) * 2)]
+            # Cached highlights predate the language check in transcript analysis.
+            for segment in segments_json:
+                segment["hook_title"] = hook_title_for_speech(segment.get("hook_title"), segment.get("text") or "")
+
+        try:
+            if not prepared_segments:
+                segments_json = await VideoService._review_segment_edges(segments_json, video_path, clip_length)
+        except Exception:
+            # Never fail the task over an edge: the rule-based sentence edges stand.
+            logger.exception("Edge review failed; keeping the resolved edges")
+
+        if not prepared_segments and VideoService._fallback_from_opening(segments_json):
+            # Read back from an earlier analysis, perhaps one made before sources were searched for action:
+            # search now. The search is cheap next to a second analysis, and finds the opening again if
+            # there is nothing better.
+            segments_json = []
 
         if not segments_json:
             logger.warning(
                 "AI analysis selected no segments; using fallback clip window"
             )
+            fallback_target = (runtime_config.clip_duration if clip_length == "auto"
+                               else clip_duration(clip_length).ideal_minimum)
             fallback = VideoService._build_fallback_segment(
                 file_duration,
                 transcript,
-                (runtime_config.clip_duration if clip_length == "auto"
-                 else clip_duration(clip_length).ideal_minimum),
+                fallback_target,
+                action_span=await VideoService._locate_fallback_action(
+                    video_path, file_duration, fallback_target, transcript_data
+                ),
             )
             if transcript_data:
                 # Exact source ranges keep their stored text, so it is the
                 # words they play rather than the transcript preview.
                 # ... of the target length; the render replaces it once it has chosen the clip.
-                start, end = 0.0, fallback["fallback_seconds"]
+                start = fallback["source_ranges"][0][0]
+                end = start + fallback["fallback_seconds"]
                 fallback["text"] = (
                     get_transcript_text_in_range(transcript_data, start, end) or fallback["text"]
                 )
             segments_json = [fallback]
 
         return relevant_parts, segments_json, clip_limit, final_plan
+
+    @staticmethod
+    async def _persist_source_metadata(video_path: Path) -> None:
+        """Store the source's word-timing sidecars (object storage and the YouTube cache)."""
+        try:
+            await run_in_thread(MediaStorage().save_source_metadata, video_path)
+        except Exception:
+            logger.warning("Source word timings retained locally for upload retry")
+        await run_in_thread(persist_cache_sidecar, video_path)
+
+    @staticmethod
+    async def _drain_background(task: Optional[asyncio.Task]) -> None:
+        """Let a background task finish, ignoring its outcome (failure paths only)."""
+        if task is None:
+            return
+        try:
+            await asyncio.shield(task)
+        except BaseException:  # noqa: BLE001 - the pipeline's own error wins
+            pass
+
+    @staticmethod
+    def _stop_background(task: Optional[asyncio.Task]) -> None:
+        """Stop waiting for an optional prefetch the pipeline no longer needs."""
+        if task is not None and not task.done():
+            task.cancel()
 
     @staticmethod
     async def process_video_complete(
@@ -2019,8 +2369,22 @@ class VideoService:
         """
         video_path: Optional[Path] = None
         audio_first = False
+        live_now = False
         checkpoint = dict(checkpoint or {})
+        timing_dir = None
+        stage_seconds: Dict[str, float] = {}
+        stage_start = time.perf_counter()
+
+        def finish_stage(name: str) -> None:
+            nonlocal stage_start
+            now = time.perf_counter()
+            stage_seconds[name] = round(now - stage_start, 3)
+            stage_start = now
+
         range_dir: Optional[Path] = None
+        # Background work that overlaps the pipeline's critical path (see below).
+        metadata_task: Optional[asyncio.Task] = None
+        peaks_task: Optional[asyncio.Task] = None
         if source_range is not None:
             range_dir = Path(get_config().temp_dir) / "source-ranges" / f"{task_id or 'job'}-{uuid.uuid4().hex[:12]}"
             range_dir.mkdir(parents=True, exist_ok=True)
@@ -2087,13 +2451,46 @@ class VideoService:
                         )
 
                 video_id = get_youtube_video_id(url)
+                # A part of a stream that is still live: the video has no length
+                # yet and nothing cached can cover it. Its audio comes from the
+                # live DVR; a full download of a live video is never attempted.
+                live_now = bool(
+                    source_range is not None and source_range.live and video_id and not source_duration
+                )
                 cached_full = (
                     await run_in_thread(cached_full_media, video_id, download_quality)
-                    if video_id else None
+                    if video_id and not live_now else None
                 )
                 # Audio first only when a proxy is configured and we do not
                 # already have the full source cached. Uploads never reach here.
-                if source_range is not None and proxy_configured(runtime_config) and video_id and not cached_full:
+                # A complete highlights checkpoint already has source-timeline
+                # words and final cuts. Only the sidecar is needed for remapping.
+                timing_data = checkpoint.get("transcript_data")
+                words = timing_data.get("words") if isinstance(timing_data, dict) else None
+                if (
+                    source_range is None and video_id and not cached_full
+                    and source_duration and source_duration > 0 and proxy_configured(runtime_config)
+                    and (workflow_spec is None or workflow_spec.workflow == "highlights")
+                    and checkpoint.get("segments") and checkpoint.get("analysis")
+                    and checkpoint.get("transcript") and isinstance(words, list) and words
+                    and timing_data.get("transcription_profile") in (
+                        None, transcription_profile(runtime_config, processing_mode)
+                    )
+                ):
+                    timing_dir = tempfile.TemporaryDirectory(prefix="clip-timings-")
+                    video_path = Path(timing_dir.name) / "source.m4a"
+                    audio_first = True
+                elif live_now:
+                    try:
+                        video_path = await run_download_in_thread(
+                            download_range_audio, url, video_id, source_range,
+                            range_dir / "analysis.m4a", task_id=task_id, budget=job_budget,
+                            progress_callback=progress_callback,
+                        )
+                    except DownloadBudgetExceeded as exc:
+                        raise Exception(str(exc)) from exc
+                    audio_first = True
+                elif source_range is not None and proxy_configured(runtime_config) and video_id and not cached_full:
                     # Only the picked part's audio crosses the proxy. When it
                     # can't be fetched, the full-file chain below is the fallback.
                     try:
@@ -2155,6 +2552,20 @@ class VideoService:
                 video_path = preserve_geo_restriction(video_path, metadata_error)
                 if not video_path:
                     raise Exception("Failed to download video")
+            elif (
+                source_type == "twitch"
+                and source_range is None
+                and (workflow_spec.workflow if workflow_spec is not None else "highlights") == "highlights"
+                and not (workflow_spec.options.instructions if workflow_spec is not None else "")
+                and detect_stream_source(url)[:2] == ("twitch", "clip")
+            ):
+                # Use the actual video's length and timeline, including any quiet
+                # frames beyond the audio track. There are no sections to select.
+                video_path = await run_stream_download(
+                    download_stream_video, url, None, task_id,
+                    max_duration=duration_limit, operation=PROCESSING_OPERATION,
+                    should_cancel=should_cancel,
+                )
             elif source_type in {"twitch", "kick"}:
                 # The API preflight already measured the source (and the task
                 # seeds that length), so no second metadata request is made here.
@@ -2198,7 +2609,11 @@ class VideoService:
             # Post-download duration guard (catches cases where preflight info was unavailable)
             # A full file fetched for a picked part is checked once the part is cut from it.
             full_for_range = source_range is not None and not audio_first
-            file_duration = None if full_for_range else VideoService._get_file_duration(video_path)
+            if timing_dir is not None:
+                file_duration = source_duration
+            else:
+                file_duration = None if full_for_range else VideoService._get_file_duration(video_path)
+            finish_stage("source_fetch_seconds")
             if duration_limit and file_duration and file_duration > duration_limit:
                 mins = duration_limit // 60
                 raise Exception(
@@ -2208,16 +2623,14 @@ class VideoService:
 
             if should_cancel and await should_cancel():
                 raise Exception("Task cancelled")
-            # Uploads only. YouTube and streams already downloaded above.
-            if source_type not in {"youtube", "twitch", "kick"} and await upload_needs_remote_copy(url):
-                if progress_callback:
-                    await progress_callback(12, "Storing upload...", "processing")
-                await persist_local_upload(url)
-            if progress_callback:
-                await progress_callback(15, "Preparing video...", "processing")
-            video_path = await VideoService.prepare_source(video_path)
+            # Uploads only. YouTube and streams already downloaded above. The copy
+            # itself starts below, once it is known whether it can overlap transcription.
+            upload_copy_owed = (
+                source_type not in {"youtube", "twitch", "kick"} and await upload_needs_remote_copy(url)
+            )
             # The full file a picked part was cut from; clips render from it.
             range_render_source: Optional[Path] = None
+            source_to_prepare = video_path
             if full_for_range:
                 range_render_source = video_path
                 video_path = await run_in_thread(
@@ -2225,13 +2638,7 @@ class VideoService:
                 )
                 file_duration = VideoService._get_file_duration(video_path)
 
-            # Step 2: Generate transcript
-            if should_cancel and await should_cancel():
-                raise Exception("Task cancelled")
-
-            if progress_callback:
-                await progress_callback(30, "Generating transcript...", "processing")
-
+            # Step 2: Prepare video + generate transcript
             transcript = checkpoint.get("transcript") or cached_transcript
             transcript_data = checkpoint.get("transcript_data")
             if transcript and isinstance(transcript_data, dict) and transcript_data.get("words"):
@@ -2246,45 +2653,156 @@ class VideoService:
                     temporary.unlink(missing_ok=True)
             # Database text alone cannot recreate timed captions or cleanup.
             # Repair older caches whose word-timing sidecar was removed.
+            # The media path can be shared across profiles even though the
+            # database keeps their text and analysis in separate rows.
+            timings = (load_cached_transcript_data(video_path) or {}) if transcript else {}
+            profile = timings.get("transcription_profile")
+            # A shared path holds only one set of timings. Alternating different
+            # models can require a fresh transcription. Only trust untagged words
+            # when restored from the same task's compatible checkpoint.
+            expected_profile = transcription_profile(runtime_config, processing_mode)
+            restored = isinstance(transcript_data, dict) and bool(transcript_data.get("words"))
+            mismatched = (
+                profile != expected_profile if profile is not None
+                else bool(timings.get("words")) and not restored
+            )
             needs_word_timings = (
                 bool(transcript)
                 and getattr(runtime_config, "transcription_provider", "assemblyai") != "youtube_captions"
-                and not (load_cached_transcript_data(video_path) or {}).get("words")
+                and not timings.get("words")
             )
-            if not transcript or needs_word_timings:
-                transcript = await VideoService.generate_transcript(
-                    video_path,
-                    processing_mode=processing_mode,
-                    # YouTube's own captions cover the whole video, not the part.
-                    source_url=url if source_type == "youtube" and source_range is None else None,
-                )
-                if checkpoint.get("analysis") or checkpoint.get("workflow_final"):
-                    # Never combine new word timings with an old clip plan.
+            needs_transcription = not transcript or mismatched or needs_word_timings
+
+            if should_cancel and await should_cancel():
+                raise Exception("Task cancelled")
+
+            overlap_prepare = not audio_first and needs_transcription
+            if upload_copy_owed and not overlap_prepare:
+                if progress_callback:
+                    await progress_callback(12, "Storing upload...", "processing")
+                await persist_local_upload(url)
+            # Otherwise ``prepare_source`` (which copies the upload to object storage
+            # first, see ensure_local_upload_durable) runs next to transcription below,
+            # so a fresh multi-GB upload no longer delays the transcript.
+
+            # Audio energy peaks feed the highlight analysis's clip signals. Measuring
+            # them decodes the whole audio track, so it runs next to transcription and
+            # the analysis reuses the cached result (media.timeline.detect_audio_peak_times).
+            if (
+                (workflow_spec is None or workflow_spec.workflow == "highlights")
+                and not (checkpoint.get("segments") or checkpoint.get("candidates"))
+                and (needs_transcription or not (checkpoint.get("analysis") or cached_analysis_json))
+            ):
+                peaks_task = asyncio.create_task(asyncio.to_thread(prefetch_audio_peak_times, video_path))
+
+            # Overlap 1080p/60fps normalization with transcription for uploads
+            # and cached full files. Normalization writes a temp file and swaps
+            # the path atomically while transcript caches are keyed by path.
+            if overlap_prepare:
+                if progress_callback:
+                    await progress_callback(15, "Preparing video...", "processing")
+                    await progress_callback(30, "Generating transcript...", "processing")
+                prepare_task = asyncio.create_task(VideoService._prepare_source_for_pipeline(source_to_prepare))
+                try:
+                    transcript = await VideoService.generate_transcript(
+                        video_path,
+                        processing_mode=processing_mode,
+                        # YouTube's own captions cover the whole video, not the part.
+                        source_url=url if source_type == "youtube" and source_range is None else None,
+                    )
+                    if mismatched or checkpoint.get("analysis") or checkpoint.get("workflow_final"):
+                        # Never combine new word timings with an old clip plan.
+                        await save_checkpoint({
+                            "analysis": None, "candidates": None, "segments": None, "workflow_final": None,
+                        })
+                        cached_analysis_json = None
+                    # Commit paid work before awaiting normalization so a late
+                    # normalization failure never loses a finished transcript.
                     await save_checkpoint({
-                        "analysis": None, "candidates": None, "segments": None, "workflow_final": None,
+                        "transcript": transcript,
+                        "transcript_data": await run_in_thread(load_cached_transcript_data, video_path),
                     })
-                    cached_analysis_json = None
+                    prepared_source = await prepare_task
+                except BaseException:
+                    if not prepare_task.done():
+                        prepare_task.cancel()
+                    try:
+                        await prepare_task
+                    except BaseException:
+                        pass
+                    raise
+                if full_for_range:
+                    range_render_source = prepared_source
+                else:
+                    if prepared_source != video_path:
+                        await run_in_thread(copy_transcript_sidecar, video_path, prepared_source)
+                    video_path = prepared_source
+            else:
+                if progress_callback:
+                    await progress_callback(15, "Preparing video...", "processing")
+                prepared_source = (
+                    source_to_prepare if timing_dir is not None
+                    else await VideoService._prepare_source_for_pipeline(source_to_prepare)
+                )
+                if full_for_range:
+                    range_render_source = prepared_source
+                else:
+                    video_path = prepared_source
 
-            # Commit paid work before any subsequent storage, analysis or download
-            # can fail. The DB copy also repairs an absent word-timing sidecar.
-            await save_checkpoint({
-                "transcript": transcript,
-                "transcript_data": await run_in_thread(load_cached_transcript_data, video_path),
-            })
+                if should_cancel and await should_cancel():
+                    raise Exception("Task cancelled")
 
-            # Preserve paid word timings before any analysis/cancellation path.
-            try:
-                await run_in_thread(MediaStorage().save_source_metadata, video_path)
-            except Exception:
-                logger.warning("Source word timings retained locally for upload retry")
-            await run_in_thread(persist_cache_sidecar, video_path)
+                if progress_callback:
+                    await progress_callback(30, "Generating transcript...", "processing")
+
+                if needs_transcription:
+                    transcript = await VideoService.generate_transcript(
+                        video_path,
+                        processing_mode=processing_mode,
+                        # YouTube's own captions cover the whole video, not the part.
+                        source_url=url if source_type == "youtube" and source_range is None else None,
+                    )
+                    if mismatched or checkpoint.get("analysis") or checkpoint.get("workflow_final"):
+                        # Never combine new word timings with an old clip plan.
+                        await save_checkpoint({
+                            "analysis": None, "candidates": None, "segments": None, "workflow_final": None,
+                        })
+                        cached_analysis_json = None
+
+                # Commit paid work before any subsequent storage, analysis or download
+                # can fail. The DB copy also repairs an absent word-timing sidecar.
+                await save_checkpoint({
+                    "transcript": transcript,
+                    "transcript_data": await run_in_thread(load_cached_transcript_data, video_path),
+                })
+
+            # Preserve paid word timings before any analysis/cancellation path. The
+            # upload runs next to the analysis and is awaited before this pipeline
+            # returns, and before any cleanup when it fails.
+            finish_stage("prepare_transcribe_seconds")
+            if timing_dir is None:
+                metadata_task = asyncio.create_task(VideoService._persist_source_metadata(video_path))
 
             workflow = workflow_spec.workflow if workflow_spec is not None else "highlights"
+            instructions = workflow_spec.options.instructions if workflow_spec is not None else ""
+            twitch_clip = (
+                source_type == "twitch"
+                and source_range is None
+                and workflow == "highlights"
+                and not instructions
+                and detect_stream_source(url)[:2] == ("twitch", "clip")
+            )
             workflow_result: Optional[WorkflowResult] = None
             workflow_final = checkpoint.get("workflow_final") if workflow != "highlights" else None
             final_plan = False
-            if workflow == "highlights":
-                instructions = workflow_spec.options.instructions if workflow_spec is not None else ""
+            if twitch_clip and file_duration is not None and 0 < file_duration <= TWITCH_CLIP_MAX_SECONDS:
+                # Rebuild from the media even on retries with an old trimmed plan.
+                segments_json = [
+                    VideoService._full_twitch_clip(file_duration, transcript, checkpoint["transcript_data"])
+                ]
+                relevant_parts = None
+                clip_limit = 1
+            elif workflow == "highlights":
                 requested_clips = workflow_spec.setting("max_clips") if workflow_spec is not None else None
                 relevant_parts, segments_json, clip_limit, final_plan = await VideoService._select_highlight_segments(
                     video_path=video_path,
@@ -2352,45 +2870,103 @@ class VideoService:
                 # Analysis ran on the part's own timeline. Everything from here
                 # on (sections, render, stored clips) uses the source's.
                 segments_json = [shift_segment(segment, source_range.start) for segment in segments_json]
+                if source_range.fresh_after is not None:
+                    # Continuous live clipping: this part overlaps the previous one
+                    # so a moment at the boundary isn't cut. A moment that ended
+                    # inside the overlap was the previous part's to find.
+                    segments_json = [
+                        segment for segment in segments_json
+                        if segment_end_seconds(segment) > source_range.fresh_after
+                    ]
+                    if not segments_json:
+                        raise Exception("No new moments in this part of the stream")
+            elif source_range is not None:
+                # A final plan was saved after that move and is not moved again. Its reviewed edges are used
+                # only when they are known to have moved with the labels (a plan saved before they did holds
+                # them on the part's timeline).
+                segments_json = [restored_segment(segment, source_range.start) for segment in segments_json]
             section_duration = (
                 source_range.source_duration if source_range is not None else file_duration
             )
 
+            target_clip_limit = max(1, clip_limit)
+            lazy_reserve_segments: List[Dict[str, Any]] = []
+            primary_segments = segments_json
+            if (
+                audio_first
+                and workflow in ("highlights", "topic")
+                and not final_plan
+                and len(segments_json) > target_clip_limit
+            ):
+                if workflow == "topic":
+                    non_reserve = [
+                        s for s in segments_json if not (s.get("workflow_meta") or {}).get("reserve")
+                    ]
+                    reserve_only = [
+                        s for s in segments_json if (s.get("workflow_meta") or {}).get("reserve")
+                    ]
+                    if non_reserve and reserve_only:
+                        primary_segments = non_reserve
+                        lazy_reserve_segments = reserve_only
+                    else:
+                        primary_segments = segments_json[:target_clip_limit]
+                        lazy_reserve_segments = segments_json[target_clip_limit:]
+                else:
+                    primary_segments = segments_json[:target_clip_limit]
+                    lazy_reserve_segments = segments_json[target_clip_limit:]
+
+            async def _materialize_section_source(
+                target_segments: List[Dict[str, Any]],
+                audio_source: Path,
+            ) -> Path:
+                if source_type in {"twitch", "kick"}:
+                    materialized = await run_stream_download(
+                        download_stream_sections, url, target_segments, section_duration, task_id,
+                        max_duration=None if source_range is not None else duration_limit,
+                        operation=PROCESSING_OPERATION,
+                        should_cancel=should_cancel,
+                        **({"live": True} if source_range is not None and source_range.live else {}),
+                    )
+                    # Shift word timings onto the stitched sections' timeline.
+                    await run_in_thread(
+                        copy_transcript_sidecar, audio_source, materialized,
+                        await run_in_thread(load_time_map, materialized),
+                    )
+                    return materialized
+                return await run_download_in_thread(
+                    materialize_clip_source, url, video_id, target_segments,
+                    task_id=task_id, budget=job_budget, duration=section_duration,
+                    audio_path=audio_source, quality=download_quality,
+                    progress_callback=progress_callback, progress=65,
+                    **({"live": True} if live_now else {}),
+                )
+
+            finish_stage("selection_seconds")
+            section_audio_path: Optional[Path] = None
+            section_materialized = False
             if audio_first:
                 audio_path = video_path
+                section_audio_path = audio_path
                 if progress_callback:
                     await progress_callback(
                         65, "Downloading selected segments...", "processing"
                     )
                 section_error = None
                 try:
-                    if source_type in {"twitch", "kick"}:
-                        video_path = await run_stream_download(
-                            download_stream_sections, url, segments_json, section_duration, task_id,
-                            max_duration=None if source_range is not None else duration_limit,
-                            operation=PROCESSING_OPERATION,
-                            should_cancel=should_cancel,
-                        )
-                        # Shift word timings onto the stitched sections' timeline.
-                        await run_in_thread(
-                            copy_transcript_sidecar, audio_path, video_path,
-                            await run_in_thread(load_time_map, video_path),
-                        )
-                    else:
-                        video_path = await run_download_in_thread(
-                            materialize_clip_source, url, video_id, segments_json,
-                            task_id=task_id, budget=job_budget, duration=section_duration,
-                            audio_path=audio_path, quality=download_quality,
-                            progress_callback=progress_callback, progress=65,
-                        )
+                    video_path = await _materialize_section_source(primary_segments, audio_path)
+                    section_materialized = True
                 except DownloadBudgetExceeded as exc:
                     raise Exception(str(exc)) from exc
                 except Exception as exc:
                     if source_type in {"twitch", "kick"} and isinstance(exc, StreamSourceError):
                         raise
+                    if source_type == "youtube" and live_now:
+                        # A full download of a live video would never end.
+                        raise
                     section_error = exc
 
                 if section_error is not None:
+                    lazy_reserve_segments = []
                     if progress_callback:
                         await progress_callback(65, DownloadRecovery.FULL_VIDEO.value, "processing")
                     logger.warning(
@@ -2427,7 +3003,7 @@ class VideoService:
                 # section download stays at the source resolution.
                 if should_cancel and await should_cancel():
                     raise Exception("Task cancelled")
-                video_path = await VideoService.prepare_source(video_path)
+                video_path = await VideoService._prepare_source_for_pipeline(video_path)
             elif range_render_source is not None:
                 # Render from the full file, through a private link that carries
                 # the part's word timings on the source's timeline.
@@ -2440,18 +3016,139 @@ class VideoService:
                 )
                 await run_in_thread(copy_transcript_sidecar, analysis_path, video_path)
 
+            finish_stage("materialize_seconds")
             # The picture is only available now when analysis ran on audio.
             if workflow in ("highlights", "topic"):
                 if segments_json and not final_plan:
-                    try:
-                        segments_json = await run_in_thread(
-                            VideoService._drop_static_segments, video_path, segments_json
-                        )
-                    except Exception:
-                        logger.exception("Visual suitability check failed; keeping every segment")
+                    # A cached full YouTube download already covers reserve candidates
+                    # without needing a second section materialization pass.
+                    if (
+                        lazy_reserve_segments
+                        and section_materialized
+                        and source_type == "youtube"
+                        and await run_in_thread(load_time_map, video_path) is None
+                    ):
+                        lazy_reserve_segments = []
+
+                    if lazy_reserve_segments and section_materialized and section_audio_path is not None:
+                        drop_fn = VideoService._drop_static_segments
+                        drop_params = inspect.signature(drop_fn).parameters
+                        accepts_allow_all = "allow_all_static" in drop_params
+                        accepts_status = "status_out" in drop_params
+                        any_notice = False
+                        primary_video_path = video_path
+
+                        primary_status: Dict[str, Any] = {}
+                        try:
+                            primary_kwargs: Dict[str, Any] = {}
+                            if accepts_allow_all:
+                                # Defer the whole-source-static fallback until reserve
+                                # candidates have also been inspected.
+                                primary_kwargs["allow_all_static"] = False
+                            if accepts_status:
+                                primary_kwargs["status_out"] = primary_status
+                            kept = await run_in_thread(
+                                drop_fn, video_path, primary_segments, **primary_kwargs
+                            )
+                            any_notice = bool(primary_status.get("any_notice"))
+                        except Exception:
+                            logger.exception("Visual suitability check failed; keeping primary segments")
+                            kept = list(primary_segments)
+
+                        remaining_reserve = list(lazy_reserve_segments)
+                        backfilled = False
+                        while len(kept) < target_clip_limit and remaining_reserve:
+                            if should_cancel and await should_cancel():
+                                raise Exception("Task cancelled")
+                            shortfall = target_clip_limit - len(kept)
+                            batch = remaining_reserve[:shortfall]
+                            remaining_reserve = remaining_reserve[shortfall:]
+                            logger.info(
+                                "Visual check dropped %d segment(s); fetching %d reserve replacement(s)",
+                                shortfall,
+                                len(batch),
+                            )
+                            try:
+                                next_video_path = await _materialize_section_source(
+                                    kept + batch, section_audio_path
+                                )
+                                next_video_path = await VideoService._prepare_source_for_pipeline(next_video_path)
+                            except Exception as exc:
+                                logger.warning(
+                                    "Reserve section backfill failed (%s); keeping %d validated segment(s)",
+                                    public_download_error(exc) if source_type == "youtube" else exc,
+                                    len(kept),
+                                )
+                                break
+                            backfilled = True
+                            if (
+                                next_video_path != video_path
+                                and video_path != primary_video_path
+                                and source_type == "youtube"
+                                and video_id
+                            ):
+                                await run_in_thread(cleanup_downloaded_files, video_id, source_path=video_path)
+                            video_path = next_video_path
+                            batch_status: Dict[str, Any] = {}
+                            try:
+                                batch_kwargs: Dict[str, Any] = {}
+                                if accepts_allow_all:
+                                    batch_kwargs["allow_all_static"] = False
+                                if accepts_status:
+                                    batch_kwargs["status_out"] = batch_status
+                                batch_kept = await run_in_thread(
+                                    drop_fn, video_path, batch, **batch_kwargs
+                                )
+                                any_notice = any_notice or bool(batch_status.get("any_notice"))
+                            except Exception:
+                                logger.exception("Visual suitability check failed on reserve; keeping batch")
+                                batch_kept = batch
+                            kept.extend(batch_kept)
+
+                        if not kept and not any_notice and accepts_allow_all:
+                            logger.warning(
+                                "Every selected segment shows a still picture; keeping them all "
+                                "because the whole source looks static"
+                            )
+                            kept = list(primary_segments)
+                            if video_path != primary_video_path:
+                                if source_type == "youtube" and video_id:
+                                    await run_in_thread(cleanup_downloaded_files, video_id, source_path=video_path)
+                                video_path = primary_video_path
+                            elif backfilled:
+                                # Stream section downloads overwrite the same file in place;
+                                # re-materialize primary segments so the file matches kept.
+                                try:
+                                    video_path = await _materialize_section_source(
+                                        primary_segments, section_audio_path
+                                    )
+                                    video_path = await VideoService._prepare_source_for_pipeline(video_path)
+                                except Exception:
+                                    logger.warning("Could not restore primary stream sections for static source")
+                        elif primary_video_path != video_path and source_type == "youtube" and video_id:
+                            await run_in_thread(cleanup_downloaded_files, video_id, source_path=primary_video_path)
+
+                        segments_json = kept
+                    else:
+                        try:
+                            drop_fn = VideoService._drop_static_segments
+                            drop_kwargs = (
+                                {"max_keep": target_clip_limit}
+                                if (
+                                    not final_plan
+                                    and target_clip_limit
+                                    and "max_keep" in inspect.signature(drop_fn).parameters
+                                )
+                                else {}
+                            )
+                            segments_json = await run_in_thread(
+                                drop_fn, video_path, segments_json, **drop_kwargs
+                            )
+                        except Exception:
+                            logger.exception("Visual suitability check failed; keeping every segment")
 
                 if not final_plan:
-                    segments_json = segments_json[:max(1, clip_limit)]
+                    segments_json = segments_json[:target_clip_limit]
                 if not segments_json:
                     raise ValueError("No usable footage remains after excluding interruption notices.")
             elif final_plan:
@@ -2486,7 +3183,11 @@ class VideoService:
                     }
                     # Frozen for retries: finished parts stay valid only against these exact cuts.
                     await save_checkpoint({"workflow_final": workflow_final})
+                await metadata_task
+                finish_stage("finalize_plan_seconds")
+                VideoService._stop_background(peaks_task)
                 return {
+                    "stage_seconds": stage_seconds,
                     "segments": segments_json,
                     "segments_to_render": segments_json,
                     "video_path": str(video_path),
@@ -2501,8 +3202,13 @@ class VideoService:
                 }
 
             await save_checkpoint({"segments": segments_json})
+            if metadata_task is not None:
+                await metadata_task
+            finish_stage("finalize_plan_seconds")
+            VideoService._stop_background(peaks_task)
 
             return {
+                "stage_seconds": stage_seconds,
                 "segments": segments_json,
                 "segments_to_render": segments_json,
                 "video_path": str(video_path),
@@ -2523,6 +3229,10 @@ class VideoService:
             }
 
         except (Exception, asyncio.CancelledError) as e:
+            VideoService._stop_background(peaks_task)
+            # Paid word timings are kept even when the pipeline fails; the media
+            # they describe must not be removed while they upload.
+            await VideoService._drain_background(metadata_task)
             if range_dir is not None:
                 shutil.rmtree(range_dir, ignore_errors=True)
             if source_type == "youtube" and video_path is not None:
@@ -2534,3 +3244,9 @@ class VideoService:
                         logger.exception("Could not clean up failed YouTube download")
             logger.error(f"Error in video processing pipeline: {e}")
             raise
+        finally:
+            if timing_dir is not None:
+                timing_dir.cleanup()
+
+
+_DEFAULT_PREPARE_SOURCE = VideoService.prepare_source

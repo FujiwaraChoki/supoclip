@@ -9,12 +9,14 @@
 //           popping in over 2 frames (0.85 scale at 60 % opacity, then 1.0; no overshoot).
 // Font, size, colours, outline, pill and position come from the resolved FxCaptionStyle (edit_fx/caption_style.py);
 // grouping, timing and keyword marks from the scene layout (scene.ts layoutLookCaptions). Nothing animates slowly.
-import type { DrawOp, Shadow } from "../host";
-import type { CaptionChunk, DrawerContext } from "../registry";
-import type { PreparedScene } from "../scene";
-import type { CaptionLook } from "../types";
-import { rectOp, scaleAbout, textOp } from "../layout";
-import { cssColor } from "./base";
+import type { DrawOp, Shadow } from "../host.ts";
+import type { CaptionChunk, DrawerContext } from "../registry.ts";
+import type { PreparedScene } from "../scene.ts";
+import type { CaptionLook } from "../types.ts";
+import { rectOp, scaleAbout, textOp } from "../layout.ts";
+import { trimAfterWord } from "../script.ts";
+import { cssColor } from "./base.ts";
+import { lineWidth, wordGaps, wordLefts } from "../spacing.ts";
 
 export type ActiveLook = Exclude<CaptionLook, "template">;
 
@@ -62,7 +64,7 @@ export const keywordBoxed = (template: string): boolean => template === "highlig
  * do the stars of a censored word ("n****." → "n****", never "n").
  */
 export function stripEdgePunct(text: string): string {
-  const out = text.replace(/^[^\p{L}\p{N}$€£¥#]+/u, "").replace(/[^\p{L}\p{N}%'*]+$/u, "");
+  const out = trimAfterWord(text.replace(/^[^\p{L}\p{N}$€£¥#]+/u, ""), "%'*");
   return out || text;
 }
 
@@ -77,12 +79,10 @@ export function visibleLayout(chunk: CaptionChunk, t: number): LaidWord[] {
   for (const w of shown) byLine.set(w.line, [...(byLine.get(w.line) ?? []), w]);
   const out: LaidWord[] = [];
   for (const line of byLine.values()) {
-    const total = line.reduce((sum, w) => sum + w.w, 0) + space * (line.length - 1);
-    let x = chunk.centerX - total / 2;
-    for (const w of line) {
-      out.push({ ...w, x });
-      x += w.w + space;
-    }
+    const texts = line.map((w) => w.text), widths = line.map((w) => w.w), gaps = wordGaps(texts, space);
+    const total = lineWidth(line.map((_, i) => i), widths, gaps);
+    const lefts = wordLefts(texts, widths, gaps, chunk.centerX - total / 2);
+    line.forEach((w, i) => out.push({ ...w, x: lefts[i] }));
   }
   return out;
 }

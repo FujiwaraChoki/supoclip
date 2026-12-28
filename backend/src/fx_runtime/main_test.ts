@@ -1,12 +1,10 @@
-// deno test for P2 (FINAL §4.4, WP6). Runs against whatever fx-core.js is in the tree (the placeholder until gate 1,
-// the generated bundle after): scenes without cues are pass-through in both. The alpha/cutout and frame0 cases use a
-// small fake core so they test the host, not the drawers.
-//
+// The alpha/cutout and frame0 cases use a fake core to isolate host behavior.
 //   cd backend/src/fx_runtime && deno task test
 
 import { assert, assertEquals } from "@std/assert";
-import { DenoFxHost, FONT_FALLBACK, fxFontCss, type PictureOp } from "./host.ts";
-import { type FxClock, type FxCore, loadCore, main, runRender, runSelftest, selftestCues } from "./main.ts";
+import { FONT_FALLBACK, fontCss } from "../../../frontend/src/lib/fx/core/layout.ts";
+import { DenoFxHost, type PictureOp } from "./host.ts";
+import { type FxClock, type FxCore, defaultCore, main, runRender, runSelftest, selftestCues } from "./main.ts";
 import {
   type ByteSink,
   type ByteSource,
@@ -148,7 +146,7 @@ function job(inFrames: number, outFrames: number, sc: FxJobFile["scene"]): FxJob
 async function render(j: FxJobFile, input: Uint8Array, core?: FxCore, sink = new Sink()) {
   const events: FxEvent[] = [];
   const source = new ChunkedSource(input);
-  const stats = await runRender(j, core ?? (await loadCore()), {
+  const stats = await runRender(j, core ?? defaultCore, {
     stdin: source,
     stdout: sink,
     emit: (e) => events.push(e),
@@ -612,7 +610,7 @@ Deno.test("selftest covers every cue kind and accent variant", async () => {
   );
   assertEquals(selftestCues().filter((c) => c.kind === "accent").length, 14);
   const events: FxEvent[] = [];
-  const ok = await runSelftest(await loadCore(), (e) => events.push(e));
+  const ok = await runSelftest(defaultCore, (e) => events.push(e));
   assert(ok, JSON.stringify(events));
   const report = events.find((e) => e.ev === "selftest") as unknown as {
     checks: { render: { cues: number; frames: number } };
@@ -677,22 +675,8 @@ Deno.test("the hook title is fx-core's card: drawn inside its window, pass-throu
 
 // ----------------------------------------------------------------------------------------------------- text layout
 
-Deno.test("measure uses fx-core's font string, so caption layout matches what rasterize draws", async () => {
-  // The fallback list is copied from fx-core; check the copy against the TypeScript source when it is in the tree.
-  const layout = new URL("../../../frontend/src/lib/fx/core/layout.ts", import.meta.url);
-  let source: string | null = null;
-  try {
-    source = await Deno.readTextFile(layout);
-  } catch {
-    source = null; // image or partial checkout: nothing to compare against
-  }
-  if (source !== null) {
-    const match = source.match(/export const FONT_FALLBACK = '([^']*)'/);
-    assert(match, "FONT_FALLBACK not found in fx-core layout.ts");
-    assertEquals(FONT_FALLBACK, match[1]);
-    assert(source.includes('`${round3(px)}px "${family}", ${FONT_FALLBACK}`'), "fontCss changed in fx-core");
-  }
-  assertEquals(fxFontCss("FX-Inter", 72.12345), `72.123px "FX-Inter", ${FONT_FALLBACK}`);
+Deno.test("measure uses fx-core's font string, so caption layout matches what rasterize draws", () => {
+  assertEquals(fontCss("FX-Inter", 72.12345), `72.123px "FX-Inter", ${FONT_FALLBACK}`);
 
   const font = new URL("../../fonts/TikTokSans-Bold.ttf", import.meta.url).pathname;
   const host = new DenoFxHost(W, H, { hasMatte: false });
@@ -701,7 +685,7 @@ Deno.test("measure uses fx-core's font string, so caption layout matches what ra
   const canvas = host.createCanvas(64, 64);
   const ctx = canvas.getContext("2d");
   for (const text of ["SUPOCLIP selftest", "naïve 東京 مرحبا"]) {
-    ctx.font = fxFontCss(family, 64);
+    ctx.font = fontCss(family, 64);
     assertEquals(host.measure(text, family, 64), ctx.measureText(text).width);
   }
 });

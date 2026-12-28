@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import {
-  applyAvailableAt,
+  applicationEligibility,
   isSlugAvailable,
   parseApplication,
   sendAffiliateEmail,
@@ -16,6 +16,8 @@ const APPLICATION_SELECT = {
   audience_size: true,
   video_url: true,
   promotion_plan: true,
+  country: true,
+  business_country: true,
   decline_reason: true,
   app_store_code_added_at: true,
   reviewed_at: true,
@@ -36,7 +38,7 @@ export async function GET() {
     });
     return NextResponse.json({
       application,
-      can_apply_at: applyAvailableAt(application)?.toISOString() ?? null,
+      ...applicationEligibility(application),
     });
   } catch (error) {
     console.error("Failed to load affiliate application:", error);
@@ -63,8 +65,7 @@ export async function POST(request: Request) {
       where: { user_id: userId },
       select: { status: true, reviewed_at: true },
     });
-    const availableAt = applyAvailableAt(existing);
-    if (!availableAt || availableAt.getTime() > Date.now()) {
+    if (!applicationEligibility(existing).can_apply) {
       return NextResponse.json(
         { error: existing?.status === "declined" ? "You can apply again 30 days after a decision." : "You've already applied." },
         { status: 409 },
@@ -99,7 +100,7 @@ export async function POST(request: Request) {
     }
 
     sendAffiliateEmail(userId, { event: "applied", ...application });
-    return NextResponse.json({ application: saved, can_apply_at: null }, { status: 201 });
+    return NextResponse.json({ application: saved, can_apply: false, can_apply_at: null }, { status: 201 });
   } catch (error) {
     console.error("Failed to submit affiliate application:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });

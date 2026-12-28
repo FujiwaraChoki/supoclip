@@ -48,6 +48,19 @@ async def test_audit_failure_logs_mapping_without_retry_or_secret(sender, caplog
     assert "secret-text" not in caplog.text
 
 
+@pytest.mark.parametrize("self_host", [False, True])
+async def test_operator_notice_in_both_email_formats_for_hosted_service(sender, self_host):
+    service, _ = sender
+    service.config.self_host = self_host
+
+    await service.send_email("user@example.com", EmailContent("Subject", "<p>Body</p>", "Body"))
+
+    sent = service._send.call_args.args[1]
+    operator = "SupoClip is operated by Yves Computer Company LLC."
+    assert (operator in sent.html) is (not self_host)
+    assert (operator in sent.text) is (not self_host)
+
+
 async def test_rejected_send_has_no_acceptance_record(sender):
     service, db = sender
     service._send.side_effect = RuntimeError("rejected")

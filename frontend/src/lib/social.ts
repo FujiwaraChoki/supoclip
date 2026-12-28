@@ -32,6 +32,8 @@ export interface SocialConnection {
   status: "active" | "reauth_required" | "error" | "revoked";
   last_error: string | null;
   created_at: string | null;
+  /** When the channel profile was last read from the platform (YouTube refreshes it at least weekly). */
+  last_refreshed_at?: string | null;
 }
 
 export interface SocialPostMetrics {
@@ -96,6 +98,8 @@ export interface ProviderPerformance {
   total_likes: number | null;
   total_comments: number | null;
   total_shares: number | null;
+  /** The stalest refresh among this platform's numbers: each one is at least this fresh. */
+  last_refreshed_at?: string | null;
 }
 
 export interface DurationPerformance {
@@ -115,25 +119,17 @@ export interface PerformanceSummary {
   personalization_active: boolean;
 }
 
+/** A YouTube channel page for a connected account; undefined for other providers. */
+export function connectionProfileUrl(connection: Pick<SocialConnection, "provider" | "external_account_id">): string | undefined {
+  return connection.provider === "youtube" && connection.external_account_id
+    ? `https://www.youtube.com/channel/${encodeURIComponent(connection.external_account_id)}`
+    : undefined;
+}
+
 export const PROVIDER_LABELS: Record<SocialProviderId, string> = {
-  youtube: "YouTube Shorts",
+  youtube: "YouTube",
   tiktok: "TikTok",
   instagram: "Instagram Reels",
-};
-
-export const PRIVACY_LABELS: Record<SocialPrivacyLevel, string> = {
-  public: "Public",
-  unlisted: "Unlisted",
-  private: "Private (only me)",
-};
-
-export const POST_STATUS_LABELS: Record<SocialPostStatus, string> = {
-  scheduled: "Scheduled",
-  queued: "Queued",
-  publishing: "Publishing",
-  published: "Published",
-  failed: "Failed",
-  cancelled: "Cancelled",
 };
 
 export const ACTIVE_POST_STATUSES: SocialPostStatus[] = ["queued", "publishing"];
@@ -169,19 +165,4 @@ export function parseHashtagInput(value: string): string[] {
     .split(/[\s,]+/)
     .map((tag) => tag.replace(/^#/, "").trim())
     .filter(Boolean);
-}
-
-export function durationBucketLabel(bucket: string): string {
-  switch (bucket) {
-    case "under_20s":
-      return "Under 20s";
-    case "20_to_35s":
-      return "20–35s";
-    case "35_to_50s":
-      return "35–50s";
-    case "over_50s":
-      return "Over 50s";
-    default:
-      return bucket;
-  }
 }

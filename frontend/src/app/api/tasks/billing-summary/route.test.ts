@@ -32,7 +32,7 @@ describe("/api/tasks/billing-summary", () => {
       .mockResolvedValueOnce(Response.json(pastDueFree))
       .mockResolvedValueOnce(Response.json({ ...pastDueFree, plan: "pro" }));
 
-    const response = await GET();
+    const response = await GET(new Request("http://localhost/api/tasks/billing-summary"));
 
     expect(response.status).toBe(200);
     expect(restorePastDueEntitlement).toHaveBeenCalledWith("user-1");
@@ -44,9 +44,30 @@ describe("/api/tasks/billing-summary", () => {
       Response.json({ plan: "pro", subscription_status: "active", subscription_provider: "stripe" }),
     );
 
-    const response = await GET();
+    const response = await GET(new Request("http://localhost/api/tasks/billing-summary"));
 
     expect(restorePastDueEntitlement).not.toHaveBeenCalled();
     await expect(response.json()).resolves.toMatchObject({ plan: "pro", subscription_status: "active" });
+  });
+
+  it("returns ETag and 304 Not Modified when If-None-Match matches", async () => {
+    const payload = { plan: "pro", subscription_status: "active", subscription_provider: "stripe" };
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json(payload))
+      .mockResolvedValueOnce(Response.json(payload));
+
+    const first = await GET(new Request("http://localhost/api/tasks/billing-summary"));
+    expect(first.status).toBe(200);
+    const etag = first.headers.get("etag");
+    expect(etag).toMatch(/^W\/"[a-f0-9]{32}"$/);
+
+    const second = await GET(
+      new Request("http://localhost/api/tasks/billing-summary", {
+        headers: { "If-None-Match": etag! },
+      }),
+    );
+    expect(second.status).toBe(304);
+    expect(second.headers.get("etag")).toBe(etag);
+    expect(await second.text()).toBe("");
   });
 });

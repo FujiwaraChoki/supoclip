@@ -166,6 +166,12 @@ describe("stripe-team-billing", () => {
         }),
       }),
     );
+
+    // Temporary access must never carry over as a Team checkout discount.
+    for (const [params] of stripeClientMock.checkout.sessions.create.mock.calls) {
+      expect(params).not.toHaveProperty("discounts");
+      expect(params.allow_promotion_codes).not.toBe(true);
+    }
   });
 
   it("charges for every seat a team already fills when it subscribes again", async () => {

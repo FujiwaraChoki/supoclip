@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import {
   Check, ChevronLeft, ChevronRight, Download, Flame, Loader2, MessageSquare,
@@ -30,6 +30,7 @@ export interface WallClip extends WorkflowClipFields {
   relevance_score: number;
   clip_order: number;
   video_url: string;
+  thumbnail_url?: string | null;
   virality_score: number;
   hook_score: number;
   engagement_score: number;
@@ -90,7 +91,7 @@ function sourceMoments(clip: WallClip): SourceRange[] | null {
   return Array.isArray(ranges) && ranges.length > 1 ? ranges : null;
 }
 
-export function ClipTile({ clip, taskId, busy, best, editable, partTotal, onOpen, onDownload, onDelete }: {
+export const ClipTile = memo(function ClipTile({ clip, taskId, busy, best, editable, partTotal, onOpen, onDownload, onDelete }: {
   clip: WallClip;
   taskId: string;
   busy: boolean;
@@ -115,6 +116,7 @@ export function ClipTile({ clip, taskId, busy, best, editable, partTotal, onOpen
       >
         <ClipCover
           src={getClipUrl(clip.video_url, clip.filename)}
+          poster={clip.thumbnail_url ? getClipUrl(clip.thumbnail_url) : null}
           className="aspect-[9/16] rounded-xl ring-1 ring-black/5 transition-shadow duration-200 group-hover:shadow-xl"
         >
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/25" />
@@ -168,7 +170,7 @@ export function ClipTile({ clip, taskId, busy, best, editable, partTotal, onOpen
       </div>
     </article>
   );
-}
+});
 
 const BREAKDOWN = [
   { key: "hook_score", labelKey: "hook", icon: MessageSquare },
@@ -200,7 +202,13 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
   useEffect(() => {
     if (!clip) return;
     const onKey = (event: KeyboardEvent) => {
-      if ((event.target as HTMLElement | null)?.closest("input, textarea")) return;
+      if (document.querySelector("[data-slot=sheet-content]")) return;
+      if (
+        (event.target as HTMLElement | null)?.closest(
+          "input, textarea, select, [contenteditable=true], [role=listbox], [role=combobox], [role=checkbox], [role=switch], [role=slider]",
+        )
+      )
+        return;
       if (event.key === "ArrowRight" || event.key === "j") { event.preventDefault(); onNavigate(1); }
       if (event.key === "ArrowLeft" || event.key === "k") { event.preventDefault(); onNavigate(-1); }
     };
@@ -214,7 +222,13 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
         {clip && (
           <>
             <div className="relative flex items-center justify-center bg-stone-950 p-3 md:p-4">
-              <DynamicVideoPlayer key={clip.id} src={getClipUrl(clip.video_url, clip.filename)} autoPlay className="h-[min(58dvh,560px)]! md:h-[min(80dvh,640px)]!" />
+              <DynamicVideoPlayer
+                key={clip.id}
+                src={getClipUrl(clip.video_url, clip.filename)}
+                poster={clip.thumbnail_url ? getClipUrl(clip.thumbnail_url) : undefined}
+                autoPlay
+                className="h-[min(58dvh,560px)]! md:h-[min(80dvh,640px)]!"
+              />
             </div>
             <div className="flex min-h-0 flex-col overflow-y-auto">
               <div className="flex items-center justify-between gap-2 border-b px-5 py-3 pr-12 text-xs text-muted-foreground">
@@ -287,21 +301,25 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
                 {clip.text && <TranscriptPreview text={clip.text} clipTitle={clipTitle(clip, t)} />}
                 {children}
               </div>
-              <div className="mt-auto flex flex-wrap items-center gap-2 border-t bg-muted/30 px-5 py-3">
-                <Button size="sm" onClick={onDownload} disabled={busy}>
-                  {busy ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}{t("download")}
-                </Button>
-                {editable && (
-                  <Button size="sm" variant="outline" asChild>
-                    <Link href={`/tasks/${taskId}/edit?clip=${clip.id}`}><Scissors className="size-4" />{t("openInEditor")}</Link>
+              <div className="mt-auto border-t bg-muted/30 px-5 py-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button size="sm" onClick={onDownload} disabled={busy}>
+                    {busy ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}{t("download")}
                   </Button>
-                )}
-                {actions}
-                {onDelete && (
-                  <Button size="sm" variant="ghost" className="ml-auto text-muted-foreground hover:bg-destructive/10 hover:text-destructive" onClick={onDelete}>
-                    <Trash2 className="size-4" />{t("delete")}
-                  </Button>
-                )}
+                  {editable && (
+                    <Button size="sm" variant="outline" asChild>
+                      <Link href={`/tasks/${taskId}/edit?clip=${clip.id}`}><Scissors className="size-4" />{t("openInEditor")}</Link>
+                    </Button>
+                  )}
+                  {actions}
+                  {onDelete && (
+                    <Button size="sm" variant="ghost" className="ml-auto text-muted-foreground hover:bg-destructive/10 hover:text-destructive" onClick={onDelete}>
+                      <Trash2 className="size-4" />{t("delete")}
+                    </Button>
+                  )}
+                </div>
+                {/* Says what the editor is for, at the moment someone is judging the clip. */}
+                {editable && <p className="mt-2 text-xs text-muted-foreground">{t("editHint")}</p>}
               </div>
             </div>
           </>
@@ -387,7 +405,7 @@ function usePhaseClock(key: string, clip: number | undefined, initialSince: numb
   return clock;
 }
 
-export function ProcessingPanel({ status, progress, message, phaseSince, sourceSeconds, upload = false, outputs, remainingSeconds, clipProgress, workflow = "highlights" }: {
+export const ProcessingPanel = memo(function ProcessingPanel({ status, progress, message, phaseSince, sourceSeconds, upload = false, outputs, remainingSeconds, clipProgress, workflow = "highlights" }: {
   status: string;
   progress: number;
   message: string;
@@ -469,7 +487,7 @@ export function ProcessingPanel({ status, progress, message, phaseSince, sourceS
       <p className="mt-3 text-xs text-muted-foreground">{t("leavePage")}</p>
     </section>
   );
-}
+});
 
 function stepLabel(t: TaskT, workflow: Workflow, step: (typeof STEPS)[number]["id"]) {
   const key = `stepsByWorkflow.${workflow}.${step}`;

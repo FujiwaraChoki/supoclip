@@ -76,6 +76,97 @@ def pipeline(tmp_path, monkeypatch):
     set_config_override(None)
 
 
+@pytest.mark.parametrize("provider,setting", [
+    ("soniox", "soniox_model"), ("whisper", "whisper_model"),
+    ("assemblyai", "fast_mode_transcript_model"), ("assemblyai", "assembly_ai_speech_model"),
+])
+def test_transcription_settings_partition_both_caches(provider, setting):
+    from src.services.task_service import TaskService
+
+    config = SimpleNamespace(transcription_provider=provider, transcription_language="en")
+    def keys():
+        args = ("upload://one.mp4", "upload", "fast")
+        return (TaskService._build_transcript_cache_key(TaskService._build_cache_key(*args), config, "fast"),
+                checkpoint_input_key(*args, "auto", config))
+
+    initial = keys()
+    config.transcription_language = "de"
+    assert all(a != b for a, b in zip(initial, keys()))
+    config.transcription_language = "en"
+    setattr(config, setting, "nano" if provider == "assemblyai" else "changed")
+    assert all(a != b for a, b in zip(initial, keys()))
+    config.transcription_provider = "youtube_captions"
+    assert all(a != b for a, b in zip(initial, keys()))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tagged", [True, False])
+async def test_untrusted_word_timings_force_a_fresh_analysis(pipeline, tagged):
+    p = pipeline
+    p.state["fail_sections"] = False
+    timings = dict(p.words)
+    if tagged:
+        timings["transcription_profile"] = {"provider": "whisper", "language": "en", "model": "base"}
+    p.source.with_suffix(".transcript_cache.json").write_text(json.dumps(timings))
+    await p.run(cached_transcript="old", cached_analysis_json=json.dumps({
+        "most_relevant_segments": [{"start_time": "00:00", "end_time": "00:20"}],
+    }))
+    p.transcription.assert_awaited_once()
+    p.analysis.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_fast_and_balanced_reuse_timings_for_the_same_resolved_models(pipeline):
+    from src.transcription_profile import transcription_profile
+
+    p = pipeline
+    p.config.assembly_ai_speech_model = ""
+    p.config.fast_mode_transcript_model = "universal-3-5-pro"
+    p.state["fail_sections"] = False
+    p.source.with_suffix(".transcript_cache.json").write_text(json.dumps({
+        **p.words, "transcription_profile": transcription_profile(p.config, "fast"),
+    }))
+    await p.run(cached_transcript="Hello", processing_mode="balanced")
+    p.transcription.assert_not_awaited()
+
+
+def test_youtube_captions_replace_previous_provider_timings(tmp_path, monkeypatch):
+    from src.media import transcription
+
+    source = tmp_path / "source.mp4"
+    source.with_suffix(".transcript_cache.json").write_text(json.dumps({"words": [{"text": "old"}]}))
+    config = SimpleNamespace(transcription_provider="youtube_captions")
+    monkeypatch.setattr(transcription, "get_config", lambda: config)
+    monkeypatch.setattr(transcription, "_get_transcript_with_youtube_captions", lambda _: "New")
+    assert transcription.get_video_transcript(source, source_url="https://example.com/video") == "New"
+    data = transcription.load_cached_transcript_data(source)
+    assert data["words"] == []
+    assert data["transcription_profile"]["provider"] == "youtube_captions"
+
+
+@pytest.mark.parametrize("provider", ["assemblyai", "whisper"])
+def test_transcriber_writes_the_profile_that_processing_expects(provider, monkeypatch, tmp_path):
+    from src.media import transcription
+    from src.transcription_profile import transcription_profile
+
+    config = SimpleNamespace(
+        transcription_provider=provider, transcription_language="en", fast_mode_transcript_model="nano",
+        assembly_ai_api_key="test", assembly_ai_http_timeout_seconds=5, whisper_model="base",
+    )
+    source = tmp_path / "recording.mp4"
+    monkeypatch.setattr(transcription, "get_config", lambda: config)
+    monkeypatch.setattr(transcription, "_prepare_audio_for_transcription", lambda path: path)
+    monkeypatch.setattr(transcription, "format_transcript_for_analysis", lambda _: ["Hello"])
+    monkeypatch.setattr(
+        transcription, "_submit_and_wait_for_assemblyai_transcript",
+        lambda *_: SimpleNamespace(text="Hello", words=[], status="completed"),
+    )
+    monkeypatch.setattr(transcription, "transcribe_with_whisper", lambda *_: {"text": "Hello", "segments": []})
+    transcription.get_video_transcript(source, speech_model=config.fast_mode_transcript_model)
+    saved = transcription.load_cached_transcript_data(source)
+    assert saved["transcription_profile"] == transcription_profile(config, "fast")
+
+
 @pytest.mark.asyncio
 async def test_section_failure_reuses_paid_stages_and_restores_missing_word_timings(pipeline):
     p = pipeline
@@ -297,3 +388,60 @@ async def test_new_word_timings_discard_a_frozen_workflow_plan(series):
 
     assert series.plan.await_count == 2
     assert result["workflow_plan_restored"] is False
+
+
+@pytest.mark.asyncio
+async def test_final_highlight_plan_needs_only_timing_sidecar(pipeline, monkeypatch):
+    p = pipeline
+    p.state["fail_sections"] = False
+    first = await p.run()
+    p.source.unlink()
+    p.source.with_suffix(".transcript_cache.json").unlink()
+    monkeypatch.setattr(module, "download_analysis_source", lambda *a, **kw: pytest.fail("fetched audio"))
+    materialize = module.materialize_clip_source
+    paths = []
+
+    def check_words(*args, **kwargs):
+        path = kwargs["audio_path"].with_suffix(".transcript_cache.json")
+        paths.append(path)
+        assert json.loads(path.read_text())["words"] == p.words["words"]
+        return materialize(*args, **kwargs)
+
+    monkeypatch.setattr(module, "materialize_clip_source", check_words)
+    resumed = await p.run()
+    assert resumed["segments_to_render"] == first["segments_to_render"]
+    assert paths and not paths[0].exists()
+    p.transcription.assert_awaited_once()
+    p.analysis.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cached", [False, True])
+async def test_resumed_highlights_keep_words_on_full_media(pipeline, monkeypatch, tmp_path, cached):
+    p = pipeline
+    p.state["fail_sections"] = False
+    first = await p.run()
+    p.state["fail_sections"] = True
+    full = tmp_path / "full.mp4"
+    full.write_bytes(b"video")
+    monkeypatch.setattr(module, "cached_full_media", lambda *_: full if cached else None)
+    monkeypatch.setattr(module, "download_analysis_source", lambda *a, **kw: pytest.fail("fetched audio"))
+    VideoService.download_video.return_value = full
+    result = await p.run()
+    assert result["segments_to_render"] == first["segments_to_render"]
+    assert len(p.state["downloaded_plans"]) == (1 if cached else 2)
+    assert VideoService.download_video.await_count == (0 if cached else 1)
+    assert json.loads(full.with_suffix(".transcript_cache.json").read_text())["words"] == p.words["words"]
+
+
+@pytest.mark.asyncio
+async def test_changed_transcription_profile_requires_actual_audio(pipeline):
+    p = pipeline
+    p.state["fail_sections"] = False
+    await p.run()
+    p.state["checkpoint"]["transcript_data"]["transcription_profile"] = {
+        "provider": "whisper", "language": "en", "model": "base",
+    }
+    await p.run()
+    assert p.transcription.await_count == 2
+    assert p.transcription.await_args.args[0] == p.source

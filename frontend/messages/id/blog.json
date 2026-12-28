@@ -163,7 +163,7 @@
     "choose": {
       "heading": "Yang mana yang sebaiknya kamu pilih?",
       "p1": "Pilih SupoClip untuk pustaka podcast, wawancara, webinar, atau VOD siaran yang ingin kamu manfaatkan ulang lewat pipeline yang bisa disesuaikan. SupoClip menyatukan penemuan clip, penilaian, caption, dan framing vertikal sambil memberimu kebebasan untuk memeriksa dan mengembangkan aplikasi.",
-      "p2": "Kalau kebutuhan utamamu adalah meng-clip siaran saat masih berjalan dan memposting hasilnya secara otomatis, evaluasi alur langsung yang diiklankan supo.live. Alur video rekaman SupoClip tidak boleh diperlakukan sebagai pengganti terverifikasi untuk fitur-fitur itu."
+      "p2": "Kalau kebutuhan utamamu adalah meng-clip siaran saat masih berjalan, SupoClip juga bisa melakukannya di Creator dan Team: memotong bagian terbaru dari stream YouTube, Twitch, atau Kick, atau terus meng-clip setiap 30 menit sampai stream berakhir. Bandingkan dengan alur langsung yang diiklankan supo.live sebelum memilih."
     },
     "start": {
       "heading": "Mulai bangun alur clipping yang kamu kendalikan",
@@ -184,11 +184,11 @@
       },
       "1": {
         "question": "Apakah SupoClip gratis untuk di-host sendiri?",
-        "answer": "SupoClip mengizinkan hosting mandiri dan fork untuk tujuan nonkomersial, dan kreator perorangan boleh meng-host-nya sendiri untuk membuat clip bagi kanal monetisasi milik mereka sendiri. Perusahaan, agensi, pekerjaan untuk klien, dan hosting berbayar memerlukan izin tertulis terlebih dahulu dari Shiori LLC. Menjalankannya tetap melibatkan perangkat atau hosting, penyimpanan, transkripsi, dan pemakaian LLM berbayar apa pun. SupoClip yang di-host punya ketentuan layanan dan harganya sendiri."
+        "answer": "SupoClip mengizinkan hosting mandiri dan fork untuk tujuan nonkomersial, dan kreator perorangan boleh meng-host-nya sendiri untuk membuat clip bagi kanal monetisasi milik mereka sendiri. Perusahaan, agensi, pekerjaan untuk klien, dan hosting berbayar memerlukan izin tertulis terlebih dahulu dari Yves Computer Company LLC. Menjalankannya tetap melibatkan perangkat atau hosting, penyimpanan, transkripsi, dan pemakaian LLM berbayar apa pun. SupoClip yang di-host punya ketentuan layanan dan harganya sendiri."
       },
       "2": {
         "question": "Bisakah SupoClip menggantikan clipping siaran langsung dan posting otomatis?",
-        "answer": "Perbandingan ini merekomendasikan SupoClip untuk video rekaman dan VOD siaran. Supo.live mengiklankan clipping selama siaran langsung dan posting sosial terjadwal; kemampuan itu tidak diklaim sebagai padanan SupoClip di sini."
+        "answer": "Sebagian besar, ya. SupoClip memotong video rekaman dan VOD siaran di semua paket, dan di Creator dan Team juga meng-clip stream YouTube, Twitch, dan Kick saat masih live serta menjadwalkan posting ke akun yang terhubung. Supo.live juga mengiklankan clipping selama siaran langsung dan posting terjadwal; bandingkan detail yang penting bagimu."
       }
     },
     "closing": "Jelajahi <openSource>panduan video clipper open source</openSource> kami atau baca <comparison>perbandingan SupoClip vs OpusClip</comparison>."
@@ -202,7 +202,12 @@
     "summary": "Perbandingan berdampingan tentang apa yang didokumentasikan tiap produk, di mana keduanya berbeda, dan mana yang cocok dengan alur kerjamu.",
     "breadcrumb": "SupoClip vs OpusClip",
     "notCovered": "Tidak dibahas oleh sumber di bawah",
+    "interview": {
+      "scope": "Kedua contoh ini hasil suntingan SupoClip dari wawancara berdurasi 11 menit 41 detik. Kami belum memiliki hasil OpusClip untuk rekaman ini.",
+      "method": "Buka rekaman asli dan gunakan wawancara lengkap di kedua alat dengan bahasa, bingkai, dan durasi yang sama. Simpan potongan otomatis. Apakah bagian pada 00:22 dan 08:04 bisa dipahami tanpa konteks tambahan? Catat koreksi teks dan potongan, waktu penyuntingan dan pemrosesan, serta jumlah klip yang disetujui."
+    },
     "toc": {
+      "same-interview": "Cara membandingkan wawancara yang sama",
       "verdict": "Jawaban singkat",
       "comparison": "Berdampingan",
       "pricing": "Model harga",
@@ -223,7 +228,7 @@
       },
       "2": {
         "question": "Apakah SupoClip yang di-host punya paket gratis?",
-        "answer": "Tidak. Aplikasi yang di-host membutuhkan langganan Pro atau Creator untuk memproses video. Jalur gratisnya adalah host sendiri kode open source, yang tidak punya batas paket; kamu hanya membayar infrastruktur sendiri dan penyedia AI yang kamu konfigurasi."
+        "answer": "Klip pertama gratis tanpa kartu kredit. Untuk melanjutkan, kamu perlu berlangganan. Paket Team mencakup tiga pengguna dan 60 jam bersama seharga US$69 per bulan."
       },
       "3": {
         "question": "Yang mana lebih cepat atau membuat clip yang lebih baik?",
@@ -255,7 +260,7 @@
       },
       "pricing": {
         "label": "Model harga",
-        "supoclip": "Yang di-host: paket bulanan dengan jumlah video tetap. Yang di-host sendiri: tanpa batas paket.",
+        "supoclip": "Paket hosting menghitung menit video sumber. Hosting mandiri tidak memiliki batas paket.",
         "opusclip": "Paket dengan kredit untuk menit pemrosesan, plus paket gratis (<plans>pusat bantuan</plans>)"
       },
       "watermark": {
@@ -279,7 +284,7 @@
     "pricing": {
       "heading": "Model harga: kredit vs. paket vs. infrastrukturmu sendiri",
       "p1": "Artikel <plans>paket dan kredit</plans> OpusClip menjelaskan paket berbayar yang memakai kredit untuk menit pemrosesan, plus paket gratis. Artikel <watermark>watermark</watermark>-nya mengatakan ekspor paket gratis bisa membawa watermark OpusClip. Harga paket dan jumlah kredit berubah, jadi cek halaman harga OpusClip yang terkini alih-alih mengandalkan angka yang disalin ke postingan blog.",
-      "p2": "SupoClip menawarkan dua jalur. Aplikasi yang di-host punya <pro>{proName}</pro> seharga ${proPrice}/bulan untuk {proLimit} jam video dalam 720p dan <scale>{scaleName}</scale> seharga ${scalePrice}/bulan untuk {scaleLimit} jam dalam 1080p, dengan tagihan tahunan setara dua bulan gratis. Tidak ada paket yang di-host secara gratis; pemrosesan membutuhkan langganan. Jalur host sendiri adalah perangkat lunak gratis tanpa batas paket. Kamu membayar server dan API AI apa pun yang kamu konfigurasi, dan <guide>panduan host sendiri</guide> menunjukkan penyiapan yang sepenuhnya lokal tanpa biaya AI per permintaan."
+      "p2": "SupoClip menawarkan dua jalur. Aplikasi yang di-host punya <pro>{proName}</pro> seharga ${proPrice}/bulan untuk {proLimit} jam video dalam 720p dan <scale>{scaleName}</scale> seharga ${scalePrice}/bulan untuk {scaleLimit} jam dalam 1080p, dengan tagihan tahunan setara dua bulan gratis. Klip pertama gratis tanpa kartu kredit. Untuk melanjutkan, kamu perlu berlangganan. Paket Team mencakup tiga pengguna dan 60 jam bersama seharga US$69 per bulan. Jalur host sendiri adalah perangkat lunak gratis tanpa batas paket. Kamu membayar server dan API AI apa pun yang kamu konfigurasi, dan <guide>panduan host sendiri</guide> menunjukkan penyiapan yang sepenuhnya lokal tanpa biaya AI per permintaan."
     },
     "chooseSupoclip": {
       "heading": "Kapan SupoClip lebih cocok",
@@ -330,11 +335,11 @@
     "faqs": {
       "0": {
         "question": "Apakah SupoClip yang di-host sendiri gratis?",
-        "answer": "SupoClip mengizinkan hosting mandiri dan fork untuk tujuan nonkomersial, dan kreator perorangan boleh meng-host-nya sendiri untuk membuat clip bagi kanal monetisasi milik mereka sendiri. Perusahaan, agensi, pekerjaan untuk klien, dan hosting berbayar memerlukan izin tertulis terlebih dahulu dari Shiori LLC. Kamu tetap membayar perangkat atau server sendiri, serta pemakaian transkripsi cloud atau LLM apa pun yang kamu konfigurasi. Penyiapan Whisper + Ollama menghindari biaya AI per permintaan, tapi butuh komputasi lokal yang cukup."
+        "answer": "SupoClip mengizinkan hosting mandiri dan fork untuk tujuan nonkomersial, dan kreator perorangan boleh meng-host-nya sendiri untuk membuat clip bagi kanal monetisasi milik mereka sendiri. Perusahaan, agensi, pekerjaan untuk klien, dan hosting berbayar memerlukan izin tertulis terlebih dahulu dari Yves Computer Company LLC. Kamu tetap membayar perangkat atau server sendiri, serta pemakaian transkripsi cloud atau LLM apa pun yang kamu konfigurasi. Penyiapan Whisper + Ollama menghindari biaya AI per permintaan, tapi butuh komputasi lokal yang cukup."
       },
       "1": {
         "question": "Bisakah SupoClip berjalan tanpa layanan AI cloud sama sekali?",
-        "answer": "Ya, untuk analisis clip. Atur TRANSCRIPTION_PROVIDER=whisper untuk mentranskripsi secara lokal dan LLM=ollama:<model> untuk memilih clip dengan model lokal. Mengunduh tautan YouTube tetap butuh akses internet; file yang diunggah tidak. B-roll opsional memakai API Pexels."
+        "answer": "Ya, untuk analisis clip. Atur TRANSCRIPTION_PROVIDER=whisper untuk mentranskripsi secara lokal dan LLM=ollama:'<model>' untuk memilih clip dengan model lokal. Mengunduh tautan YouTube tetap butuh akses internet; file yang diunggah tidak. B-roll opsional memakai API Pexels."
       },
       "2": {
         "question": "Apakah saya butuh GPU?",

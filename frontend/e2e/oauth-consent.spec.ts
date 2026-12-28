@@ -26,7 +26,6 @@ test("a connector asks for access and is sent back with a code", async ({ page }
   await page.goto("/oauth/consent?request=req-1");
   await expect(page.getByRole("heading", { name: "Allow Claude to use your SupoClip account?" })).toBeVisible();
   await expect(page.getByText("Spend your plan's video minutes")).toBeVisible();
-  await page.screenshot({ path: "test-results/oauth-consent.png", fullPage: true });
 
   await page.getByRole("button", { name: "Allow" }).click();
   await expect(page.getByText("back at the connector")).toBeVisible();
@@ -38,7 +37,6 @@ test("at the key limit Allow is off and settings are linked", async ({ page }) =
   await page.goto("/oauth/consent?request=req-1");
   await expect(page.getByText(/You already have 25 active API keys/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Allow" })).toBeDisabled();
-  await page.screenshot({ path: "test-results/oauth-consent-limit.png", fullPage: true });
 });
 
 test("an unverified user sends the link without leaving the page", async ({ page }) => {
@@ -54,7 +52,6 @@ test("an unverified user sends the link without leaving the page", async ({ page
   await expect(page.getByRole("button", { name: /Send again in \d+s/ })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Allow" })).toBeDisabled();
   expect(sent).toMatchObject({ email: "alex@example.com", callbackURL: "/oauth/consent?request=req-1" });
-  await page.screenshot({ path: "test-results/oauth-consent-verify.png", fullPage: true });
 });
 
 test("an expired request says how to start again", async ({ page }) => {

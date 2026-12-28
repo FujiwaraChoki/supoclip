@@ -25,6 +25,7 @@ from ...database import get_db
 from ...media_storage import is_s3
 from ...services.social_service import SocialError, SocialService
 from ...utils.async_helpers import run_in_thread
+from ..conditional import conditional_json_response
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/social", tags=["social"])
@@ -113,7 +114,11 @@ async def list_providers(request: Request, db: AsyncSession = Depends(get_db)):
                 filtered.append(provider)
         providers = filtered
     can_schedule = enabled and await service.can_schedule(ctx.user_id, team_id=ctx.team_id)
-    return {"enabled": enabled, "can_schedule": can_schedule, "providers": providers}
+    return conditional_json_response(
+        request,
+        {"enabled": enabled, "can_schedule": can_schedule, "providers": providers},
+        cache_control="private, no-cache",
+    )
 
 
 @router.get("/connections")
@@ -122,7 +127,11 @@ async def list_connections(request: Request, db: AsyncSession = Depends(get_db))
     connections = await _service(request, db).list_connections(
         ctx.user_id, team_id=ctx.team_id
     )
-    return {"connections": connections, "total": len(connections)}
+    return conditional_json_response(
+        request,
+        {"connections": connections, "total": len(connections)},
+        cache_control="private, no-cache",
+    )
 
 
 @router.get("/connections/{account_id}/publishing-options")
@@ -220,17 +229,29 @@ async def list_posts(
     clip_id: Optional[str] = None,
     status: Optional[str] = None,
     limit: int = 100,
+    starts_at: Optional[str] = None,
+    ends_at: Optional[str] = None,
 ):
+    """Posts, newest first; with ``starts_at``/``ends_at``, the calendar window in time order."""
     ctx = await _allowed_context(request, db)
-    posts = await _service(request, db).list_posts(
-        ctx.user_id,
-        task_id=task_id,
-        clip_id=clip_id,
-        status=status,
-        limit=limit,
-        team_id=ctx.team_id,
+    try:
+        posts = await _service(request, db).list_posts(
+            ctx.user_id,
+            task_id=task_id,
+            clip_id=clip_id,
+            status=status,
+            limit=limit,
+            team_id=ctx.team_id,
+            starts_at=starts_at,
+            ends_at=ends_at,
+        )
+    except SocialError as exc:
+        raise _http_error(exc)
+    return conditional_json_response(
+        request,
+        {"posts": posts, "total": len(posts)},
+        cache_control="private, no-cache",
     )
-    return {"posts": posts, "total": len(posts)}
 
 
 @router.post("/captions")
@@ -286,9 +307,10 @@ async def create_post(request: Request, db: AsyncSession = Depends(get_db)):
 async def get_performance(request: Request, db: AsyncSession = Depends(get_db)):
     """Aggregate audience performance, grouped the same way the AI uses it."""
     ctx = await _allowed_context(request, db)
-    return await _service(request, db).get_performance_summary(
+    payload = await _service(request, db).get_performance_summary(
         ctx.user_id, team_id=ctx.team_id
     )
+    return conditional_json_response(request, payload, cache_control="private, no-cache")
 
 
 @router.get("/performance/timeseries")
@@ -297,18 +319,48 @@ async def get_views_timeseries(
 ):
     """Daily new views across published posts, for the analytics chart."""
     ctx = await _allowed_context(request, db)
-    return await _service(request, db).get_views_timeseries(
+    payload = await _service(request, db).get_views_timeseries(
         ctx.user_id, days=days, team_id=ctx.team_id
     )
+    return conditional_json_response(request, payload, cache_control="private, no-cache")
 
 
 @router.get("/posts/{post_id}")
 async def get_post(post_id: str, request: Request, db: AsyncSession = Depends(get_db)):
     ctx = await _allowed_context(request, db)
     try:
-        return {"post": await _service(request, db).get_post(ctx.user_id, post_id, team_id=ctx.team_id)}
+        post = await _service(request, db).get_post(ctx.user_id, post_id, team_id=ctx.team_id)
     except SocialError as exc:
         raise _http_error(exc)
+    return conditional_json_response(request, {"post": post}, cache_control="private, no-cache")
+
+
+@router.patch("/posts/{post_id}")
+async def update_post(post_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    """Reschedule or reword a scheduled post."""
+    ctx = await _allowed_context(request, db)
+    body = await _json_body(request)
+    hashtags = body.get("hashtags")
+    if isinstance(hashtags, str):
+        hashtags = [hashtags]
+    for field in ("scheduled_for", "title", "caption"):
+        if field in body and body[field] is not None and not isinstance(body[field], str):
+            raise HTTPException(status_code=422, detail=f"{field} must be a string")
+    if hashtags is not None and not isinstance(hashtags, list):
+        raise HTTPException(status_code=422, detail="hashtags must be a list")
+    try:
+        post = await _service(request, db).update_post(
+            ctx.user_id,
+            post_id,
+            scheduled_for=body.get("scheduled_for"),
+            title=body.get("title"),
+            caption=body.get("caption"),
+            hashtags=hashtags,
+            team_id=ctx.team_id,
+        )
+    except SocialError as exc:
+        raise _http_error(exc)
+    return {"post": post}
 
 
 @router.post("/posts/{post_id}/cancel")

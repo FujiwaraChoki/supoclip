@@ -3,14 +3,15 @@
 // at 1.6× and lands through 0.95 to 1.0 (keyframes 0 / 110 / 180 ms, easeOutQuad) with a seeded ±3° tilt: white fill,
 // black outline 0.1 em, hard drop shadow 8u down. It holds until the cue ends and fades over the last 120 ms. Captions
 // are hidden while it shows; flash, shake and glitch come as their own cues.
-import type { DrawOp } from "../host";
-import type { DrawerContext } from "../registry";
-import type { AccentCue } from "../types";
-import { clamp01, easeOutQuad, keyframes } from "../easing";
-import { placeAt, textOp } from "../layout";
-import { BASE_LOOKS, baseCaptionOps } from "./base";
-import { registerAccent, registerCaptionStyle } from "../registry";
-import { widthAt } from "./anchor";
+import type { DrawOp } from "../host.ts";
+import type { DrawerContext } from "../registry.ts";
+import type { AccentCue } from "../types.ts";
+import { clamp01, easeOutQuad, keyframes } from "../easing.ts";
+import { placeAt, textOp } from "../layout.ts";
+import { BASE_LOOKS, baseCaptionOps } from "./base.ts";
+import { registerAccent, registerCaptionStyle } from "../registry.ts";
+import { widthAt } from "./anchor.ts";
+import { writtenText } from "../spacing.ts";
 
 const DEG = Math.PI / 180;
 
@@ -33,7 +34,7 @@ export const slamScale = (local: number): number =>
   keyframes([{ t: 0, v: 1.6 }, { t: 0.11, v: 0.95, ease: easeOutQuad }, { t: 0.18, v: 1, ease: easeOutQuad }], local);
 
 /** The keyword as drawn: upper case, whitespace collapsed. */
-export const slamText = (text: string): string => text.trim().replace(/\s+/g, " ").toLocaleUpperCase();
+export const slamText = (text: string): string => writtenText(text.trim().replace(/\s+/g, " ")).toLocaleUpperCase();
 
 /** Font size (px) for the keyword: 60 % of the width at rest, capped at 35 % of the height. */
 export function slamPx(width: number, height: number, u: number, textWidthAtPx: (px: number) => number): number {

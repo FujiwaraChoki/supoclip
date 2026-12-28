@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { invalidateWorkspaces } from "@/hooks/use-workspace";
+import { uploadVideoFile } from "@/lib/video-upload";
 import { WORKFLOWS } from "@/lib/workflows";
 import HomeApp from "./home-app";
 
@@ -27,6 +28,7 @@ vi.mock("@/lib/auth-client", () => ({
 vi.mock("@/lib/video-upload", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/video-upload")>()),
   readVideoDuration: vi.fn(async () => durations.seconds),
+  uploadVideoFile: vi.fn((await importOriginal<typeof import("@/lib/video-upload")>()).uploadVideoFile),
 }));
 
 vi.mock("@/lib/datafast", () => ({ track: analytics.track }));
@@ -112,6 +114,8 @@ let summaryResponse: Record<string, unknown>;
 let teamsResponse: Record<string, unknown>;
 
 beforeEach(() => {
+  // Switches and the part picker's slider measure themselves.
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   summaryResponse = billingSummary;
   teamsResponse = {};
   // The billing and workspace hooks keep their last answer for a few seconds. Nothing is
@@ -1098,8 +1102,6 @@ describe("a video over the per-video limit", () => {
 
   beforeEach(() => {
     productEvents.trackEvent.mockClear();
-    // The part picker's slider measures itself.
-    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     Element.prototype.scrollIntoView = vi.fn();
   });
   afterEach(() => invalidateWorkspaces());
@@ -1137,6 +1139,406 @@ describe("a video over the per-video limit", () => {
     await waitFor(() => expect(created).toHaveLength(1));
     await act(async () => {});
     expect(eventsNamed("video_too_long_shown")).toHaveLength(0);
+  });
+
+  /** Answers the paste-time length check (and anything else listed) before the default mock. */
+  function respond(routes: Record<string, (init?: RequestInit) => Response>) {
+    const fetchMock = vi.mocked(fetch);
+    const fallback = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      const route = Object.keys(routes).find((path) => url.includes(path));
+      return route ? routes[route](init) : fallback(input, init);
+    });
+    return fetchMock;
+  }
+  const check = (overrides: Record<string, unknown> = {}) => () => Response.json({
+    source_type: "youtube", title: "Long stream", duration_seconds: 10_020, max_duration_seconds: 7200,
+    fits: false, min_range_seconds: 60, ...overrides,
+  });
+  const callsTo = (path: string) => vi.mocked(fetch).mock.calls.filter(([input]) => String(input).includes(path));
+
+  it("offers a part as soon as a long link is pasted, before Generate", async () => {
+    await renderHome();
+    respond({ "/api/tasks/source-check": check() });
+    fireEvent.change(urlInput(), { target: { value: LINK } });
+
+    const panel = await screen.findByTestId("source-range-panel");
+    expect(within(panel).getByRole("button", { name: "Clip this part" })).toBeVisible();
+    expect(created).toHaveLength(0);
+    expect(JSON.parse(String(callsTo("/api/tasks/source-check")[0][1]?.body))).toEqual({ url: LINK });
+    await waitFor(() => expect(eventsNamed("video_too_long_shown")).toHaveLength(1));
+    expect(eventsNamed("video_too_long_shown")[0][1]).toMatchObject({ detected_on: "paste", duration_minutes: 167 });
+  });
+
+  it("sends the default part of a video a fraction of a second over the limit", async () => {
+    await renderHome();
+    respond({ "/api/tasks/source-check": check({ duration_seconds: 7200.4 }) });
+    fireEvent.change(urlInput(), { target: { value: LINK } });
+    const panel = await screen.findByTestId("source-range-panel");
+    expect(within(panel).queryByText(/That's the whole video/)).toBeNull();
+    fireEvent.click(within(panel).getByRole("button", { name: "Clip this part" }));
+    await waitFor(() => expect(created).toHaveLength(1));
+    expect(created[0].source).toMatchObject({ start_seconds: 0, end_seconds: 7200 });
+  });
+
+  it("leaves the form alone when the pasted link fits the plan", async () => {
+    await renderHome();
+    respond({ "/api/tasks/source-check": check({ duration_seconds: 1800, fits: true }) });
+    fireEvent.change(urlInput(), { target: { value: LINK } });
+    await waitFor(() => expect(callsTo("/api/tasks/source-check")).toHaveLength(1));
+    await act(async () => {});
+    expect(screen.queryByTestId("source-range-panel")).toBeNull();
+    expect(screen.queryByTestId("length-error")).toBeNull();
+  });
+
+  describe("when the plan takes the whole video", () => {
+    const generate = async () => {
+      const button = screen.getByRole("button", { name: "Generate clips" });
+      await waitFor(() => expect(button).toBeEnabled());
+      fireEvent.click(button);
+      await waitFor(() => expect(created).toHaveLength(1));
+      return created[0].source as Record<string, unknown>;
+    };
+    const setTime = (name: string, value: string) => {
+      const field = screen.getByRole("textbox", { name });
+      fireEvent.change(field, { target: { value } });
+      fireEvent.blur(field);
+    };
+
+    async function pasteFittingLink() {
+      await renderHome();
+      respond({ "/api/tasks/source-check": check({ duration_seconds: 1830, fits: true }) });
+      fireEvent.change(urlInput(), { target: { value: LINK } });
+      return screen.findByRole("switch", { name: "Clip only part of this video" });
+    }
+
+    it("clips only the part that was picked", async () => {
+      fireEvent.click(await pasteFittingLink());
+      setTime("Start", "5:00");
+      setTime("End", "15:00");
+      expect(screen.getByText("Clipping 10:00. Uses 10 minutes.")).toBeVisible();
+      expect(await generate()).toMatchObject({ url: LINK, start_seconds: 300, end_seconds: 900 });
+      await waitFor(() => expect(eventsNamed("source_range_chosen")[0]?.[1]).toMatchObject({ range_minutes: 10, over_limit: false }));
+      expect(eventsNamed("video_too_long_shown")).toHaveLength(0);
+    });
+
+    it("sends today's request when no part, or all of it, is picked", async () => {
+      const toggle = await pasteFittingLink();
+      expect(toggle).not.toBeChecked();
+      fireEvent.click(toggle);
+      expect(screen.getByText(/That's the whole video/)).toBeVisible();
+      const source = await generate();
+      expect(source).not.toHaveProperty("start_seconds");
+      expect(source).not.toHaveProperty("end_seconds");
+    });
+
+    it("clips part of an uploaded file, and leaves the part out of another workflow", async () => {
+      durations.seconds = 1830.4;
+      await renderHome();
+      vi.mocked(uploadVideoFile).mockResolvedValueOnce("upload://demo.mp4");
+      fireEvent.change(document.getElementById("video-upload") as HTMLInputElement, { target: { files: [videoFile("talk.mp4", 1000)] } });
+      fireEvent.click(await screen.findByRole("switch", { name: "Clip only part of this video" }));
+      setTime("Start", "10:00");
+      expect(screen.getByText("Clipping 20:30. Uses 21 minutes.")).toBeVisible();
+
+      pick(/Recap/);
+      expect(screen.queryByTestId("clip-part")).toBeNull();
+      const recap = screen.getByRole("button", { name: "Make recap" });
+      await waitFor(() => expect(recap).toBeEnabled());
+      createResponse = () => Response.json({ detail: "Try again" }, { status: 500 });
+      fireEvent.click(recap);
+      await waitFor(() => expect(created).toHaveLength(1));
+      expect(created[0].source).not.toHaveProperty("start_seconds");
+
+      createResponse = () => Response.json({ task_id: "task-1" });
+      vi.mocked(uploadVideoFile).mockResolvedValueOnce("upload://demo.mp4");
+      pick(/Highlights/);
+      const button = screen.getByRole("button", { name: "Generate clips" });
+      await waitFor(() => expect(button).toBeEnabled());
+      fireEvent.click(button);
+      await waitFor(() => expect(created).toHaveLength(2));
+      expect(created[1].source).toMatchObject({ url: "upload://demo.mp4", start_seconds: 600, end_seconds: 1830 });
+    });
+
+    it("holds Generate while the part is too short, and forgets it with the link", async () => {
+      fireEvent.click(await pasteFittingLink());
+      setTime("End", "0:30");
+      fireEvent.click(screen.getByRole("button", { name: "Generate clips" }));
+      await act(async () => {});
+      expect(screen.getByRole("alert")).toHaveTextContent("Pick at least 1 minute.");
+      expect(created).toHaveLength(0);
+
+      fireEvent.change(urlInput(), { target: { value: `${LINK}&t=1` } });
+      expect(screen.queryByTestId("clip-part")).toBeNull();
+      expect(await screen.findByRole("switch", { name: "Clip only part of this video" })).not.toBeChecked();
+    });
+  });
+
+  it("says a pasted stream is still live", async () => {
+    await renderHome();
+    respond({
+      "/api/tasks/source-check": () => Response.json({
+        detail: { code: "SOURCE_IS_LIVE", message: "live", platform: "YouTube", live_status: "is_live" },
+      }, { status: 422 }),
+    });
+    fireEvent.change(urlInput(), { target: { value: LINK } });
+    const alert = await screen.findByTestId("length-error");
+    expect(alert).toHaveAttribute("data-kind", "live");
+    expect(alert).toHaveTextContent("This stream is still live");
+    await waitFor(() => expect(eventsNamed("source_not_recording_shown")).toHaveLength(1));
+  });
+
+  it("says a recording is still processing when Generate finds out", async () => {
+    await renderHome();
+    createResponse = () => Response.json({
+      detail: { code: "SOURCE_PROCESSING", message: "processing", platform: "YouTube", live_status: "post_live" },
+    }, { status: 422 });
+    await submitLink();
+    const alert = await screen.findByTestId("length-error");
+    expect(alert).toHaveAttribute("data-kind", "processing");
+    expect(alert).toHaveTextContent("YouTube is still processing this recording");
+  });
+
+  it("points a channel link at its past broadcasts without asking the server", async () => {
+    await renderHome();
+    fireEvent.change(urlInput(), { target: { value: "https://www.twitch.tv/somechannel" } });
+    const alert = await screen.findByTestId("length-error");
+    expect(alert).toHaveAttribute("data-kind", "liveChannel");
+    expect(within(alert).getByRole("link", { name: "Open past broadcasts on Twitch" }))
+      .toHaveAttribute("href", "https://www.twitch.tv/somechannel/videos");
+    expect(callsTo("/api/tasks/source-check")).toHaveLength(0);
+  });
+
+  it("sells a Pro subscriber the plan that takes the whole video, priced, and keeps the link for the way back", async () => {
+    summaryResponse = {
+      ...billingSummary, subscription_provider: "stripe", billing_interval: "year",
+      max_youtube_duration_seconds: 7200, plan_max_duration_seconds: { pro: 7200, scale: 10_800 },
+    };
+    await renderHome();
+    let checkoutBody: Record<string, unknown> | null = null;
+    respond({
+      "/api/tasks/source-check": check(),
+      "/api/billing/upgrade-preview": () => Response.json({ preview: { plan: "scale", interval: "year", prorated_amount: 1403, currency: "usd" } }),
+      "/api/billing/checkout": (init) => {
+        checkoutBody = JSON.parse(String(init?.body));
+        return Response.json({ error: "stop here" }, { status: 500 });
+      },
+    });
+    fireEvent.change(urlInput(), { target: { value: LINK } });
+
+    const panel = await screen.findByTestId("source-range-panel");
+    const upgrade = within(panel).getByTestId("too-long-upgrade");
+    expect(upgrade).toHaveTextContent(/Upgrade to Creator and clip all/);
+    expect(await within(panel).findByTestId("too-long-prorated")).toHaveTextContent("$14.03");
+
+    fireEvent.click(upgrade);
+    await waitFor(() => expect(checkoutBody).not.toBeNull());
+    expect(checkoutBody).toMatchObject({ plan: "scale", interval: "year", return_to: "/?resume=generation" });
+    expect(eventsNamed("video_too_long_upgrade_clicked")[0][1]).toMatchObject({ covers_whole_video: true, price_shown: true });
+    // Checkout didn't open, so nothing is waiting for the way back.
+    expect(await within(panel).findByRole("alert")).toHaveTextContent("Checkout didn't open");
+    expect(storage.get("supoclip:pending-generation")).toBeUndefined();
+  });
+
+  it("clips the whole video in parts when the plan offers it", async () => {
+    await renderHome();
+    respond({
+      "/api/tasks/source-check": check({
+        duration_seconds: 28_800, max_duration_seconds: 10_800,
+        parts_offer: { parts: 9, part_seconds: 3600, minutes: 480, allowed: true },
+      }),
+    });
+    fireEvent.change(urlInput(), { target: { value: LINK } });
+    const panel = await screen.findByTestId("source-range-panel");
+    const whole = within(panel).getByTestId("whole-video-parts");
+    expect(whole).toHaveTextContent("Or clip all 8 h in 9 parts");
+    expect(whole).toHaveTextContent("Uses 480 minutes");
+
+    fireEvent.click(within(whole).getByRole("button", { name: "Clip all 9 parts" }));
+    await waitFor(() => expect(created).toHaveLength(1));
+    expect(created[0].source).toMatchObject({ url: LINK, parts: "all" });
+    expect(created[0].source).not.toHaveProperty("start_seconds");
+    expect(eventsNamed("whole_video_parts_chosen")[0][1]).toMatchObject({ parts: 9, duration_minutes: 480 });
+  });
+
+  it("tells other plans that Creator clips the whole video", async () => {
+    summaryResponse = { ...billingSummary, max_youtube_duration_seconds: 7200, plan_max_duration_seconds: { pro: 7200, scale: 10_800 } };
+    await renderHome();
+    respond({
+      "/api/tasks/source-check": check({
+        duration_seconds: 28_800,
+        parts_offer: { parts: 9, part_seconds: 3600, minutes: 480, allowed: false },
+      }),
+    });
+    fireEvent.change(urlInput(), { target: { value: LINK } });
+    const panel = await screen.findByTestId("source-range-panel");
+    expect(panel).toHaveTextContent("On Creator, you can clip all of it in 9 parts.");
+    expect(within(panel).queryByTestId("whole-video-parts")).toBeNull();
+  });
+
+  it("quotes the server's limit for the next plan", async () => {
+    summaryResponse = { ...billingSummary, plan_max_duration_seconds: { pro: 7200, scale: 14_400 } };
+    await renderHome();
+    respond({ "/api/tasks/source-check": check({ duration_seconds: 13_000 }) });
+    fireEvent.change(urlInput(), { target: { value: LINK } });
+    const panel = await screen.findByTestId("source-range-panel");
+    expect(within(panel).getByTestId("too-long-upgrade")).toHaveTextContent(/Upgrade to Creator and clip all/);
+  });
+
+  describe("a live stream pasted with live clipping on", () => {
+    const CHANNEL = "https://www.twitch.tv/demochannel";
+    const flagsOn = () => Response.json({ flags: { live_clipping: true } });
+    const liveDetected = (canClipLive: boolean) => () => Response.json({
+      detail: {
+        code: "LIVE_STREAM_DETECTED", message: "DemoChannel is live right now.",
+        live: { platform: "twitch", channel: "DemoChannel", channel_url: CHANNEL, title: "Demo stream", elapsed_seconds: 5400 },
+        can_clip_live: canClipLive, max_window_seconds: canClipLive ? 10_800 : 7200, default_window_seconds: 1800, follow_interval_seconds: 1800,
+      },
+    }, { status: 422 });
+    async function pasteLive() {
+      await waitFor(() => expect(callsTo("/api/feature-flags").length).toBeGreaterThan(0));
+      await act(async () => {});
+      fireEvent.change(urlInput(), { target: { value: CHANNEL } });
+    }
+
+    it("offers a Pro subscriber Creator for it, priced, and keeps the link for the way back", async () => {
+      summaryResponse = { ...billingSummary, subscription_provider: "stripe", billing_interval: "year" };
+      let checkoutBody: Record<string, unknown> | null = null;
+      respond({
+        "/api/feature-flags": flagsOn,
+        "/api/tasks/source-check": liveDetected(false),
+        "/api/billing/upgrade-preview": () => Response.json({ preview: { plan: "scale", interval: "year", prorated_amount: 1403, currency: "usd" } }),
+        "/api/billing/checkout": (init) => {
+          checkoutBody = JSON.parse(String(init?.body));
+          return Response.json({ url: "https://checkout.example/creator" });
+        },
+      });
+      await renderHome();
+      await pasteLive();
+
+      const upsell = await screen.findByTestId("live-upsell");
+      expect(within(screen.getByTestId("live-stream-panel")).getByText(/DemoChannel is live/)).toBeVisible();
+      expect(await within(upsell).findByTestId("live-prorated")).toHaveTextContent("$14.03");
+      expect(within(upsell).getByRole("link", { name: /Or clip a past broadcast/ })).toHaveAttribute("href", "https://www.twitch.tv/demochannel/videos");
+      expect(screen.queryByTestId("length-error")).toBeNull();
+
+      fireEvent.click(within(upsell).getByRole("button", { name: "Upgrade to Creator to clip DemoChannel live" }));
+      await waitFor(() => expect(checkoutBody).not.toBeNull());
+      expect(checkoutBody).toMatchObject({ plan: "scale", interval: "year", return_to: "/?resume=generation" });
+      expect(JSON.parse(storage.get("supoclip:pending-generation")!)).toMatchObject({ url: CHANNEL, live: true, plan: "scale" });
+      expect(eventsNamed("live_upgrade_clicked")[0][1]).toEqual({ platform: "twitch", plan: "pro", price_shown: true });
+      expect(created).toHaveLength(0);
+    });
+
+    it("shows a Creator the live controls as soon as the link is in", async () => {
+      summaryResponse = { ...billingSummary, plan: "scale", max_youtube_duration_seconds: 10_800 };
+      respond({ "/api/feature-flags": flagsOn, "/api/tasks/source-check": liveDetected(true) });
+      await renderHome();
+      await pasteLive();
+
+      const panel = await screen.findByTestId("live-stream-panel");
+      expect(within(panel).getByRole("combobox", { name: "Clip the last" })).toBeVisible();
+      expect(within(panel).getByRole("switch", { name: "Keep clipping until it ends" })).toBeVisible();
+      expect(screen.queryByTestId("live-upsell")).toBeNull();
+      expect(created).toHaveLength(0);
+    });
+
+    it("comes back from checkout with the live panel unlocked", async () => {
+      storage.set("supoclip:pending-generation", JSON.stringify({
+        url: CHANNEL, fileName: null, durationSeconds: null, live: true, plan: "scale", savedAt: Date.now(),
+      }));
+      navigation.params = new URLSearchParams("resume=generation&billing=upgraded");
+      summaryResponse = { ...billingSummary, plan: "scale", max_youtube_duration_seconds: 10_800 };
+      respond({ "/api/feature-flags": flagsOn, "/api/tasks/source-check": liveDetected(true) });
+      await renderHome();
+
+      expect(urlInput().value).toBe(CHANNEL);
+      const banner = await screen.findByTestId("resume-banner");
+      expect(banner).toHaveAttribute("data-state", "ready");
+      expect(banner).toHaveTextContent("Your stream link is back in the box");
+      const panel = await screen.findByTestId("live-stream-panel");
+      expect(within(panel).getByRole("combobox", { name: "Clip the last" })).toBeVisible();
+      expect(eventsNamed("pending_generation_restored")[0][1]).toEqual({ outcome: "upgraded", has_link: true, live: true });
+    });
+  });
+
+  describe("back from checkout", () => {
+    function cameBack(billing: string, pending: Record<string, unknown> = {}) {
+      storage.set("supoclip:pending-generation", JSON.stringify({
+        url: LINK, fileName: null, durationSeconds: 10_020, plan: "scale", savedAt: Date.now(), ...pending,
+      }));
+      navigation.params = new URLSearchParams(`resume=generation&billing=${billing}`);
+    }
+
+    it("keeps a free account's link when the paywall sends it to checkout", async () => {
+      summaryResponse = {
+        ...billingSummary, plan: "free", subscription_status: "inactive", subscription_provider: null, can_create_task: false, upgrade_required: true,
+      };
+      let checkoutBody: Record<string, unknown> | null = null;
+      respond({
+        "/api/billing/checkout": (init) => {
+          checkoutBody = JSON.parse(String(init?.body));
+          return Response.json({ url: "https://checkout.example/pro" });
+        },
+      });
+      await renderHome();
+      await submitLink();
+      fireEvent.click(await screen.findByRole("button", { name: "Continue with Pro" }));
+      await waitFor(() => expect(checkoutBody).not.toBeNull());
+      expect(checkoutBody).toMatchObject({ plan: "pro", return_to: "/?resume=generation" });
+      expect(JSON.parse(storage.get("supoclip:pending-generation")!)).toMatchObject({ url: LINK, fileName: null, live: false, plan: "pro" });
+    });
+
+    it("puts the link back and says it can be clipped whole once the plan is in effect", async () => {
+      cameBack("upgraded");
+      summaryResponse = { ...billingSummary, plan: "scale", max_youtube_duration_seconds: 10_800 };
+      respond({ "/api/tasks/source-check": check({ max_duration_seconds: 10_800, fits: true }) });
+      await renderHome();
+
+      expect(urlInput().value).toBe(LINK);
+      const banner = await screen.findByTestId("resume-banner");
+      expect(banner).toHaveAttribute("data-state", "ready");
+      expect(banner).toHaveTextContent("You're on Creator");
+      expect(navigation.replace).toHaveBeenCalledWith("/", { scroll: false });
+      expect(storage.get("supoclip:pending-generation")).toBeUndefined();
+      expect(eventsNamed("pending_generation_restored")[0][1]).toEqual({ outcome: "upgraded", has_link: true, live: false });
+      expect(screen.queryByTestId("source-range-panel")).toBeNull();
+    });
+
+    it("waits for the new plan while Stripe's confirmation is on its way", async () => {
+      cameBack("success");
+      summaryResponse = { ...billingSummary, plan: "pro", max_youtube_duration_seconds: 7200 };
+      await renderHome();
+      const banner = await screen.findByTestId("resume-banner");
+      expect(banner).toHaveAttribute("data-state", "waiting");
+      expect(banner).toHaveTextContent("Finishing your upgrade");
+    });
+
+    it("only puts the link back after a cancelled checkout", async () => {
+      cameBack("cancelled");
+      await renderHome();
+      expect(urlInput().value).toBe(LINK);
+      expect(screen.queryByTestId("resume-banner")).toBeNull();
+      expect(eventsNamed("pending_generation_restored")[0][1]).toEqual({ outcome: "cancelled", has_link: true, live: false });
+    });
+
+    it("asks for an upload again by name", async () => {
+      cameBack("upgraded", { url: null, fileName: "stream.mp4" });
+      summaryResponse = { ...billingSummary, plan: "scale", max_youtube_duration_seconds: 10_800 };
+      await renderHome();
+      expect(await screen.findByTestId("resume-banner")).toHaveTextContent("Add stream.mp4 again");
+      expect(urlInput().value).toBe("");
+    });
+  });
+
+  it("points to Chat only for people who still look for the agent here", async () => {
+    const { unmount } = render(<HomeApp />, { wrapper: TooltipProvider });
+    await waitFor(() => expect(urlInput()).toBeInTheDocument());
+    expect(screen.queryByRole("link", { name: /Looking for your agent/ })).toBeNull();
+    unmount();
+    render(<HomeApp agentMoved />, { wrapper: TooltipProvider });
+    expect(await screen.findByRole("link", { name: /Looking for your agent/ })).toHaveAttribute("href", "/agent");
   });
 
   it("offers a team workspace the part picker but no personal plan", async () => {

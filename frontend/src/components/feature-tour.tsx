@@ -9,11 +9,10 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { celebrate } from "@/lib/confetti";
 import { track } from "@/lib/datafast";
-import { crossesPages, dueTours, FEATURE_TOURS, TOUR_COOLDOWN_MS, type FeatureTour, type TourFlag, type TourStep } from "@/lib/feature-tours";
+import { crossesPages, dueTours, FEATURE_TOURS, TOUR_COOLDOWN_MS, TOUR_LAST_SHOWN_KEY, type FeatureTour, type TourFlag, type TourStep } from "@/lib/feature-tours";
 import type { Workflow } from "@/lib/workflows";
 import { WorkflowGlyph } from "@/components/workflow-picker";
 
-const LAST_SHOWN_KEY = "supoclip.featureTour.lastShown";
 const SEEN_KEY = "supoclip.featureTour.seen";
 const HANDOFF_KEY = "supoclip.featureTour.handoff";
 const START_DELAY_MS = 900;
@@ -51,7 +50,7 @@ const CLEAR_TOP = 72;
 const CLEAR_BOTTOM = 88;
 
 /** Scroll the target clear of the header and tab bar; one taller than the room is shown from its top. */
-function bringIntoView(element: HTMLElement) {
+export function bringIntoView(element: HTMLElement) {
   const rect = element.getBoundingClientRect();
   // Sideways first: the workflow cards scroll horizontally on a phone.
   if (rect.left < 0 || rect.right > window.innerWidth) {
@@ -147,7 +146,7 @@ function requestedTour(): FeatureTour | null {
 }
 
 /** Dims everything but the target, without blocking clicks. It follows the target as the page moves. */
-function Spotlight({ target }: { target: HTMLElement }) {
+export function Spotlight({ target }: { target: HTMLElement }) {
   const [box, setBox] = useState<DOMRect | null>(null);
   useEffect(() => {
     let frame = 0;
@@ -230,16 +229,18 @@ function AnnouncementMedia({ media, variantsUrl }: { media: Media; /** Previews 
  * else. It opens by asking, can be left at any step, shows once per account, and steps aside as
  * soon as the user gets to work or goes somewhere else.
  *
- * Mounted by the app shell on every signed-in page. A tour only starts on the create screen; a tour
+ * Mounted by the app shell on every signed-in page. A tour only starts on the create screen or the Chat tab; a tour
  * that crosses pages hands itself to the next page's host through session storage.
  */
-export function FeatureTourHost({ enabled, pathname, navigate, canStart = false, busy = false, onWorkflow, onEnd, onSettingsSection, onInspectorTab }: {
+export function FeatureTourHost({ enabled, pathname, navigate, canStart = false, busy = false, onWorkflow, onEnd, onSettingsSection, onInspectorTab, skip }: {
   enabled: boolean;
+  /** Tours this account never gets here (the Pebble onboarding group skips `welcome`). */
+  skip?: readonly string[];
   /** The page this host is on. */
   pathname: string;
   /** Go to another page for the next step. */
   navigate: (path: string) => void;
-  /** New tours start here (the create screen). Elsewhere a host only carries on a tour in progress. */
+  /** New tours start here (the create screen, the Chat tab). Elsewhere a host only carries on a tour in progress. */
   canStart?: boolean;
   /** The user is doing something: don't start, and leave if already showing. */
   busy?: boolean;
@@ -356,12 +357,12 @@ export function FeatureTourHost({ enabled, pathname, navigate, canStart = false,
     const timer = setTimeout(() => {
       if (started.current) return;
       const preview = requestedTour();
-      const recent = Date.now() - Number(readLocal(LAST_SHOWN_KEY) ?? 0) < TOUR_COOLDOWN_MS;
+      const recent = Date.now() - Number(readLocal(TOUR_LAST_SHOWN_KEY) ?? 0) < TOUR_COOLDOWN_MS;
       if (!preview && recent) return;
       const candidates = preview
         ? [preview]
         // A gated feature's tour waits until the feature is on for this account.
-        : dueTours(account.createdAt, [...account.seen, ...seenOnDevice()]).filter((tour) => !tour.requiresFlag || flags[tour.requiresFlag] === true);
+        : dueTours(account.createdAt, [...account.seen, ...seenOnDevice()]).filter((tour) => (!tour.requiresFlag || flags[tour.requiresFlag] === true) && !skip?.includes(tour.id));
       // A tour with nothing to show waits: its feature may not be open to this account yet.
       for (const tour of candidates) {
         const here = tour.steps.filter((step) => onPage(step, pathname) && reachable(step, openers.current));
@@ -377,7 +378,7 @@ export function FeatureTourHost({ enabled, pathname, navigate, canStart = false,
         setIndex(0);
         if (!preview) {
           track("feature_tour_shown", { tour: tour.id });
-          writeLocal(LAST_SHOWN_KEY, String(Date.now()));
+          writeLocal(TOUR_LAST_SHOWN_KEY, String(Date.now()));
           writeLocal(SEEN_KEY, JSON.stringify([...seenOnDevice(), tour.id]));
           record(tour.id, "shown");
         }
@@ -385,7 +386,7 @@ export function FeatureTourHost({ enabled, pathname, navigate, canStart = false,
       }
     }, START_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [account, flags, busy, canStart, pathname]);
+  }, [account, flags, busy, canStart, pathname, skip]);
 
   useEffect(() => {
     // They started working: keep what they have selected.

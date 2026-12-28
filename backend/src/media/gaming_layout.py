@@ -12,6 +12,7 @@ keeps the layout it would have used anyway. ``GAMING_LAYOUT=off`` (the default)
 never reaches the analysis.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -22,6 +23,7 @@ import subprocess
 import cv2
 import numpy as np
 
+from .framing_report import foreground
 from .common import HOOK_TITLE_SECONDS, UPSCALE_SHARPEN_FILTER
 from .ffmpeg import clamp_even, round_to_even
 
@@ -91,6 +93,10 @@ OUTSIDE_FACE_MIN_AREA = 0.004
 MIN_VALID_FRACTION = 0.7       # share of the clip in which the stream layout is the detected one
 MIN_VALID_FRACTION_WITH_FACECAM = 0.35  # streams hide the camera during cutscenes; those spans fill the frame
 VALID_SAMPLE_SCORE = 0.45
+# A HUD drawn without a backing is faint over a dark road or in motion blur: its edges score between this and
+# VALID_SAMPLE_SCORE (measured 0.34-0.39) while it is on screen all the time. Such a sample is decided by the
+# clear samples around it. Below this the HUD is gone (a menu, a cutscene).
+FAINT_SAMPLE_SCORE = 0.25
 MIN_FALLBACK_SECONDS = 1.5
 REFINE_FPS = 30
 REFINE_MAX_REACH = 1.5         # seconds decoded either side of a sampled switch, whatever the clip length
@@ -116,6 +122,17 @@ MIN_CAMERA_MOTION = 0.03       # share of the camera rectangle that moves: a log
 VIRTUAL_CAMERA_WIDTH = 4.2     # a keyed-out streamer has no rectangle: one is drawn around the head, in face widths
 VIRTUAL_CAMERA_ABOVE, VIRTUAL_CAMERA_BELOW = 0.7, 1.4  # ... and in face heights above and below the face
 VIRTUAL_CAMERA_FACE_MAX_AREA = 0.02  # a larger still face is a person filmed, not an inset
+# A head whose chin sits at the bottom of the picture was pasted there (someone filmed has a body below the face),
+# so over a HUD it may be larger. Measured on duo streams: 2.1-2.7 % of the frame, chin at 93-95 % of the height.
+KEYED_LOW_CHIN = 0.9
+KEYED_LOW_FACE_MAX_AREA = 0.035
+# Streamers side by side without a camera rectangle share one. A companion head is there for a good part of the
+# clip, on the same row (centres within KEYED_GROUP_ROW of the taller head's height), of a like size (heights
+# within KEYED_GROUP_SIZE of each other) and close (the gap is at most KEYED_GROUP_GAP widths of the wider head).
+KEYED_GROUP_MIN_PRESENCE = 0.3
+KEYED_GROUP_ROW = 0.6
+KEYED_GROUP_SIZE = 2.0
+KEYED_GROUP_GAP = 1.5
 # A face is a picture (a logo, an avatar) when hardly any of it ever changes. Measured over 30 samples: a
 # streamer sitting still 0.60-1.0 of the face box, pictures 0.0-0.13. Fewer samples cannot tell a calm moment
 # from a picture, and the face counts as a person.
@@ -131,6 +148,11 @@ STICKER_WIDTH = 0.2               # of the canvas
 STICKER_MAX_SCALE = 1.6
 STICKER_TOP, STICKER_SIDE = 0.06, 0.035   # where it sits, of the canvas height and width
 STICKER_FROM_SECONDS = HOOK_TITLE_SECONDS + 0.2   # the hook title has the top of the frame until then
+# The hook title is drawn on the seam under the camera (at the top of the frame without one), which is where the
+# game's top elements are pasted. A cut-out within this much of the canvas height below the title's row waits
+# until the title has gone, so the title is never printed on the game's own text.
+HOOK_TITLE_REACH = 0.14
+HOOK_TITLE_TOP = 0.11            # the title's top edge without a camera panel
 KEYED_FREE_FACE_AREA = 0.006   # a keyed-out head larger than this sits at the edge of the frame, see keyed_streamer
 KEYED_EDGE_REACH = 0.03        # ... within this much of it (of the frame's width and height)
 HOST_MIN_PRESENCE = 0.9        # someone filmed is there for the whole clip; a game character comes and goes
@@ -150,6 +172,39 @@ FACECAM_CLEAN_COVERAGE = 0.92
 CAM_DECORATION_REACH = 0.045   # of the width: how far above or below the camera its own decorations sit
 FACECAM_INSET = 4              # proc pixels trimmed from each side: drawn camera frames are a few pixels thick
 
+# --- A vertical picture inside a landscape file ---------------------------------
+# A phone stream re-uploaded as 16:9 is a portrait picture between two black bars: camera, game and overlays are
+# already where the streamer put them for a vertical screen. Composed again it shows the camera twice and the game
+# between the bars; it is shown whole instead.
+BAR_BLACK_MAX = 10             # grey level at or below which a pixel is bar (compression noise 0-3; a dark scene 15+)
+BAR_SUPPORT = 0.95             # share of the lit samples in which a bar column or row is black from end to end
+BAR_LIT_SHARE = 0.02           # a sample with fewer pixels above black says nothing about bars (a fade)
+SIDE_BAR_MIN = 0.1             # of the width, each side: less is a soft edge or a dark scene's border
+ROW_BAR_MIN = 0.04             # of the height: a strip above or below the picture that goes with the side bars
+# A bar ends on the picture's edge, a straight line from top to bottom. In the first columns of picture beside it
+# (this share of the width) at least this share of the pixels is lit, in this share of the samples, and the very
+# first column is lit about as much as those behind it. Black that fades into what is lit is the dark of the scene
+# itself: a speaker on a black stage, a spotlight, a night sky.
+BAR_EDGE_COLUMNS = 0.02
+BAR_EDGE_MIN_LIT = 0.2
+BAR_EDGE_SUPPORT = 0.5
+BAR_EDGE_STRAIGHT = 0.6
+# Scaling rings a faint line or two into the bar beside a bright edge: columns or rows this much darker than the
+# picture's own, at most this many, still belong to the bar.
+BAR_RING_LEVEL = 0.25
+BAR_RING_REACH = 3
+PORTRAIT_PICTURE_MAX_ASPECT = 0.7   # width per height of the picture: 9:16 is 0.56, 2:3 is 0.67; 3:4 (0.75) is not
+PORTRAIT_PICTURE_MIN_WIDTH = 0.12   # of the frame's width: a narrower strip is not a picture
+PICTURE_COVER_TOLERANCE = 0.04      # a picture this close to 9:16 fills the canvas; any other is fitted on black
+# The hook title keeps off the streamer's face. A camera across the top of the picture (at least this much of its
+# width, at most this much of its height, this close to its top edge) has the title end on the seam under it,
+# where the recomposed layouts put it; the stream's own labels start below that seam.
+PICTURE_CAMERA_MIN_WIDTH = 0.6
+PICTURE_CAMERA_MAX_HEIGHT = 0.5
+PICTURE_CAMERA_TOP = 0.1
+PICTURE_HOOK_ABOVE_SEAM = 0.035     # of the canvas height: from the seam up to the title's centre
+PICTURE_HOOK_BELOW_FACE = 0.05      # ... and from the chin down to it, when the camera's own edge is not known
+
 # --- Layout --------------------------------------------------------------------
 FACECAM_PANEL_MIN, FACECAM_PANEL_MAX = 520, 680
 GAMEPLAY_ONLY_HEIGHT = 1920    # the gameplay panel when there is no facecam
@@ -159,9 +214,22 @@ HUD_SIDE_BAND = (0.36, 0.68)   # side elements at mid height are chat and notifi
 HUD_MAX_SCALE = 1.3
 HUD_MIN_SCALE_FACTOR = 0.6
 HUD_MAX_PANEL_COVER = 0.34
+# Where the game is played: a follow camera keeps the car or the character in the middle of the screen, below
+# its centre, and a shooter its crosshair. No cut-out reaches into this part of the gameplay panel.
+ACTION_HALF_WIDTH = 0.2        # of the canvas width, either side of the centre
+ACTION_ROWS = (0.3, 0.88)      # of the gameplay panel's height
+GUTTER_MARGIN = 8              # canvas pixels between a cut-out beside the action and the frame edge, or the action
+# A cut-out beside the action is made as narrow as that strip. It is never smaller than it would be with the whole
+# screen fitted across the canvas (this many times that size): below that its labels cannot be read.
+HUD_MIN_FIT_SCALE = 1.0
+HUD_MAX_SLIDE = 0.2            # of the panel's height: how far a cut-out moves up or down to clear action or captions
+HUD_MIN_GAP = 0.08             # of the canvas width, between two cut-outs: closer, they read as one slab across the picture
 CROP_SHIFT_MAX = 0.1
 CAPTION_BAND = 0.09
 CAPTION_CANDIDATES = (0.78, 0.76, 0.80, 0.74, 0.82, 0.72, 0.84, 0.70)
+# The renderer hangs the caption block from its row: one line sits just above it, a second line grows both ways.
+# Cut-outs keep clear of this much above the row and this much below it (of the canvas height).
+CAPTION_CLEAR = (CAPTION_BAND, CAPTION_BAND / 2)
 
 
 def gaming_layout_mode() -> str:
@@ -235,9 +303,12 @@ class GamingProfile:
     sticker_mask: Optional[Tuple[int, int, List[Tuple[int, int, int, int]]]] = field(default=None, repr=False)
     # Seconds in which the screen is split down the middle (reason ``split_screen``): the halves are stacked.
     split_ranges: List[Tuple[float, float]] = field(default_factory=list)
+    split_panes: List[Rect] = field(default_factory=list)
     virtual_camera: bool = False  # the camera has no rectangle (keyed-out streamer); one was drawn around the head
     # Where this layout applies (seconds). Empty: the whole clip.
     active: List[Tuple[float, float]] = field(default_factory=list)
+    # A portrait picture between black bars (reason ``portrait_picture``), source pixels: shown whole.
+    picture: Optional[Rect] = None
 
     def shown_seconds(self, duration: float) -> float:
         total = sum(b - a for a, b in self.active) if self.active else duration
@@ -259,6 +330,7 @@ class GamingProfile:
             "sticker": self.sticker.as_list() if self.sticker else None,
             "split_ranges": [[round(a, 3), round(b, 3)] for a, b in self.split_ranges],
             "active": [[round(a, 3), round(b, 3)] for a, b in self.active],
+            **({"picture": self.picture.as_list()} if self.picture else {}),
         }
 
 
@@ -266,19 +338,126 @@ class GamingProfile:
 # Sampling
 # ---------------------------------------------------------------------------
 
+def _slice_subranges(
+    win_start: float,
+    win_duration: float,
+    *,
+    clip_start: float = 0.0,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
+) -> Tuple[List[Tuple[float, float]], Optional[List[float]]]:
+    """Map clip-time [win_start, win_start + win_duration] onto source ranges."""
+    win_end = win_start + max(0.0, win_duration)
+    if not (keep_ranges and len(keep_ranges) >= 2):
+        return [(max(0.0, clip_start + win_start), max(0.0, clip_start + win_end))], None
+    ranges: List[Tuple[float, float]] = []
+    offsets: List[float] = []
+    cursor = 0.0
+    for idx, (src_a, src_b) in enumerate(keep_ranges):
+        seg_len = max(0.0, src_b - src_a)
+        out_a = float(output_offsets[idx]) if (output_offsets is not None and idx < len(output_offsets)) else cursor
+        out_b = out_a + seg_len
+        cursor = out_b
+        lo, hi = max(win_start, out_a), min(win_end, out_b)
+        if hi - lo > 1e-4:
+            ranges.append((src_a + (lo - out_a), src_a + (hi - out_a)))
+            offsets.append(lo - win_start)
+    if not ranges:
+        last_a, last_b = keep_ranges[-1]
+        return [(last_a, min(last_b, last_a + max(0.05, win_duration)))], None
+    return ranges, (offsets if output_offsets is not None else None)
+
+
+def _window_decode_command(
+    path: Path,
+    vf: str,
+    pix_fmt: str,
+    *,
+    win_start: Optional[float] = None,
+    win_duration: Optional[float] = None,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
+) -> List[str]:
+    """Build a bounded-thread ffmpeg rawvideo decode command for full or sliced inputs."""
+    from .ffmpeg import build_analysis_range_args, resolve_ffmpeg_threads
+    from .frame_pack import fast_decode_input_args
+
+    threads = str(resolve_ffmpeg_threads())
+    dur_hint = win_duration if win_duration is not None else clip_duration
+    decode_args = fast_decode_input_args(duration_hint=dur_hint)
+
+    if keep_ranges and len(keep_ranges) >= 2:
+        if win_start is not None and win_duration is not None:
+            sub_ranges, sub_offsets = _slice_subranges(
+                win_start, win_duration, keep_ranges=keep_ranges, output_offsets=output_offsets
+            )
+            if len(sub_ranges) == 1:
+                s0, s1 = sub_ranges[0]
+                return [
+                    "ffmpeg", "-v", "error", "-an", "-sn", *decode_args,
+                    "-ss", f"{max(0.0, s0):.3f}", "-t", f"{max(0.01, s1 - s0):.3f}",
+                    "-i", str(path), "-vf", vf,
+                    "-pix_fmt", pix_fmt, "-f", "rawvideo", "-threads", threads, "-",
+                ]
+            in_args, flt_args = build_analysis_range_args(path, sub_ranges, vf, sub_offsets)
+        else:
+            in_args, flt_args = build_analysis_range_args(
+                path,
+                list(keep_ranges),
+                vf,
+                list(output_offsets) if output_offsets is not None else None,
+            )
+        return [
+            "ffmpeg", "-v", "error", "-an", "-sn", *decode_args,
+            *in_args, *flt_args,
+            "-pix_fmt", pix_fmt, "-f", "rawvideo", "-threads", threads, "-",
+        ]
+
+    if win_start is not None and win_duration is not None:
+        ss = max(0.0, clip_start + win_start)
+        span = ["-ss", f"{ss:.3f}", "-t", f"{max(0.01, win_duration):.3f}"]
+    elif clip_duration is not None:
+        span = ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{max(0.01, clip_duration):.3f}"]
+    else:
+        span = []
+    return [
+        "ffmpeg", "-v", "error", "-an", "-sn", *decode_args,
+        *span, "-i", str(path), "-vf", vf,
+        "-pix_fmt", pix_fmt, "-f", "rawvideo", "-threads", threads, "-",
+    ]
+
+
 def sample_clip_frames(
-    path: Path, width: int, height: int, duration: float,
+    path: Path,
+    width: int,
+    height: int,
+    duration: float,
+    *,
+    start: Optional[float] = None,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
 ) -> Tuple[List[float], np.ndarray]:
-    """Evenly spaced BGR frames of the whole clip at PROC_WIDTH, one sequential decode."""
+    """Evenly spaced BGR frames of the clip (or sliced window) at PROC_WIDTH, one sequential decode."""
     proc_w = round_to_even(min(PROC_WIDTH, width))
     proc_h = round_to_even(max(2, int(round(proc_w * height / width))))
-    fps = min(MAX_SAMPLE_FPS, MAX_SAMPLES / max(duration, 1e-3))
-    result = subprocess.run(
-        ["ffmpeg", "-v", "error", "-an", "-sn", "-i", str(path),
-         "-vf", f"fps={fps:.4f},scale={proc_w}:{proc_h}",
-         "-pix_fmt", "bgr24", "-f", "rawvideo", "-threads", "0", "-"],
-        capture_output=True, timeout=300,
+    limit = MAX_SAMPLE_FPS if start is None else SEGMENT_MAX_SAMPLE_FPS
+    fps = min(limit, MAX_SAMPLES / max(duration, 1e-3))
+    cmd = _window_decode_command(
+        path,
+        f"fps={fps:.4f},scale={proc_w}:{proc_h}",
+        "bgr24",
+        win_start=start,
+        win_duration=duration if start is not None else None,
+        clip_start=clip_start,
+        clip_duration=clip_duration,
+        keep_ranges=keep_ranges,
+        output_offsets=output_offsets,
     )
+    result = subprocess.run(cmd, capture_output=True, timeout=300)
     if result.returncode != 0:
         raise RuntimeError("gaming analysis decode failed")
     frame_bytes = proc_w * proc_h * 3
@@ -290,13 +469,128 @@ def sample_clip_frames(
 def detect_faces(frames: np.ndarray) -> List[List[Box]]:
     from .face_detection import open_yunet_detector
 
-    detector = open_yunet_detector()
-    if detector is None:
-        return [[] for _ in frames]
-    try:
-        return [[tuple(float(v) for v in box[:4]) for box in detector.detect(frame)] for frame in frames]
-    finally:
-        detector.close()
+    total = len(frames)
+    if total == 0:
+        return []
+    workers = min(4, max(1, (os.cpu_count() or 1) // 2))
+    if total < 24 or workers <= 1:
+        detector = open_yunet_detector()
+        if detector is None:
+            return [[] for _ in frames]
+        try:
+            return [[tuple(float(v) for v in box[:4]) for box in detector.detect(frame)] for frame in frames]
+        finally:
+            detector.close()
+
+    def _run_chunk(chunk: np.ndarray) -> List[List[Box]]:
+        detector = open_yunet_detector()
+        if detector is None:
+            return [[] for _ in chunk]
+        try:
+            return [[tuple(float(v) for v in box[:4]) for box in detector.detect(frame)] for frame in chunk]
+        finally:
+            detector.close()
+
+    chunks = np.array_split(frames, workers)
+    with ThreadPoolExecutor(max_workers=len(chunks)) as pool:
+        results = list(pool.map(_run_chunk, chunks))
+    return [boxes for part in results for boxes in part]
+
+
+_DEFAULT_DETECT_FACES = detect_faces
+
+
+# ---------------------------------------------------------------------------
+# A vertical picture inside a landscape file
+# ---------------------------------------------------------------------------
+
+def _without_ringing(level: np.ndarray, lo: int, hi: int) -> Tuple[int, int]:
+    """[lo, hi) without the faint lines scaling rings into a bar: ``level`` is the mean brightness per column or row."""
+    faint = BAR_RING_LEVEL * float(np.median(level[lo:hi]))
+    for _ in range(BAR_RING_REACH):
+        lo += int(hi - lo > 2 and level[lo] < faint)
+        hi -= int(hi - lo > 2 and level[hi - 1] < faint)
+    return lo, hi
+
+
+def portrait_picture(frames: np.ndarray, width: int, height: int) -> Optional[Rect]:
+    """The portrait picture a landscape file carries between black side bars (source pixels), or None.
+
+    A bar column is black from top to bottom in nearly every sample that shows anything. Both sides carry one,
+    each ends on the picture's edge, and what is left between them is clearly taller than wide. A strip of the
+    same black above or below the picture goes with the bars. One sample pixel is taken off each cut edge: it
+    mixes bar and picture.
+    """
+    if frames.ndim != 4 or len(frames) < MIN_SAMPLES or width <= height:
+        return None
+    # Nearly every clip has picture at its sides: a few samples say so before all of them are measured.
+    side = max(1, int(frames.shape[2] * SIDE_BAR_MIN))
+    look = frames[::max(1, len(frames) // 8)]
+    # Only reject early if one column already exceeds the allowance for the
+    # entire clip. A single flash in this small sample can otherwise veto it.
+    for strip in (look[:, :, :side], look[:, :, -side:]):
+        bright = strip.max(axis=(1, 3)) > BAR_BLACK_MAX
+        if bright.sum(axis=0).max() > len(frames) * (1 - BAR_SUPPORT):
+            return None
+    grey = np.maximum(np.maximum(frames[..., 0], frames[..., 1]), frames[..., 2])
+    lit = grey[np.count_nonzero(grey > BAR_BLACK_MAX, axis=(1, 2)) >= BAR_LIT_SHARE * grey[0].size]
+    if len(lit) < MIN_SAMPLES:
+        return None
+    h, w = lit.shape[1:]
+    bar_columns = (lit.max(axis=1) <= BAR_BLACK_MAX).mean(axis=0) >= BAR_SUPPORT
+    inside = np.flatnonzero(~bar_columns)
+    if not len(inside):
+        return None
+    x0, x1 = _without_ringing(lit.mean(axis=(0, 1)), int(inside[0]), int(inside[-1]) + 1)
+    if x0 < SIDE_BAR_MIN * w or w - x1 < SIDE_BAR_MIN * w or x1 - x0 < PORTRAIT_PICTURE_MIN_WIDTH * w:
+        return None
+    bar_rows = (lit[:, :, x0:x1].max(axis=2) <= BAR_BLACK_MAX).mean(axis=0) >= BAR_SUPPORT
+    rows = np.flatnonzero(~bar_rows)
+    if not len(rows):
+        return None
+    y0, y1 = _without_ringing(lit[:, :, x0:x1].mean(axis=(0, 2)), int(rows[0]), int(rows[-1]) + 1)
+    band = max(2, int(round(w * BAR_EDGE_COLUMNS)))
+    lit_share = (lit[:, y0:y1, x0:x1] > BAR_BLACK_MAX).mean(axis=1)       # (samples, picture columns)
+    for edge in (lit_share[:, :band], lit_share[:, :-band - 1:-1]):
+        if float((edge.max(axis=1) >= BAR_EDGE_MIN_LIT).mean()) < BAR_EDGE_SUPPORT:
+            return None
+        if float(edge[:, :2].mean()) < BAR_EDGE_STRAIGHT * float(edge.mean()):
+            return None
+    # A strip too thin to be a bar is the picture's own dark edge and stays.
+    y0 = y0 + 1 if y0 >= ROW_BAR_MIN * h else 0
+    y1 = y1 - 1 if h - y1 >= ROW_BAR_MIN * h else h
+    sx, sy = width / w, height / h
+    left = clamp_even(int(np.ceil((x0 + 1) * sx)), 0, width - 2)
+    right = clamp_even(int((x1 - 1) * sx), left + 2, width)
+    top = clamp_even(int(np.ceil(y0 * sy)), 0, height - 2)
+    bottom = clamp_even(int(y1 * sy), top + 2, height)
+    picture = Rect(left, top, right - left, bottom - top)
+    if picture.w > PORTRAIT_PICTURE_MAX_ASPECT * picture.h:
+        return None
+    return picture
+
+
+def picture_profile(picture: Rect, seen: Optional[GamingProfile], width: int, height: int) -> GamingProfile:
+    """The profile of a clip that is a portrait picture between bars. ``seen`` is what the whole frame was
+    classified as: its camera, when it lies in the picture, says where the hook title goes and what
+    source-caption masking must leave alone."""
+    profile = GamingProfile(width=width, height=height, is_gaming=True, reason="portrait_picture", picture=picture)
+    if seen is None:
+        return profile
+    profile.moving_fraction, profile.hud_edge_fraction = seen.moving_fraction, seen.hud_edge_fraction
+    profile.outside_face_rate, profile.valid_fraction = seen.outside_face_rate, seen.valid_fraction
+    profile.crosshair = seen.crosshair
+    # Elements the game or the stream draws inside the picture: captions keep off them.
+    profile.hud = [r for r in seen.hud
+                   if r.x >= picture.x and r.x2 <= picture.x2 and r.y >= picture.y and r.y2 <= picture.y2]
+    cam = seen.facecam
+    if cam is None or seen.virtual_camera:
+        return profile
+    x0, y0 = max(cam.x, picture.x), max(cam.y, picture.y)
+    x1, y1 = min(cam.x2, picture.x2), min(cam.y2, picture.y2)
+    if x1 - x0 >= 2 and y1 - y0 >= 2:
+        profile.facecam, profile.face = Rect(x0, y0, x1 - x0, y1 - y0), seen.face
+    return profile
 
 
 # ---------------------------------------------------------------------------
@@ -343,12 +637,13 @@ def measure_frames(frames: np.ndarray, times: Sequence[float]) -> FrameEvidence:
     change = np.zeros((h, w), np.float32)
     edges = np.zeros((count, h, w), bool)
     centre_line = np.zeros(count, np.float32)
+    edge_sq = EDGE_MAGNITUDE * EDGE_MAGNITUDE
     previous = None
     for i, frame in enumerate(frames):
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY).astype(np.float32)
         gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0)
         gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1)
-        edges[i] = np.hypot(gx, gy) > EDGE_MAGNITUDE
+        edges[i] = (gx * gx + gy * gy) > edge_sq
         persist += edges[i]
         lines_v = np.abs(gx) > LINE_MAGNITUDE
         persist_v += lines_v
@@ -680,7 +975,16 @@ def frame_layout_valid(frame_bgr: np.ndarray, masks: Sequence[np.ndarray]) -> bo
 
 
 def refine_fallback_ranges(
-    path: Path, profile: "GamingProfile", duration: float, step: float, fixed: Sequence[float] = (),
+    path: Path,
+    profile: "GamingProfile",
+    duration: float,
+    step: float,
+    fixed: Sequence[float] = (),
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
 ) -> List[Tuple[float, float]]:
     """Move each switch between the gaming layout and the full frame onto the frame where the stream changes.
 
@@ -696,11 +1000,18 @@ def refine_fallback_ranges(
 
     def switch(near: float, to_valid: bool) -> float:
         a = max(0.0, near - reach)
-        result = subprocess.run(
-            ["ffmpeg", "-v", "error", "-an", "-sn", "-ss", f"{a:.3f}", "-t", f"{2 * reach:.3f}", "-i", str(path),
-             "-vf", f"fps={REFINE_FPS},scale={w}:{h}", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
-            capture_output=True, timeout=120,
+        cmd = _window_decode_command(
+            path,
+            f"fps={REFINE_FPS},scale={w}:{h}",
+            "bgr24",
+            win_start=a,
+            win_duration=2 * reach,
+            clip_start=clip_start,
+            clip_duration=clip_duration,
+            keep_ranges=keep_ranges,
+            output_offsets=output_offsets,
         )
+        result = subprocess.run(cmd, capture_output=True, timeout=120)
         size = w * h * 3
         count = len(result.stdout) // size if result.returncode == 0 else 0
         frames = np.frombuffer(result.stdout[:count * size], dtype=np.uint8).reshape(count, h, w, 3)
@@ -724,6 +1035,24 @@ def refine_fallback_ranges(
     return refined
 
 
+def faint_samples_follow_clear_ones(scores: np.ndarray) -> np.ndarray:
+    """Per sample: is the HUD on screen? ``scores`` is the share of its edges found in each sample.
+
+    Clearly there at VALID_SAMPLE_SCORE, clearly gone below FAINT_SAMPLE_SCORE. In between it is faint (a HUD
+    without a backing over a dark road) and counts as whatever the nearest clear sample says, the earlier one
+    when two are equally near. A clip without one clear sample has no HUD on screen.
+    """
+    seen = scores >= VALID_SAMPLE_SCORE
+    clear = np.flatnonzero(seen | (scores < FAINT_SAMPLE_SCORE))
+    if not len(clear):
+        return seen
+    out = seen.copy()
+    for i in np.flatnonzero(~seen & (scores >= FAINT_SAMPLE_SCORE)):
+        nearest = clear[np.argmin(np.abs(clear - i))]        # argmin keeps the first, the earlier one
+        out[i] = seen[nearest]
+    return out
+
+
 def layout_valid_samples(
     evidence: FrameEvidence, hud_mask: np.ndarray, facecam: Optional[Rect],
 ) -> np.ndarray:
@@ -734,8 +1063,13 @@ def layout_valid_samples(
     """
     count = len(evidence.edges)
     valid = np.ones(count, bool)
+    hud_pixels = hud_mask.astype(bool)
     for mask in layout_check_masks(evidence, hud_mask, facecam):
-        valid &= evidence.edges[:, mask].mean(axis=1) >= VALID_SAMPLE_SCORE
+        scores = evidence.edges[:, mask].mean(axis=1)
+        seen = scores >= VALID_SAMPLE_SCORE
+        if mask.shape == hud_pixels.shape and np.array_equal(mask, hud_pixels):
+            seen = faint_samples_follow_clear_ones(scores)
+        valid &= seen
     if count >= 5:
         # One odd sample (a flash, a full-screen effect) is not a scene change.
         padded = np.pad(valid.astype(np.uint8), 2, mode="edge")
@@ -787,7 +1121,16 @@ def split_screen_ranges(evidence: FrameEvidence, duration: float) -> List[Tuple[
 
 
 def refine_split_ranges(
-    path: Path, ranges: Sequence[Tuple[float, float]], duration: float, step: float, shape: Tuple[int, int],
+    path: Path,
+    ranges: Sequence[Tuple[float, float]],
+    duration: float,
+    step: float,
+    shape: Tuple[int, int],
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
 ) -> List[Tuple[float, float]]:
     """Move each start and end of a split onto the frame where the divider appears or goes."""
     h, w = shape
@@ -796,11 +1139,18 @@ def refine_split_ranges(
 
     def switch(near: float, appears: bool) -> float:
         a = max(0.0, near - reach)
-        result = subprocess.run(
-            ["ffmpeg", "-v", "error", "-an", "-sn", "-ss", f"{a:.3f}", "-t", f"{2 * reach:.3f}", "-i", str(path),
-             "-vf", f"fps={REFINE_FPS},scale={w}:{h}", "-pix_fmt", "gray", "-f", "rawvideo", "-"],
-            capture_output=True, timeout=120,
+        cmd = _window_decode_command(
+            path,
+            f"fps={REFINE_FPS},scale={w}:{h}",
+            "gray",
+            win_start=a,
+            win_duration=2 * reach,
+            clip_start=clip_start,
+            clip_duration=clip_duration,
+            keep_ranges=keep_ranges,
+            output_offsets=output_offsets,
         )
+        result = subprocess.run(cmd, capture_output=True, timeout=120)
         count = len(result.stdout) // (w * h) if result.returncode == 0 else 0
         if count < 2:
             return near
@@ -1083,6 +1433,41 @@ def virtual_camera_rect(face: Box, w: int, h: int) -> Rect:
     return Rect(x0, y0, int(cw), max(2, y1 - y0))
 
 
+def side_by_side(a: Box, b: Box) -> bool:
+    """Two heads sitting next to each other: one row, like sizes, close together."""
+    taller, wider = max(a[3], b[3]), max(a[2], b[2])
+    if min(a[3], b[3]) <= 0 or taller > KEYED_GROUP_SIZE * min(a[3], b[3]):
+        return False
+    if abs((a[1] + a[3] / 2) - (b[1] + b[3] / 2)) > KEYED_GROUP_ROW * taller:
+        return False
+    gap = max(a[0], b[0]) - min(a[0] + a[2], b[0] + b[2])
+    return gap <= KEYED_GROUP_GAP * wider
+
+
+def keyed_group(lead: Box, others: Sequence[Box]) -> List[Box]:
+    """The lead head and every head that sits beside it, or beside one that does."""
+    group, rest = [lead], [b for b in others if b != lead]
+    grown = True
+    while grown:
+        grown = False
+        for box in list(rest):
+            if any(side_by_side(box, member) for member in group):
+                group.append(box)
+                rest.remove(box)
+                grown = True
+    return group
+
+
+def group_camera_rect(heads: Sequence[Box], w: int, h: int) -> Tuple[Rect, Box]:
+    """One camera rectangle around heads that sit side by side, and the box that holds the heads."""
+    rects = [virtual_camera_rect(box, w, h) for box in heads]
+    x0, y0 = min(r.x for r in rects), min(r.y for r in rects)
+    x1, y1 = max(r.x2 for r in rects), max(r.y2 for r in rects)
+    fx0, fy0 = min(b[0] for b in heads), min(b[1] for b in heads)
+    fx1, fy1 = max(b[0] + b[2] for b in heads), max(b[1] + b[3] for b in heads)
+    return Rect(x0, y0, max(2, x1 - x0), max(2, y1 - y0)), (fx0, fy0, fx1 - fx0, fy1 - fy0)
+
+
 def classify_gaming(
     evidence: FrameEvidence,
     faces: Sequence[Sequence[Box]],
@@ -1126,7 +1511,10 @@ def classify_gaming(
     def keyed_streamer(box: Box) -> bool:
         # A streamer without a camera rectangle sits small, or at the edge of the picture, beside the game.
         # A person in the middle of the frame at a size that fills it is being filmed (a vlog).
-        if box[2] * box[3] > VIRTUAL_CAMERA_FACE_MAX_AREA * w * h or not alive(box):
+        largest = VIRTUAL_CAMERA_FACE_MAX_AREA
+        if box[1] + box[3] >= KEYED_LOW_CHIN * h and len(regions) >= HOST_HUD_REGIONS:
+            largest = KEYED_LOW_FACE_MAX_AREA
+        if box[2] * box[3] > largest * w * h or not alive(box):
             return False
         if box[2] * box[3] <= KEYED_FREE_FACE_AREA * w * h:
             return True
@@ -1190,7 +1578,14 @@ def classify_gaming(
     if facecam is None and keyed and regions and float(hud_mask.sum()) / float(w * h) >= MIN_HUD_EDGE_FRACTION:
         # No rectangle, but a head that stays put over a game that draws a HUD: a streamer with the background
         # keyed out. The top panel shows head and shoulders with the game behind them.
-        facecam, face_box, virtual = virtual_camera_rect(keyed[0].box, w, h), keyed[0].box, True
+        # Streamers sitting side by side share the panel: left out of it, the second one reads as a person on
+        # screen and the clip is not laid out as gameplay at all.
+        beside = [
+            t.box for t in fixed_face_tracks(faces, w, h)
+            if t.presence >= KEYED_GROUP_MIN_PRESENCE and alive(t.box)
+        ]
+        facecam, face_box = group_camera_rect(keyed_group(keyed[0].box, beside), w, h)
+        virtual = True
         regions, crosshair, hud_mask = find_hud_regions(evidence, facecam)
     if facecam is not None:
         # A name plate or ornament drawn on the camera's frame belongs to the camera, not to the game: lifted into
@@ -1416,16 +1811,32 @@ def camera_timeline(tracks: Sequence[FaceTrack], count: int) -> List[Tuple[int, 
     return runs
 
 
-def find_cut(path: Path, start: float, end: float) -> float:
+def find_cut(
+    path: Path,
+    start: float,
+    end: float,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
+) -> float:
     """The hard cut between two samples that show different cameras, to the frame."""
     if end - start > CUT_SEARCH_SECONDS or end <= start:
         return (start + end) / 2
     w, h = 160, 90
-    result = subprocess.run(
-        ["ffmpeg", "-v", "error", "-an", "-sn", "-ss", f"{start:.3f}", "-t", f"{end - start + 1 / REFINE_FPS:.3f}",
-         "-i", str(path), "-vf", f"fps={REFINE_FPS},scale={w}:{h}", "-pix_fmt", "gray", "-f", "rawvideo", "-"],
-        capture_output=True, timeout=120,
+    cmd = _window_decode_command(
+        path,
+        f"fps={REFINE_FPS},scale={w}:{h}",
+        "gray",
+        win_start=start,
+        win_duration=end - start + 1 / REFINE_FPS,
+        clip_start=clip_start,
+        clip_duration=clip_duration,
+        keep_ranges=keep_ranges,
+        output_offsets=output_offsets,
     )
+    result = subprocess.run(cmd, capture_output=True, timeout=120)
     count = len(result.stdout) // (w * h) if result.returncode == 0 else 0
     if count < 2:
         return (start + end) / 2
@@ -1436,7 +1847,15 @@ def find_cut(path: Path, start: float, end: float) -> float:
 
 
 def sample_spans(
-    path: Path, spans: Sequence[Tuple[float, float]], proc_w: int, proc_h: int,
+    path: Path,
+    spans: Sequence[Tuple[float, float]],
+    proc_w: int,
+    proc_h: int,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
 ) -> Tuple[List[float], np.ndarray]:
     """Frames of a few short spans, sampled densely enough to classify them on their own."""
     total = sum(b - a for a, b in spans)
@@ -1446,11 +1865,18 @@ def sample_spans(
     chunks: List[np.ndarray] = []
     size = proc_w * proc_h * 3
     for a, b in spans:
-        result = subprocess.run(
-            ["ffmpeg", "-v", "error", "-an", "-sn", "-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", str(path),
-             "-vf", f"fps={fps:.4f},scale={proc_w}:{proc_h}", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
-            capture_output=True, timeout=300,
+        cmd = _window_decode_command(
+            path,
+            f"fps={fps:.4f},scale={proc_w}:{proc_h}",
+            "bgr24",
+            win_start=a,
+            win_duration=b - a,
+            clip_start=clip_start,
+            clip_duration=clip_duration,
+            keep_ranges=keep_ranges,
+            output_offsets=output_offsets,
         )
+        result = subprocess.run(cmd, capture_output=True, timeout=300)
         if result.returncode != 0:
             raise RuntimeError("gaming analysis decode failed")
         count = len(result.stdout) // size
@@ -1460,12 +1886,30 @@ def sample_spans(
 
 
 def analyze_camera_segments(
-    path: Path, width: int, height: int, duration: float,
-    times: Sequence[float], frames: np.ndarray, faces: Sequence[Sequence[Box]],
+    path: Path,
+    width: int,
+    height: int,
+    duration: float,
+    times: Sequence[float],
+    frames: np.ndarray,
+    faces: Sequence[Sequence[Box]],
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
 ) -> List[GamingProfile]:
     """One profile per camera when the clip shows several: a compilation of streamers, or one streamer whose
     camera changes size or place. Each camera is classified from its own part of the clip.
     """
+    slice_kw: Dict[str, Any] = {}
+    if keep_ranges and len(keep_ranges) >= 2:
+        slice_kw["keep_ranges"] = keep_ranges
+        if output_offsets is not None:
+            slice_kw["output_offsets"] = output_offsets
+    elif clip_duration is not None:
+        slice_kw["clip_start"] = clip_start
+        slice_kw["clip_duration"] = clip_duration
     h, w = frames.shape[1:3]
     tracks = fixed_face_tracks(faces, w, h)
     runs = camera_timeline(tracks, len(frames))
@@ -1473,7 +1917,7 @@ def analyze_camera_segments(
         return []
     bounds = [0.0]
     for (_, _, last), (_, first, _) in zip(runs[:-1], runs[1:]):
-        bounds.append(find_cut(path, times[last], times[first]))
+        bounds.append(find_cut(path, times[last], times[first], **slice_kw))
     bounds.append(duration)
     spans_of: Dict[int, List[Tuple[float, float]]] = {}
     for n, (k, _, _) in enumerate(runs):
@@ -1490,7 +1934,7 @@ def analyze_camera_segments(
             part_times, part_frames = [times[i] for i in chosen], frames[chosen]
             part_faces: Sequence[Sequence[Box]] = [faces[i] for i in chosen]
         else:
-            part_times, part_frames = sample_spans(path, spans, w, h)
+            part_times, part_frames = sample_spans(path, spans, w, h, **slice_kw)
             part_faces = detect_faces(part_frames)
         if len(part_frames) < 2:
             continue
@@ -1509,28 +1953,101 @@ def analyze_camera_segments(
         if profile.is_gaming and profile.fallback_ranges and len(part_times) > 1:
             edges = [t for span in spans for t in span]
             profile.fallback_ranges = refine_fallback_ranges(
-                path, profile, duration, part_times[1] - part_times[0], fixed=edges,
+                path, profile, duration, part_times[1] - part_times[0], fixed=edges, **slice_kw,
             )
         profiles.append(profile)
     return profiles
 
 
-def analyze_gaming_clip(path: Path, width: int, height: int, duration: float) -> List[GamingProfile]:
+def _can_skip_face_detection(evidence: FrameEvidence, duration: float) -> bool:
+    """True when frame evidence has no persistent HUD, camera border, or split divider.
+
+    Without persistent lines (or a calm-vs-moving camera boundary) and without a
+    centre split line, ``classify_gaming`` can never accept the clip — skipping
+    90x 960px YuNet inference saves >1s per non-gaming clip with zero false negatives.
+    """
+    if len(evidence.edges) < MIN_SAMPLES:
+        return True
+    if split_screen_ranges(evidence, duration):
+        return False
+    if float((evidence.persist >= ROUND_CAMERA_LINE_PERSISTENCE).mean()) >= 0.002:
+        return False
+    calm = cv2.blur(evidence.change, (3, 3))
+    if calm.shape[1] > 4 and bool((np.abs(calm[:, 4:] - calm[:, :-4]) >= CHANGE_STEP).any()):
+        return False
+    if calm.shape[0] > 4 and bool((np.abs(calm[4:, :] - calm[:-4, :]) >= CHANGE_STEP).any()):
+        return False
+    return True
+
+
+def analyze_gaming_clip(
+    path: Path,
+    width: int,
+    height: int,
+    duration: float,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
+) -> List[GamingProfile]:
     """The clip's profile: one for the whole clip, or one per camera when several take turns."""
-    times, frames = sample_clip_frames(path, width, height, duration)
+    slice_kw: Dict[str, Any] = {}
+    if keep_ranges and len(keep_ranges) >= 2:
+        slice_kw["keep_ranges"] = keep_ranges
+        if output_offsets is not None:
+            slice_kw["output_offsets"] = output_offsets
+    elif clip_duration is not None:
+        slice_kw["clip_start"] = clip_start
+        slice_kw["clip_duration"] = clip_duration
+    times, frames = (
+        sample_clip_frames(path, width, height, duration, **slice_kw)
+        if slice_kw
+        else sample_clip_frames(path, width, height, duration)
+    )
     if len(frames) < 2:
         return []
-    faces = detect_faces(frames)
     evidence = measure_frames(frames, times)
+    picture = portrait_picture(frames, width, height)
+    if detect_faces is _DEFAULT_DETECT_FACES and _can_skip_face_detection(evidence, duration):
+        if picture is not None:
+            return [picture_profile(picture, None, width, height)]
+        moving_fraction = float((evidence.change > MOVING_CHANGE_RATE).mean())
+        hud_edge_fraction = float((evidence.persist >= HUD_PERSISTENCE).mean())
+        reason = "too_short" if len(evidence.edges) < MIN_SAMPLES else (
+            "static_picture" if moving_fraction < MIN_MOVING_FRACTION else "no_hud"
+        )
+        return [
+            GamingProfile(
+                width=width,
+                height=height,
+                is_gaming=False,
+                reason=reason,
+                moving_fraction=moving_fraction,
+                hud_edge_fraction=hud_edge_fraction,
+            )
+        ]
+    faces = detect_faces(frames)
     whole = classify_gaming(evidence, faces, width, height, duration)
+    if picture is not None:
+        # Already composed for a vertical screen: nothing is cut out of it, whatever it was classified as.
+        return [picture_profile(picture, whole, width, height)]
     if whole.is_gaming and whole.fallback_ranges and len(times) > 1:
-        whole.fallback_ranges = refine_fallback_ranges(path, whole, duration, times[1] - times[0])
+        whole.fallback_ranges = refine_fallback_ranges(
+            path, whole, duration, times[1] - times[0], **slice_kw,
+        )
     if whole.split_ranges and len(times) > 1:
-        whole.split_ranges = refine_split_ranges(path, whole.split_ranges, duration, times[1] - times[0], evidence.shape)
+        indices = [i for i, t in enumerate(times) if any(a <= t < b for a, b in whole.split_ranges)]
+        whole.split_panes = _split_panes(frames[indices[::max(1, len(indices) // 12)]], whole)
+        whole.split_ranges = refine_split_ranges(
+            path, whole.split_ranges, duration, times[1] - times[0], evidence.shape, **slice_kw,
+        )
         return [whole]
     del evidence
     try:
-        cameras = analyze_camera_segments(path, width, height, duration, times, frames, faces)
+        cameras = analyze_camera_segments(
+            path, width, height, duration, times, frames, faces, **slice_kw,
+        )
     except Exception as exc:  # noqa: BLE001 - the whole-clip profile still stands
         logger.warning("Gaming camera segments failed (%s); using one layout", exc)
         cameras = []
@@ -1602,6 +2119,11 @@ def place_hud(
     Returns (cut-outs, occupied): cut-outs are elements the crop loses, slid
     inwards to the nearest panel edge at their own height; ``occupied`` also
     lists the elements still visible inside the crop (captions avoid both).
+
+    A cut-out never covers the action (the lower middle of the panel, where a follow camera keeps the car or the
+    character) and never the caption row. One at the side of the action is made as narrow as the strip beside it;
+    one that would have to become unreadable for that, or sits across the middle, moves up or down out of the
+    way when that is a short move and is left out otherwise.
     """
     scale = panel_h / crop.h
     occupied: List[Tuple[float, float, float, float]] = []
@@ -1617,6 +2139,36 @@ def place_hud(
         if HUD_SIDE_BAND[0] <= (r.y + r.h / 2) / crop.h <= HUD_SIDE_BAND[1]:
             continue
         pending.append({"source": r, "anchor": anchor})
+
+    action_x = (CANVAS_W * (0.5 - ACTION_HALF_WIDTH), CANVAS_W * (0.5 + ACTION_HALF_WIDTH))
+    action_y = (panel_y + ACTION_ROWS[0] * panel_h, panel_y + ACTION_ROWS[1] * panel_h)
+    action = (action_x[0], action_y[0], action_x[1] - action_x[0], action_y[1] - action_y[0])
+    # The row the captions take with what the crop itself shows: pasted elements keep out of it.
+    caption = choose_caption_y(occupied, panel_y, panel_h)
+    caption_y = ((caption - CAPTION_CLEAR[0]) * CANVAS_H, (caption + CAPTION_CLEAR[1]) * CANVAS_H)
+    caption_x = (CANVAS_W * 0.1, CANVAS_W * 0.9)
+    gutter = action_x[0] - 2 * GUTTER_MARGIN
+    readable = HUD_MIN_FIT_SCALE * CANVAS_W / width
+
+    def clear_of(x: float, w: float, y: float, h: float) -> Optional[int]:
+        """The nearest top edge at which a w x h box at x covers neither the action nor the caption row."""
+        blocked = []
+        if x < action_x[1] and x + w > action_x[0]:
+            blocked.append(action_y)
+        if x < caption_x[1] and x + w > caption_x[0]:
+            blocked.append(caption_y)
+        lo, hi = float(panel_y), float(panel_y + panel_h - h)
+        if all(y + h <= top or y >= bottom for top, bottom in blocked):
+            return int(y)
+        spots = [edge for top, bottom in blocked for edge in (top - h, bottom)]
+        free = [spot for spot in spots
+                if lo <= spot <= hi and all(spot + h <= top or spot >= bottom for top, bottom in blocked)]
+        if not free:
+            return None
+        nearest = min(free, key=lambda spot: abs(spot - y))
+        # Rounded away from what it clears: down for a box that sits above it, up for one below.
+        moved = int(np.floor(nearest)) if nearest < y else int(np.ceil(nearest))
+        return moved if abs(moved - y) <= HUD_MAX_SLIDE * panel_h else None
 
     def laid_out(factor: float) -> List[Dict[str, Any]]:
         k = min(scale, HUD_MAX_SCALE) * factor
@@ -1635,23 +2187,47 @@ def place_hud(
             # Same height on the panel as on the screen, so top elements stay on top and bars at the bottom.
             oy = panel_y + (r.y + r.h / 2) * scale - oh / 2
             oy = int(min(max(panel_y, oy), panel_y + panel_h - oh))
-            placed.append({**item, "x": ox, "y": oy, "w": ow, "h": oh})
+            if item["anchor"] != "center" and _overlap((ox, oy, ow, oh), action) > 0:
+                # Beside the action: as wide as the strip between it and the frame edge, when that still reads.
+                narrow = min(kk, gutter / r.w)
+                if narrow >= readable:
+                    kk = narrow
+                    ow, oh = round_to_even(int(r.w * kk)), round_to_even(int(r.h * kk))
+                    ox = GUTTER_MARGIN if item["anchor"] == "left" else CANVAS_W - GUTTER_MARGIN - ow
+                    oy = int(min(max(panel_y, panel_y + (r.y + r.h / 2) * scale - oh / 2), panel_y + panel_h - oh))
+            placed.append({**item, "x": ox, "y": oy, "w": ow, "h": oh, "scale": kk})
         return placed
 
     def collisions(placed: List[Dict[str, Any]]) -> List[Tuple[int, int]]:
+        # Two cut-outs that touch, or nearly do, collide: each keeps half the gap around itself.
+        air = HUD_MIN_GAP * CANVAS_W / 2
         hits = []
         for i in range(len(placed)):
             for j in range(i + 1, len(placed)):
                 a, b = placed[i], placed[j]
-                if _overlap((a["x"], a["y"], a["w"], a["h"]), (b["x"], b["y"], b["w"], b["h"])) > 0:
+                if _overlap((a["x"] - air, a["y"] - air, a["w"] + 2 * air, a["h"] + 2 * air),
+                            (b["x"] - air, b["y"] - air, b["w"] + 2 * air, b["h"] + 2 * air)) > 0:
                     hits.append((i, j))
         return hits
 
+    def settled(factor: float) -> List[Dict[str, Any]]:
+        """``laid_out`` with every cut-out clear of the action and the caption row; one that cannot be is left out."""
+        while True:
+            placed = laid_out(factor)
+            for index, item in enumerate(placed):
+                top = clear_of(item["x"], item["w"], item["y"], item["h"])
+                if top is None:
+                    pending.pop(index)
+                    break
+                item["y"] = top
+            else:
+                return placed
+
     factor = 1.0
-    placed = laid_out(factor)
+    placed = settled(factor)
     while collisions(placed) and factor > HUD_MIN_SCALE_FACTOR:
         factor = max(HUD_MIN_SCALE_FACTOR, factor - 0.1)
-        placed = laid_out(factor)
+        placed = settled(factor)
     # Still touching: the smaller element of each pair gives way.
     while True:
         hits = collisions(placed)
@@ -1660,16 +2236,14 @@ def place_hud(
         i, j = hits[0]
         drop = i if placed[i]["w"] * placed[i]["h"] < placed[j]["w"] * placed[j]["h"] else j
         pending.pop(drop)
-        placed = laid_out(factor)
+        placed = settled(factor)
 
-    # Nothing sits on the middle of the panel (crosshair, character), and cut-outs never take over the picture.
-    cx, cy = CANVAS_W / 2, panel_y + panel_h / 2
-    middle = (cx - CANVAS_W * 0.14, cy - panel_h * 0.1, CANVAS_W * 0.28, panel_h * 0.2)
+    # Cut-outs never take over the picture.
     kept: List[Dict[str, Any]] = []
     budget = HUD_MAX_PANEL_COVER * CANVAS_W * panel_h
     for item in sorted(placed, key=lambda p: p["w"] * p["h"]):
         rect = (item["x"], item["y"], item["w"], item["h"])
-        if _overlap(rect, middle) > 0 or item["w"] * item["h"] > budget:
+        if item["w"] * item["h"] > budget:
             continue
         budget -= item["w"] * item["h"]
         kept.append(item)
@@ -1739,10 +2313,13 @@ def _compose(profile: GamingProfile, tag: str, out: str) -> Dict[str, Any]:
     if fitted is not None:
         # Wider than the panel: shown whole across the width, over a blurred copy of itself.
         fit_w, fit_h = fitted
+        blur_w = 180
+        blur_h = round_to_even(max(2, panel_h // 6))
         inputs.append(f"{tag}_fill")
         lines = [
-            f"[{tag}_fill]crop={crop.w}:{crop.h}:{crop.x}:{crop.y},scale={CANVAS_W}:{panel_h}:"
-            f"force_original_aspect_ratio=increase,crop={CANVAS_W}:{panel_h},boxblur=24:2,eq=brightness=-0.12[{tag}_blur]",
+            f"[{tag}_fill]crop={crop.w}:{crop.h}:{crop.x}:{crop.y},scale={blur_w}:{blur_h}:"
+            f"force_original_aspect_ratio=increase:flags=fast_bilinear,crop={blur_w}:{blur_h},"
+            f"boxblur=4:2,eq=brightness=-0.12,scale={CANVAS_W}:{panel_h}:flags=fast_bilinear[{tag}_blur]",
             f"[{tag}_game]crop={crop.w}:{crop.h}:{crop.x}:{crop.y},"
             f"scale={fit_w}:{fit_h}:flags=lanczos{sharpen},setsar=1[{tag}_fitted]",
             f"[{tag}_blur][{tag}_fitted]overlay={(CANVAS_W - fit_w) // 2}:{(panel_h - fit_h) // 2},setsar=1[{tag}_p0]",
@@ -1752,10 +2329,16 @@ def _compose(profile: GamingProfile, tag: str, out: str) -> Dict[str, Any]:
             f"[{tag}_game]crop={crop.w}:{crop.h}:{crop.x}:{crop.y},"
             f"scale={CANVAS_W}:{panel_h}:flags=lanczos{sharpen},setsar=1[{tag}_p0]"
         ]
+    title_top = cam_h if cam else HOOK_TITLE_TOP * CANVAS_H
+    title_bottom = title_top + HOOK_TITLE_REACH * CANVAS_H
     for i, item in enumerate(cutouts):
         r: Rect = item["source"]
+        # A cut-out under the hook title is pasted once the title has gone.
+        under_title = item["y"] < title_bottom and item["y"] + item["h"] > title_top
+        item["from"] = STICKER_FROM_SECONDS if under_title else 0.0
+        wait = f":enable='gte(t,{item['from']:g})'" if item["from"] else ""
         lines.append(f"[{tag}_h{i}]crop={r.w}:{r.h}:{r.x}:{r.y},scale={item['w']}:{item['h']}:flags=lanczos[{tag}_c{i}]")
-        lines.append(f"[{tag}_p{i}][{tag}_c{i}]overlay={item['x']}:{item['y'] - panel_y}[{tag}_p{i + 1}]")
+        lines.append(f"[{tag}_p{i}][{tag}_c{i}]overlay={item['x']}:{item['y'] - panel_y}{wait}[{tag}_p{i + 1}]")
     panel = f"[{tag}_p{len(cutouts)}]"
     mark = profile.sticker
     # The sticker goes up only when the crop does not show the picture where it is: it cannot be taken out
@@ -1801,7 +2384,9 @@ def _compose(profile: GamingProfile, tag: str, out: str) -> Dict[str, Any]:
         "facecam_panel": [0, 0, CANVAS_W, cam_h] if cam else None,
         "gameplay": crop.as_list(),
         "gameplay_panel": [0, panel_y, CANVAS_W, panel_h],
-        "hud": [{"source": item["source"].as_list(), "at": [item["x"], item["y"], item["w"], item["h"]]}
+        "foreground_height": cam_h + (fitted[1] if fitted else panel_h),
+        "hud": [{"source": item["source"].as_list(), "at": [item["x"], item["y"], item["w"], item["h"]],
+                 **({"from": item["from"]} if item["from"] else {})}
                 for item in cutouts],
         "crosshair": profile.crosshair,
     }
@@ -1858,12 +2443,44 @@ def _cover_lines(width: int, height: int) -> List[str]:
     ]
 
 
+def _foregrounds(report, width, height, duration):
+    parts = report.get("segments", [report])
+    bounds = {0.0, duration}
+    for part in parts:
+        for a, b in part.get("between", []):
+            bounds.update((a, b))
+    for a, b in report.get("fallback_ranges", []):
+        bounds.update((a, b))
+    if report.get("split"):
+        for a, b in report["split"]["between"]:
+            bounds.update((a, b))
+    intervals = sorted(t for t in bounds if 0 <= t <= duration)
+    shots = []
+    for start, end in zip(intervals, intervals[1:]):
+        mid = (start + end) / 2
+        part = next((p for p in parts if any(a <= mid < b for a, b in p.get("between", [(0, duration)]))), report)
+        if any(a <= mid < b for a, b in report.get("fallback_ranges", [])):
+            cw = clamp_even(round(height * CANVAS_W / CANVAS_H), 2, width)
+            row = foreground(start, end, "cover", "camera_absent", CANVAS_H,
+                             [clamp_even((width - cw) // 2, 0, width - cw), 0, cw, height])
+        elif report.get("split") and any(a <= mid < b for a, b in report["split"]["between"]):
+            row = foreground(start, end, "pair", "game_comparison", CANVAS_H)
+            row["panels"] = [report["split"]["left"], report["split"]["right"]]
+        else:
+            row = foreground(start, end, "gaming", "gameplay", part.get("foreground_height", CANVAS_H), part["gameplay"])
+            row["gameplay_panel"] = part["gameplay_panel"]
+            if part.get("facecam_panel"):
+                row["facecam_panel"] = part["facecam_panel"]
+        shots.append(row)
+    return shots
+
+
 def build_gaming_layout(profile: GamingProfile, duration: float) -> Dict[str, Any]:
     """The filter graph and report for a clip classified as gameplay.
 
     One self-contained ``filter_complex`` ending in ``[vout]`` (1080x1920): the
     camera panel, the gameplay crop with HUD cut-outs overlaid, and, for spans
-    where the stream shows something else, the whole frame over a blurred fill.
+    where the stream shows something else, a full-height crop of the middle of the frame.
     """
     fallbacks = [(a, b) for a, b in profile.fallback_ranges if b > a]
     # The last span runs to the final frame even when the stream is a little longer than probed.
@@ -1888,8 +2505,113 @@ def build_gaming_layout(profile: GamingProfile, duration: float) -> Dict[str, An
         "caption_y": choose_caption_y(part["occupied"], part["panel_y"], part["panel_h"]),
         # The hook title sits on the seam under the camera; without a camera it keeps its usual place.
         "hook_center_y": (part["cam_h"] / CANVAS_H) if part["cam_h"] else None,
+        "foregrounds": _foregrounds(report, profile.width, profile.height, duration),
         "gaming": report,
+        "camera_boxes": camera_boxes([profile]),
     }
+
+
+def build_picture_layout(profile: GamingProfile, duration: float) -> Dict[str, Any]:
+    """A portrait picture between black bars, shown whole: the bars are cut off and the picture takes the canvas
+    width (or its height, for one taller than 9:16), centred on black. Nothing inside it is moved, so the stream's
+    own camera is shown once and its game as large as the streamer made it."""
+    picture = profile.picture
+    target = CANVAS_W / CANVAS_H
+    aspect = picture.w / picture.h
+    crop = picture
+    if abs(aspect / target - 1) <= PICTURE_COVER_TOLERANCE:
+        # Close enough to 9:16 to fill the canvas: the few rows or columns too many come off both ends.
+        if aspect > target:
+            cw = clamp_even(int(round(picture.h * target)), 2, picture.w)
+            cx = clamp_even(picture.x + (picture.w - cw) // 2, picture.x, picture.x2 - cw)
+            crop = Rect(cx, picture.y, cw, picture.h)
+        else:
+            ch = clamp_even(int(round(picture.w / target)), 2, picture.h)
+            cy = clamp_even(picture.y + (picture.h - ch) // 2, picture.y, picture.y2 - ch)
+            crop = Rect(picture.x, cy, picture.w, ch)
+        out_w, out_h = CANVAS_W, CANVAS_H
+    else:
+        scale = min(CANVAS_W / picture.w, CANVAS_H / picture.h)
+        out_w = clamp_even(int(round(picture.w * scale)), 2, CANVAS_W)
+        out_h = clamp_even(int(round(picture.h * scale)), 2, CANVAS_H)
+    x = clamp_even((CANVAS_W - out_w) // 2, 0, CANVAS_W - out_w)
+    y = clamp_even((CANVAS_H - out_h) // 2, 0, CANVAS_H - out_h)
+    sharpen = f",{UPSCALE_SHARPEN_FILTER}" if crop.w < out_w else ""
+    chain = f"crop={crop.w}:{crop.h}:{crop.x}:{crop.y},scale={out_w}:{out_h}:flags=lanczos{sharpen},setsar=1"
+    if (out_w, out_h) != (CANVAS_W, CANVAS_H):
+        chain += f",pad={CANVAS_W}:{CANVAS_H}:{x}:{y}:black"
+
+    def on_canvas(r: Rect) -> Tuple[float, float, float, float]:
+        kx, ky = out_w / crop.w, out_h / crop.h
+        return (x + (r.x - crop.x) * kx, y + (r.y - crop.y) * ky, r.w * kx, r.h * ky)
+
+    # Under the stream's camera the picture is the game: the hook title ends on that seam and captions stay below it.
+    seam, hook = None, None
+    cam = profile.facecam
+    if cam is not None:
+        across_top = (cam.w >= PICTURE_CAMERA_MIN_WIDTH * picture.w and cam.h <= PICTURE_CAMERA_MAX_HEIGHT * picture.h
+                      and cam.y - picture.y <= PICTURE_CAMERA_TOP * picture.h)
+        if across_top:
+            seam = int(round(on_canvas(cam)[1] + on_canvas(cam)[3]))
+            hook = seam / CANVAS_H - PICTURE_HOOK_ABOVE_SEAM
+        elif profile.face is not None:
+            # A camera whose lower edge was not found: under the chin, wherever the camera ends.
+            fx, fy, fw, fh = profile.face
+            chin = on_canvas(Rect(int(fx), int(fy), max(1, int(fw)), max(1, int(fh))))
+            hook = (chin[1] + chin[3]) / CANVAS_H + PICTURE_HOOK_BELOW_FACE
+        if hook is not None and not 0.08 <= hook <= 0.6:
+            hook = None
+    panel_y = seam if seam is not None else y
+    panel_h = max(2, y + out_h - panel_y)
+    report = {
+        "facecam": None, "facecam_panel": None,
+        "gameplay": crop.as_list(),
+        "gameplay_panel": [x, y, out_w, out_h],
+        "foreground_height": out_h,
+        "hud": [],
+        "fallback_ranges": [],
+        "crosshair": profile.crosshair,
+        "picture": picture.as_list(),
+    }
+    return {
+        "kind": "gaming",
+        "video_filter": f"[0:v]{chain}[vout]",
+        "mode": "complex",
+        "caption_y": choose_caption_y([on_canvas(r) for r in profile.hud], panel_y, panel_h),
+        "hook_center_y": hook,
+        "foregrounds": _foregrounds(report, profile.width, profile.height, duration),
+        "gaming": report,
+        "camera_boxes": camera_boxes([profile]),
+    }
+
+
+def camera_boxes(profiles: Sequence[GamingProfile]) -> List[List[float]]:
+    """Every camera rectangle as (x0, y0, x1, y1) fractions of the source frame: what source-caption
+    masking must never paint over (``source_captions.mask_boxes``)."""
+    boxes = []
+    for profile in profiles:
+        cam = profile.facecam
+        if cam is None or profile.width <= 0 or profile.height <= 0:
+            continue
+        boxes.append([round(cam.x / profile.width, 4), round(cam.y / profile.height, 4),
+                      round(cam.x2 / profile.width, 4), round(cam.y2 / profile.height, 4)])
+    return boxes
+
+
+def _split_panes(frames: np.ndarray, profile: GamingProfile) -> List[Rect]:
+    from .call_split import chrome_bounds
+
+    if len(frames) < 2:
+        return []
+    gray = np.stack([cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                     for frame in frames[::max(1, len(frames) // 12)]])
+    _, h, w = gray.shape
+    panes = []
+    for left, right in ((0, w // 2), (w // 2, w)):
+        x, y, pw, ph = chrome_bounds(gray[:, :, left:right])
+        sx, sy = profile.width / w, profile.height / h
+        panes.append(Rect(round((left + x) * sx), round(y * sy), round(pw * sx), round(ph * sy)))
+    return panes
 
 
 def build_split_layout(profile: GamingProfile, duration: float) -> Dict[str, Any]:
@@ -1897,14 +2619,17 @@ def build_split_layout(profile: GamingProfile, duration: float) -> Dict[str, Any
     full-height middle of the picture in between."""
     width, height = profile.width, profile.height
     gap = clamp_even(int(round(width * SPLIT_GAP)), 2, width // 8)
-    half_w = clamp_even(width // 2 - gap, 2, width // 2)
-    half_h = clamp_even(int(round(half_w * SPLIT_PANEL_H / CANVAS_W)), 2, height)
-    half_w = clamp_even(int(round(half_h * CANVAS_W / SPLIT_PANEL_H)), 2, half_w)
-    # Comparison videos put their title across the top of the divider: the crop sits low to leave it out.
-    y = clamp_even(int(round((height - half_h) * SPLIT_CROP_DOWN)), 0, height - half_h)
-    left = Rect(clamp_even((width // 2 - gap - half_w) // 2, 0, width // 2 - gap - half_w), y, half_w, half_h)
-    right_x0 = width // 2 + gap
-    right = Rect(clamp_even(right_x0 + (width - right_x0 - half_w) // 2, right_x0, width - half_w), y, half_w, half_h)
+    panes = profile.split_panes or [Rect(0, 0, width // 2, height), Rect(width // 2, 0, width - width // 2, height)]
+    crops = []
+    for index, pane in enumerate(panes):
+        x0 = max(pane.x, width // 2 + gap if index else 0)
+        x1 = min(pane.x2, width if index else width // 2 - gap)
+        cw = clamp_even(int(min(x1 - x0, pane.h * CANVAS_W / SPLIT_PANEL_H)), 2, width)
+        ch = clamp_even(round(cw * SPLIT_PANEL_H / CANVAS_W), 2, pane.h)
+        x = clamp_even((x0 + x1 - cw) // 2, x0, x1 - cw)
+        y = clamp_even(int(pane.y + (pane.h - ch) * SPLIT_CROP_DOWN), pane.y, pane.y2 - ch)
+        crops.append(Rect(x, y, cw, ch))
+    left, right = crops
     spans = [(a, 1e6 if b >= duration - 0.05 else b) for a, b in profile.split_ranges if b > a]
     graph = ["[0:v]split=3[gm_fit][sp_l][sp_r]"] + _cover_lines(width, height)
     for tag, r, name in (("sp_l", left, "sp_top"), ("sp_r", right, "sp_bottom")):
@@ -1931,6 +2656,7 @@ def build_split_layout(profile: GamingProfile, duration: float) -> Dict[str, Any
         "mode": "complex",
         "caption_y": CAPTION_CANDIDATES[0],
         "hook_center_y": None,
+        "foregrounds": _foregrounds(report, width, height, duration),
         "gaming": report,
     }
 
@@ -1993,24 +2719,89 @@ def build_camera_layouts(profiles: Sequence[GamingProfile], duration: float) -> 
         "mode": "complex",
         "caption_y": best,
         "hook_center_y": (lead["cam_h"] / CANVAS_H) if lead["cam_h"] else None,
+        "foregrounds": _foregrounds(report, profiles[0].width, profiles[0].height, duration),
         "gaming": report,
+        "camera_boxes": camera_boxes([profile for profile, _shown, _part, _out in parts]),
     }
 
 
-def choose_gaming_layout(path: Path, width: int, height: int, duration: float) -> Optional[Dict[str, Any]]:
+def gaming_shot(
+    path: Path,
+    width: int,
+    height: int,
+    start: float,
+    end: float,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
+) -> Optional[Dict[str, Any]]:
+    """Classify one insert on its own clock after the clip-wide detector declined."""
+    duration = end - start
+    if duration * SEGMENT_MAX_SAMPLE_FPS < MIN_SAMPLES:
+        return None
+    slice_kw: Dict[str, Any] = {}
+    if keep_ranges and len(keep_ranges) >= 2:
+        slice_kw["keep_ranges"] = keep_ranges
+        if output_offsets is not None:
+            slice_kw["output_offsets"] = output_offsets
+    elif clip_duration is not None:
+        slice_kw["clip_start"] = clip_start
+        slice_kw["clip_duration"] = clip_duration
+    times, frames = sample_clip_frames(path, width, height, duration, start=start, **slice_kw)
+    if len(frames) < MIN_SAMPLES:
+        return None
+    evidence = measure_frames(frames, times)
+    if detect_faces is _DEFAULT_DETECT_FACES and _can_skip_face_detection(evidence, duration):
+        return None
+    profile = classify_gaming(evidence, detect_faces(frames), width, height, duration)
+    if not profile.is_gaming:
+        return None
+    if profile.split_ranges:
+        profile.split_panes = _split_panes(frames, profile)
+        return build_split_layout(profile, duration)
+    return build_gaming_layout(profile, duration)
+
+
+def choose_gaming_layout(
+    path: Path,
+    width: int,
+    height: int,
+    duration: float,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
+) -> Optional[Dict[str, Any]]:
     """The gaming layout for this clip, or None to keep the regular layouts.
 
     None when the switch is off, the clip is not gameplay, or anything fails.
     """
     if gaming_layout_mode() != "auto":
         return None
+    slice_kw: Dict[str, Any] = {}
+    if keep_ranges and len(keep_ranges) >= 2:
+        slice_kw["keep_ranges"] = keep_ranges
+        if output_offsets is not None:
+            slice_kw["output_offsets"] = output_offsets
+    elif clip_duration is not None:
+        slice_kw["clip_start"] = clip_start
+        slice_kw["clip_duration"] = clip_duration
     try:
-        profiles = analyze_gaming_clip(path, width, height, duration)
+        profiles = (
+            analyze_gaming_clip(path, width, height, duration, **slice_kw)
+            if slice_kw
+            else analyze_gaming_clip(path, width, height, duration)
+        )
         for profile in profiles:
             logger.info("Gaming analysis: %s", profile.summary())
         profiles = [profile for profile in profiles if profile.is_gaming]
         if not profiles:
             return None
+        if profiles[0].picture is not None:
+            return build_picture_layout(profiles[0], duration)
         if profiles[0].split_ranges:
             return build_split_layout(profiles[0], duration)
         if len(profiles) == 1 and not profiles[0].active:

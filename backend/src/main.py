@@ -23,6 +23,7 @@ from .config import Config, get_config, set_config_override
 from .database import AsyncSessionLocal, close_db, configure_database, get_db, init_db
 from .runtime_settings import load_runtime_settings_cache
 from .workers.job_queue import JobQueue
+from .api.compression import CompressionMiddleware
 from .api.routes import tasks
 from .api.routes.admin import router as admin_router
 from .observability import (
@@ -99,9 +100,19 @@ def create_app(
             except Exception:
                 logger.warning("Could not publish the API media volume id", exc_info=True)
 
+            # The agent (Chat tab): turns and background jobs run in this process.
+            from .agent import runtime as agent_runtime
+
+            agent_runtime.start(app)
             yield
         finally:
             logger.info("🛑 Shutting down SupoClip API...")
+            try:
+                from .agent import runtime as agent_runtime
+
+                await agent_runtime.stop()
+            except Exception:
+                logger.warning("Could not stop the agent runtime", exc_info=True)
             await close_db()
             await queue_adapter.close_pool()
             logger.info("✅ Cleanup complete")
@@ -114,6 +125,11 @@ def create_app(
     )
     app.state.queue_adapter = queue_adapter
     app.state.config = runtime_config
+
+    # Innermost middleware so JSON responses compress in one shot with exact
+    # Content-Length before CORS and BaseHTTPMiddleware wrap the response,
+    # while SSE (`text/event-stream`) and binary media pass straight through.
+    app.add_middleware(CompressionMiddleware, minimum_size=512)
 
     app.add_middleware(
         CORSMiddleware,
@@ -130,8 +146,10 @@ def create_app(
             "x-trace-id",
             "user_id",
             "Idempotency-Key",
+            "If-None-Match",
+            "If-Modified-Since",
         ],
-        expose_headers=["x-trace-id"],
+        expose_headers=["x-trace-id", "ETag", "Content-Encoding"],
     )
 
     @app.middleware("http")
@@ -227,8 +245,11 @@ def create_app(
     from .api.routes.api_keys import router as api_keys_router
     from .api.routes.account import router as account_router
     from .api.routes.social import router as social_router
+    from .api.routes.agent import router as agent_router
+    from .api.routes.onboarding import router as onboarding_router
     from .api.routes.email_preferences import router as email_preferences_router
     from .api.routes.feature_flags import router as feature_flags_router
+    from .api.routes.live_sessions import router as live_sessions_router
     from .api.routes.fx import router as fx_router
     from .api.routes.stripe_cancellations import router as stripe_cancellations_router
     from .api.routes.teams import router as teams_router
@@ -242,8 +263,11 @@ def create_app(
     app.include_router(api_keys_router)
     app.include_router(account_router)
     app.include_router(social_router)
+    app.include_router(agent_router)
+    app.include_router(onboarding_router)
     app.include_router(email_preferences_router)
     app.include_router(feature_flags_router)
+    app.include_router(live_sessions_router)
     app.include_router(fx_router)
     app.include_router(stripe_cancellations_router)
     app.include_router(teams_router)

@@ -1,4 +1,5 @@
 import { censoredWords } from "@/lib/fx/core/censor";
+import { joinWords, splitWords } from "@/lib/fx/core/spacing";
 import { mappedBeats, mappedCues } from "@/lib/fx/core/mapping";
 import {
   DEFAULT_EDIT_STYLE,
@@ -8,6 +9,7 @@ import {
   type FaceTrack,
   type FxCaptionTemplate,
   type FxCue,
+  type FxHookAnchor,
   type FxKind,
   type GradeId,
   type Mood,
@@ -122,7 +124,7 @@ export interface EditDocument {
   /** Hook visibility in edited/output seconds. Missing preserves the generated default. */
   hookTiming?: { start: number; end: number } | null;
   /** Normalized offsets from the original text anchors; independent font scales. */
-  textTransforms?: Partial<Record<TextLayer, TextTransform>>;
+  textTransforms?: Partial<Record<TextLayer, LayerTransform>>;
   /** Placement overrides for individual caption occurrences. */
   captionTransforms?: Record<string, CaptionTransform>;
   /** Absent on drafts cached before the editor had B-roll. */
@@ -177,8 +179,11 @@ export interface SessionFaceTrack {
 }
 export type TextLayer = "hook" | "captions";
 export interface TextTransform { x: number; y: number; scale: number }
+/** A layer's transform. `anchor` (hook, drawn by fx-core): the automatic place the offset was made from; without one the
+ *  offset is older and keeps the placement rule of its time (fx core/hook.ts). */
+export interface LayerTransform extends TextTransform { anchor?: FxHookAnchor }
 export interface CaptionTransform extends TextTransform { size?: number | null }
-export const textTransform = (doc: EditDocument, layer: TextLayer): TextTransform =>
+export const textTransform = (doc: EditDocument, layer: TextLayer): LayerTransform =>
   doc.textTransforms?.[layer] ?? { x: 0, y: 0, scale: 1 };
 /** Keep the inspector's size in output units, including extreme legacy base sizes. */
 export function setCaptionVisualSize(doc: EditDocument, size: number, captionId?: string): EditDocument {
@@ -192,6 +197,10 @@ export interface ExportJob {
   status: "queued" | "rendering" | "completed" | "failed" | "cancelled";
   progress: number;
   error?: string;
+  applied?: boolean;
+  filename?: string;
+  duration?: number;
+  applied_revision?: number | null;
 }
 export interface AIEditUsage {
   plan: string;
@@ -239,6 +248,12 @@ export interface EditorState {
   faceTrack?: SessionFaceTrack | null;
   /** Set once the person matte (matte.mp4) is in storage; changes when it is rebuilt. */
   matteVersion?: string | null;
+  /** Base video the person matte was computed from (`layout` or `clean`). */
+  matteBase?: "layout" | "clean" | null;
+  /** Last face/matte analysis status reported by the server. */
+  fxAnalysis?: { status?: string; base?: string; startedAt?: number; face?: boolean; matte?: boolean } | null;
+  /** Draft revision last applied (saved) back to the published clip video. */
+  appliedRevision?: number | null;
   /** The prepared layout bakes a Ken Burns zoom (no baseline pushes are added on top). */
   layoutHasZoompan?: boolean;
 }
@@ -251,16 +266,29 @@ export const DEFAULT_EFFECTS: Effects = {
 };
 export const clamp = (value: number, min: number, max: number) =>
   Math.min(max, Math.max(min, value));
-export const editDuration = (doc: EditDocument) =>
-  doc.segments.reduce((total, s) => total + s.end - s.start, 0);
+const durationCache = new WeakMap<Segment[], number>();
+export const editDuration = (doc: EditDocument) => {
+  const cached = durationCache.get(doc.segments);
+  if (cached !== undefined) return cached;
+  let total = 0;
+  for (let i = 0; i < doc.segments.length; i++) {
+    total += doc.segments[i].end - doc.segments[i].start;
+  }
+  durationCache.set(doc.segments, total);
+  return total;
+};
+const renderSegmentsCache = new WeakMap<Segment[], Segment[]>();
 /** Decode source-continuous splits together without changing the editable draft. */
 export function renderSegments(segments: Segment[]): Segment[] {
+  const cached = renderSegmentsCache.get(segments);
+  if (cached) return cached;
   const result: Segment[] = [];
   for (const segment of segments) {
     const previous = result.at(-1);
     if (previous && Math.abs(previous.end - segment.start) < 1e-9) previous.end = segment.end;
     else result.push({ ...segment });
   }
+  renderSegmentsCache.set(segments, result);
   return result;
 }
 /** Hook titles are timed on the edited output, including their fade margins. */
@@ -278,18 +306,29 @@ export function hookRange(doc: EditDocument) {
 export function trimHook(doc: EditDocument, edge: "start" | "end", seconds: number): EditDocument {
   const range = hookRange(doc), minimum = Math.min(.1, editDuration(doc));
   const value = edge === "start" ? clamp(seconds, 0, range.end - minimum) : clamp(seconds, range.start + minimum, editDuration(doc));
-  return { ...doc, hookTiming: { ...range, [edge]: value } };
+  return withHookTiming(doc, { ...range, [edge]: value });
 }
-export const timecode = (time: number) =>
-  `${Math.floor(Math.max(0, time) / 60)}:${(Math.max(0, time) % 60).toFixed(2).padStart(5, "0")}`;
+/** New title timing. A title moved by hand no longer leaves early: the timing set last wins. */
+export function withHookTiming(doc: EditDocument, hookTiming: EditDocument["hookTiming"]): EditDocument {
+  const hook = doc.textTransforms?.hook;
+  if (hook?.anchor?.end === undefined) return { ...doc, hookTiming };
+  const { top, scale } = hook.anchor;
+  return { ...doc, hookTiming, textTransforms: { ...doc.textTransforms, hook: { ...hook, anchor: { top, scale } } } };
+}
+export function timecode(time: number) {
+  const hundredths = Math.round(Math.max(0, time) * 100);
+  return `${Math.floor(hundredths / 6000)}:${((hundredths % 6000) / 100).toFixed(2).padStart(5, "0")}`;
+}
 export const uid = () => crypto.randomUUID();
-export function outputSize(doc: EditDocument, width: number, height: number) {
+export function outputSize(doc: Pick<EditDocument, "framing">, width: number, height: number) {
   if (doc.framing.aspect === "vertical") return { width: 1080, height: 1920 };
   if (doc.framing.aspect === "square") return { width: 1080, height: 1080 };
-  const scale = Math.min(1, 1920 / Math.max(width, height));
+  const safeW = Number.isFinite(width) && width > 0 ? width : 1080;
+  const safeH = Number.isFinite(height) && height > 0 ? height : 1920;
+  const scale = Math.min(1, 1920 / Math.max(safeW, safeH));
   return {
-    width: Math.max(2, Math.floor((width * scale) / 2) * 2),
-    height: Math.max(2, Math.floor((height * scale) / 2) * 2),
+    width: Math.max(2, Math.floor((safeW * scale) / 2) * 2),
+    height: Math.max(2, Math.floor((safeH * scale) / 2) * 2),
   };
 }
 export function frameRect(
@@ -299,11 +338,13 @@ export function frameRect(
   width: number,
   height: number,
 ) {
+  const safeSw = Number.isFinite(sw) && sw > 0 ? sw : Math.max(1, width);
+  const safeSh = Number.isFinite(sh) && sh > 0 ? sh : Math.max(1, height);
   const scale =
-    (frame.fit === "cover" ? Math.max : Math.min)(width / sw, height / sh) *
+    (frame.fit === "cover" ? Math.max : Math.min)(width / safeSw, height / safeSh) *
     frame.zoom;
-  const w = Math.round((sw * scale) / 2) * 2,
-    h = Math.round((sh * scale) / 2) * 2;
+  const w = Math.round((safeSw * scale) / 2) * 2,
+    h = Math.round((safeSh * scale) / 2) * 2;
   return {
     x: (width - w) * frame.x,
     y: (height - h) * frame.y,
@@ -311,16 +352,119 @@ export function frameRect(
     height: h,
   };
 }
+/**
+ * The clip plays the framing it was generated with (layout.mp4): one composed vertical picture, already cropped
+ * shot by shot. Any other fit or aspect draws the uncropped source (clean.mp4) through `doc.framing`.
+ */
+export function usesGeneratedLayout(doc: Pick<EditDocument, "framing">, asset: Pick<EditorState, "hasLayout">) {
+  return !!asset.hasLayout && doc.framing.fit === "auto" && doc.framing.aspect === "vertical";
+}
+
+/**
+ * Whether the picture has room to move in the output frame. A picture that exactly fills (or fits) one direction
+ * has nowhere to go that way, so `x` or `y` changes nothing there: the generated layout at 1× has no room at all.
+ */
+export function framingRoom(doc: Pick<EditDocument, "framing">, asset: Pick<EditorState, "hasLayout" | "width" | "height">) {
+  const out = outputSize(doc, asset.width, asset.height);
+  // The generated layout is drawn from its own picture, which is already the size of the frame.
+  const picture = usesGeneratedLayout(doc, asset) ? out : { width: asset.width, height: asset.height };
+  const rect = frameRect(doc.framing, picture.width, picture.height, out.width, out.height);
+  // frameRect rounds to even pixels: a pixel or two is rounding, not room.
+  return { x: Math.abs(out.width - rect.width) > 2, y: Math.abs(out.height - rect.height) > 2 };
+}
+
+/** Take the framing over by hand: the uncropped source filling the frame, centred, ready to drag. */
+export function manualFraming(framing: Framing): Framing {
+  return { ...framing, fit: "cover", zoom: 1, x: 0.5, y: 0.5 };
+}
+
+/**
+ * Which end of the clip's footage a requested cut time lies beyond, if any. A session holds exactly the footage the
+ * clip was made from (`0..duration`), so a cut can move inside it and never past it.
+ */
+export function beyondFootage(value: number, duration: number, tolerance = 0.005): "start" | "end" | null {
+  if (!Number.isFinite(value)) return null;
+  if (value < -tolerance) return "start";
+  if (value > duration + tolerance) return "end";
+  return null;
+}
+
+const sortedWordsCache = new WeakMap<CaptionWord[], { words: CaptionWord[]; maxDuration: number; nonOverlapping: boolean }>();
+function sortedWordsInfo(words: CaptionWord[]) {
+  const cached = sortedWordsCache.get(words);
+  if (cached) return cached;
+  let sorted = true;
+  for (let i = 1; i < words.length; i++) {
+    if (words[i].start < words[i - 1].start) {
+      sorted = false;
+      break;
+    }
+  }
+  const ordered = sorted ? words : [...words].sort((a, b) => a.start - b.start);
+  let maxDuration = 0;
+  let nonOverlapping = true;
+  for (let i = 0; i < ordered.length; i++) {
+    const dur = ordered[i].end - ordered[i].start;
+    if (dur > maxDuration) maxDuration = dur;
+    if (i > 0 && ordered[i - 1].end > ordered[i].start) nonOverlapping = false;
+  }
+  const info = { words: ordered, maxDuration, nonOverlapping };
+  sortedWordsCache.set(words, info);
+  return info;
+}
+
+/** First word in `doc.words` active at `sourceTime` (`start <= sourceTime < end`), in O(log W) for sorted non-overlapping transcripts. */
+export function activeWordIdAt(doc: EditDocument, sourceTime: number): string | null {
+  const { words, maxDuration, nonOverlapping } = sortedWordsInfo(doc.words);
+  const n = words.length;
+  if (!n) return null;
+  if (nonOverlapping) {
+    let lo = 0, hi = n - 1, idx = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      if (words[mid].start <= sourceTime) {
+        idx = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    if (idx >= 0 && sourceTime < words[idx].end) return words[idx].id;
+    return null;
+  }
+  // Fallback when words overlap: only inspect words whose start could possibly overlap sourceTime.
+  const minStart = sourceTime - maxDuration;
+  for (let i = 0; i < doc.words.length; i++) {
+    const w = doc.words[i];
+    if (w.start >= minStart && sourceTime >= w.start && sourceTime < w.end) return w.id;
+  }
+  return null;
+}
+
+const mappedWordsCache = new WeakMap<CaptionWord[], { segments: Segment[]; result: CaptionWord[] }>();
 export function mappedWords(doc: EditDocument): CaptionWord[] {
+  const cached = mappedWordsCache.get(doc.words);
+  if (cached && cached.segments === doc.segments) return cached.result;
   const result: CaptionWord[] = [];
   let cursor = 0;
   let previousEnd: number | null = null;
   let previousWords = new Map<string, CaptionWord>();
-  const orderedWords = [...doc.words].sort((a, b) => a.start - b.start);
+  const { words: orderedWords, maxDuration } = sortedWordsInfo(doc.words);
+  const n = orderedWords.length;
   for (const segment of doc.segments) {
     const continuous = previousEnd !== null && Math.abs(segment.start - previousEnd) < 1e-6;
     const currentWords = new Map<string, CaptionWord>();
-    for (const word of orderedWords) {
+    // Binary search for the first word whose start >= segment.start - maxDuration.
+    const minStart = segment.start - maxDuration;
+    let lo = 0, hi = n;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (orderedWords[mid].start < minStart) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let i = lo; i < n; i++) {
+      const word = orderedWords[i];
+      if (word.start >= segment.end) break;
       const start = Math.max(segment.start, word.start),
         end = Math.min(segment.end, word.end);
       if (end > start && word.text.trim()) {
@@ -343,30 +487,111 @@ export function mappedWords(doc: EditDocument): CaptionWord[] {
     previousEnd = segment.end;
     previousWords = currentWords;
   }
+  mappedWordsCache.set(doc.words, { segments: doc.segments, result });
   return result;
+}
+const captionGroupsCache = new WeakMap<CaptionWord[], { size: number; groups: CaptionWord[][]; nonOverlapping: boolean }>();
+function captionGroupsIndexed(words: CaptionWord[], count: number) {
+  const size = Number.isFinite(count) ? Math.max(1, Math.floor(count)) : 1;
+  const cached = captionGroupsCache.get(words);
+  if (cached && cached.size === size) return cached;
+  const groups: CaptionWord[][] = [];
+  let nonOverlapping = true;
+  let prevStart = -Infinity;
+  let prevEnd = -Infinity;
+  for (let i = 0; i < words.length; i += size) {
+    const group = words.slice(i, i + size);
+    const start = group[0].start;
+    const end = group[group.length - 1].end;
+    if (start < prevStart || start < prevEnd) nonOverlapping = false;
+    prevStart = start;
+    if (end > prevEnd) prevEnd = end;
+    groups.push(group);
+  }
+  const entry = { size, groups, nonOverlapping };
+  captionGroupsCache.set(words, entry);
+  return entry;
 }
 /** Fixed-size word groups, chunked exactly as the generation renderer does. */
 export function captionGroups(words: CaptionWord[], count: number) {
-  const groups: CaptionWord[][] = [];
-  for (let i = 0; i < words.length; i += count)
-    groups.push(words.slice(i, i + count));
-  return groups;
+  return captionGroupsIndexed(words, count).groups;
+}
+const runEndCache = new WeakMap<Segment[], { ids: string[]; ends: number[] }>();
+function segmentRunEnds(segments: Segment[]) {
+  const cached = runEndCache.get(segments);
+  if (cached) return cached;
+  const runs = renderSegments(segments);
+  const ids: string[] = [];
+  const ends: number[] = [];
+  let cursor = 0;
+  for (const segment of runs) {
+    cursor += segment.end - segment.start;
+    ids.push(segment.id);
+    ends.push(cursor);
+  }
+  const entry = { ids, ends };
+  runEndCache.set(segments, entry);
+  return entry;
 }
 /** A source-continuous run survives a split; repeated footage has its own ID. */
 export function captionKey(doc: EditDocument, group: CaptionWord[]): string {
-  let cursor = 0;
-  for (const segment of renderSegments(doc.segments)) {
-    cursor += segment.end - segment.start;
-    if (group[0].start < cursor - 1e-9) return JSON.stringify([segment.id, group[0].id]);
+  const { ids, ends } = segmentRunEnds(doc.segments);
+  const target = group[0].start;
+  let lo = 0, hi = ends.length - 1, idx = ends.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (target < ends[mid] - 1e-9) {
+      idx = mid;
+      hi = mid - 1;
+    } else {
+      lo = mid + 1;
+    }
   }
-  return JSON.stringify([doc.segments.at(-1)?.id, group[0].id]);
+  const id = ids[idx] ?? doc.segments.at(-1)?.id;
+  return JSON.stringify([id, group[0].id]);
 }
 export function captionTransform(doc: EditDocument, group: CaptionWord[]): CaptionTransform {
   return doc.captionTransforms?.[captionKey(doc, group)] ?? textTransform(doc, "captions");
 }
+/** The part of a fixed Studio group visible between pauses. Keep the original
+ * group for editing and placement. Match CAPTION_LINE_MAX_PAUSE_SECONDS in the renderer. */
+export function captionPhraseAt(group: CaptionWord[], time: number) {
+  let first = 0;
+  for (let i = 1; i < group.length; i++) {
+    if (group[i].start - group[i - 1].end <= 1) continue;
+    if (time < group[i - 1].end) return group.slice(first, i);
+    if (time < group[i].start) return undefined;
+    first = i;
+  }
+  return first ? group.slice(first) : group;
+}
+
+/** Find the active caption group at `time` (`start <= time < end`), preserving first-match semantics on overlaps. */
+export function captionGroupAt(words: CaptionWord[], count: number, time: number): CaptionWord[] | undefined {
+  const { groups, nonOverlapping } = captionGroupsIndexed(words, count);
+  const n = groups.length;
+  if (!n) return undefined;
+  if (nonOverlapping) {
+    let lo = 0, hi = n - 1, idx = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      if (groups[mid][0].start <= time) {
+        idx = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    if (idx >= 0) {
+      const g = groups[idx];
+      if (time < g[g.length - 1].end && captionPhraseAt(g, time)) return g;
+    }
+    return undefined;
+  }
+  return groups.find((group) => time >= group[0].start && time < group[group.length - 1].end && captionPhraseAt(group, time));
+}
 export function captionAt(doc: EditDocument, time: number) {
-  return captionGroups(mappedWords(doc), doc.captions.wordsPerLine)
-    .find(words => time >= words[0].start && time < words[words.length - 1].end);
+  return captionGroupAt(mappedWords(doc), doc.captions.wordsPerLine, time);
 }
 
 /** Keep local placement with the same spoken phrase when its text/IDs change. */
@@ -400,21 +625,46 @@ export function outputTime(
   segmentIndex: number,
   sourceTime: number,
 ) {
-  return (
-    doc.segments
-      .slice(0, segmentIndex)
-      .reduce((sum, s) => sum + s.end - s.start, 0) +
-    sourceTime -
-    doc.segments[segmentIndex].start
-  );
+  const items = sequence(doc);
+  if (!items.length) return 0;
+  const idx = Math.max(0, Math.min(segmentIndex, items.length - 1));
+  const item = items[idx];
+  const safeSource = Number.isFinite(sourceTime) ? sourceTime : item.segment.start;
+  return item.start + safeSource - item.segment.start;
 }
+// Match the server's segment validation, including floating-point tolerance.
+export const MIN_SEGMENT = 0.04;
+export const MAX_SEGMENTS = 100;
+const EPSILON = 1e-9;
+
+export function trimSegment(
+  doc: EditDocument, id: string, edge: "start" | "end", value: number, duration: number,
+): EditDocument {
+  if (!Number.isFinite(value)) return doc;
+  return {
+    ...doc,
+    segments: doc.segments.map(segment => {
+      if (segment.id !== id) return segment;
+      return edge === "start"
+        ? { ...segment, start: clamp(value, 0, Math.max(0, segment.end - MIN_SEGMENT)) }
+        : { ...segment, end: clamp(value, Math.min(duration, segment.start + MIN_SEGMENT), duration) };
+    }),
+  };
+}
+
+export function canSplitSegment(doc: EditDocument, index: number, at: number) {
+  const segment = doc.segments[index];
+  return !!segment && doc.segments.length < MAX_SEGMENTS &&
+    at - segment.start >= MIN_SEGMENT - EPSILON && segment.end - at >= MIN_SEGMENT - EPSILON;
+}
+
 export function splitSegment(
   doc: EditDocument,
   index: number,
   at: number,
 ): EditDocument {
   const segment = doc.segments[index];
-  if (!segment || at - segment.start < 0.04 || segment.end - at < 0.04)
+  if (!canSplitSegment(doc, index, at))
     return doc;
   const segments = [...doc.segments];
   segments.splice(
@@ -431,7 +681,7 @@ export function replaceWords(
   text: string,
   duration: number,
 ): CaptionWord[] {
-  const tokens = text.trim().split(/\s+/).filter(Boolean);
+  const tokens = splitWords(text, words.map((word) => word.text));
   // LCS anchors preserve unchanged words, including those after an insertion/deletion.
   const rows = words.length + 1,
     cols = tokens.length + 1;
@@ -454,6 +704,7 @@ export function replaceWords(
     else j++;
   }
   anchors.push([words.length, tokens.length]);
+  const safeDuration = Math.max(0.01, Number.isFinite(duration) ? duration : 0.01);
   const result: CaptionWord[] = [];
   for (let k = 1; k < anchors.length; k++) {
     const [prevI, prevJ] = anchors[k - 1],
@@ -464,17 +715,18 @@ export function replaceWords(
     const end =
       nextI > prevI + 1
         ? words[nextI - 1].end
-        : (words[nextI]?.start ?? duration);
+        : (words[nextI]?.start ?? safeDuration);
     for (let n = 0; n < count; n++) {
       const from = start + (Math.max(0.01, end - start) * n) / count;
+      const clampedStart = clamp(from, 0, Math.max(0, safeDuration - 0.01));
       result.push({
         id: uid(),
         text: tokens[prevJ + n + 1].slice(0, 120),
-        start: clamp(from, 0, duration - 0.01),
+        start: clampedStart,
         end: clamp(
           start + (Math.max(0.01, end - start) * (n + 1)) / count,
-          from + 0.001,
-          duration,
+          Math.min(safeDuration, clampedStart + 0.001),
+          safeDuration,
         ),
         highlight: false,
       });
@@ -486,21 +738,41 @@ export function replaceWords(
 
 /** Replace one displayed phrase using original source timings, including after cuts. */
 export function replaceCaptionGroup(doc: EditDocument, ids: string[], text: string, duration: number): EditDocument {
-  const selected = new Set(ids);
   const byId = new Map(doc.words.map(word => [word.id, word]));
+  const displayed = ids.flatMap(id => byId.has(id) ? [byId.get(id)!] : []);
+  if (!displayed.length) return doc;
+  const normalizedInput = text.trim().replace(/\s+/g, " ");
+  const normalizedDisplayed = joinWords(displayed.map(w => w.text)).trim().replace(/\s+/g, " ");
+  if (normalizedInput === normalizedDisplayed) return doc;
+
+  const selected = new Set(ids);
   const words = [...selected].flatMap(id => byId.has(id) ? [byId.get(id)!] : []);
   if (!words.length) return doc;
+  const runs = renderSegments(doc.segments);
+  const sameRun = (a: CaptionWord, b: CaptionWord) =>
+    runs.some((seg) => a.start < seg.end && a.end > seg.start && b.start < seg.end && b.end > seg.start);
+  const contiguousForward =
+    ids.length === words.length &&
+    words.every((word, index) => !index || (word.start >= words[index - 1].start && sameRun(words[index - 1], word)));
+
   let replacement: CaptionWord[];
-  if (words.every((word, index) => !index || word.start >= words[index - 1].start)) {
+  if (contiguousForward) {
     replacement = replaceWords(words, text, duration);
   } else {
-    // A phrase may cross reordered segments. Align the typed words in display
-    // order, then put each result back inside its original source-word slot.
-    const slots = words.map((word, index) => ({ ...word, start: index, end: index + 1 }));
+    // A phrase may cross cut-out gaps, reordered segments, or duplicated segments.
+    // Align the typed words in display order, then map each word back inside its source slot.
+    const slotSources = ids.length !== words.length ? words : displayed;
+    const slots = slotSources.map((word, index) => ({ ...word, start: index, end: index + 1 }));
     replacement = replaceWords(slots, text, slots.length).map(word => {
-      const index = Math.min(words.length - 1, Math.floor((word.start + word.end) / 2));
-      const source = words[index], span = source.end - source.start, minimum = Math.min(0.001, span / 2);
-      const start = source.start + clamp(word.start - index, 0, 1 - minimum / span) * span;
+      const index = Math.min(slotSources.length - 1, Math.max(0, Math.floor((word.start + word.end) / 2)));
+      const source = slotSources[index];
+      const span = Math.max(0, source.end - source.start);
+      if (span <= 1e-6) {
+        const start = clamp(source.start, 0, Math.max(0, duration - 0.01));
+        return { ...word, start, end: Math.min(duration, start + 0.01) };
+      }
+      const minimum = Math.min(0.001, span / 2);
+      const start = source.start + clamp(word.start - index, 0, Math.max(0, 1 - minimum / span)) * span;
       return { ...word, start, end: Math.max(start + minimum, source.start + clamp(word.end - index, 0, 1) * span) };
     });
   }
@@ -591,32 +863,48 @@ export function placeBroll(
   start: number,
   end: number,
   duration: number,
+  edge?: "start" | "end" | "move",
 ): EditDocument {
   const clip = brollOf(doc).find((b) => b.id === id);
-  if (!clip) return doc;
+  if (!clip || !Number.isFinite(start) || !Number.isFinite(end)) return doc;
   const others = brollOf(doc).filter((b) => b.id !== id);
   const before = Math.max(0, ...others.filter((b) => b.end <= clip.start + 1e-6).map((b) => b.end));
   const after = Math.min(duration, ...others.filter((b) => b.start >= clip.end - 1e-6).map((b) => b.start));
   const minimum = brollMinimum(clip);
   const maxLength = Math.max(minimum, clip.footage.duration - clip.offset);
-  let nextStart = clamp(start, before, after - minimum);
-  let nextEnd = clamp(end, nextStart + minimum, Math.min(after, nextStart + maxLength));
-  if (Math.abs(end - start - (clip.end - clip.start)) < 1e-6) {
+  let nextStart: number;
+  let nextEnd: number;
+  let nextOffset = clip.offset;
+  if (edge === "start") {
+    // Head trimming keeps the right edge fixed and adjusts footage offset in step.
+    const minStart = Math.max(before, clip.end - clip.footage.duration, clip.start - clip.offset);
+    nextStart = clamp(start, minStart, clip.end - minimum);
+    nextEnd = clip.end;
+    nextOffset = Math.max(0, clip.offset + (nextStart - clip.start));
+  } else if (edge === "end") {
+    nextStart = clip.start;
+    nextEnd = clamp(end, nextStart + minimum, Math.min(after, nextStart + maxLength));
+  } else if (edge === "move" || Math.abs(end - start - (clip.end - clip.start)) < 1e-6) {
     // A move keeps the length; clamping one edge shifts the other.
     const length = Math.min(clip.end - clip.start, after - before);
     nextStart = clamp(start, before, after - length);
     nextEnd = nextStart + length;
+  } else {
+    nextStart = clamp(start, before, after - minimum);
+    nextEnd = clamp(end, nextStart + minimum, Math.min(after, nextStart + maxLength));
   }
   return {
     ...doc,
-    broll: brollOf(doc).map((b) => (b.id === id ? { ...b, start: nextStart, end: nextEnd } : b)),
+    broll: brollOf(doc).map((b) => (b.id === id ? { ...b, start: nextStart, end: nextEnd, offset: nextOffset } : b)),
   };
 }
 
 /** Map a track edge back to source time; a right edge belongs to the preceding segment. */
 function sourceAtTrackTime(doc: EditDocument, time: number, edge: "start" | "end") {
   const items = sequence(doc);
-  const at = clamp(time, 0, editDuration(doc));
+  if (!items.length) return { source: 0, segment: { id: "", start: 0, end: 0 } };
+  const safeTime = Number.isFinite(time) ? time : 0;
+  const at = clamp(safeTime, 0, editDuration(doc));
   const index = items.findIndex(item => at >= item.start && (edge === "end" ? at <= item.end : at < item.end));
   const i = index < 0 ? items.length - 1 : index, item = items[i];
   // A split with no source-time jump is still continuous footage. Clamp to
@@ -642,26 +930,36 @@ export function placeBrollOnTimeline(
   const visible = Math.min(piece.end - piece.start, target.segment.end - target.segment.start);
   const destination = mode === "move" ? clamp(target.source, target.segment.start, target.segment.end - visible) : target.source;
   const shift = destination - origin;
-  const placed = placeBroll(doc, id, clip.start + (mode === "end" ? 0 : shift), clip.end + (mode === "start" ? 0 : shift), duration);
-  if (mode !== "start") return placed;
-  // Head trimming keeps the remaining stock frames in place.
-  return { ...placed, broll: brollOf(placed).map(b => b.id === id ? { ...b, offset: Math.max(0, clip.offset + b.start - clip.start) } : b) };
+  return placeBroll(
+    doc,
+    id,
+    clip.start + (mode === "end" ? 0 : shift),
+    clip.end + (mode === "start" ? 0 : shift),
+    duration,
+    mode,
+  );
 }
 
+const EMPTY_BROLL_PIECES: {
+  segmentId: string;
+  clip: BRollClip;
+  start: number;
+  end: number;
+  offset: number;
+  fadeIn: boolean;
+  fadeOut: boolean;
+  fadeDuration: number;
+}[] = [];
+const mappedBrollCache = new WeakMap<BRollClip[], { segments: Segment[]; result: typeof EMPTY_BROLL_PIECES }>();
 /** B-roll pieces on the output timeline, mirroring the server's mapped_broll. */
 export function mappedBroll(doc: EditDocument) {
-  const pieces: {
-    segmentId: string;
-    clip: BRollClip;
-    start: number;
-    end: number;
-    offset: number;
-    fadeIn: boolean;
-    fadeOut: boolean;
-    fadeDuration: number;
-  }[] = [];
+  const broll = doc.broll;
+  if (!broll?.length) return EMPTY_BROLL_PIECES;
+  const cached = mappedBrollCache.get(broll);
+  if (cached && cached.segments === doc.segments) return cached.result;
+  const pieces: typeof EMPTY_BROLL_PIECES = [];
   let cursor = 0;
-  const ordered = [...brollOf(doc)].sort((a, b) => a.start - b.start);
+  const ordered = [...broll].sort((a, b) => a.start - b.start);
   for (const segment of doc.segments) {
     for (const clip of ordered) {
       const start = Math.max(segment.start, clip.start),
@@ -680,26 +978,46 @@ export function mappedBroll(doc: EditDocument) {
     }
     cursor += segment.end - segment.start;
   }
+  mappedBrollCache.set(broll, { segments: doc.segments, result: pieces });
   return pieces;
 }
 
+const sequenceCache = new WeakMap<Segment[], { segment: Segment; index: number; start: number; end: number }[]>();
 /** Segments laid out back to back on the edit (output) timeline. */
 export function sequence(doc: EditDocument) {
+  const cached = sequenceCache.get(doc.segments);
+  if (cached) return cached;
   let cursor = 0;
-  return doc.segments.map((segment, index) => {
+  const items = doc.segments.map((segment, index) => {
     const start = cursor;
     cursor += segment.end - segment.start;
     return { segment, index, start, end: cursor };
   });
+  sequenceCache.set(doc.segments, items);
+  return items;
 }
 
 /** The segment and source time playing at an edit (output) time. */
 export function locate(doc: EditDocument, time: number) {
   const items = sequence(doc);
-  const total = items.length ? items[items.length - 1].end : 0;
-  const at = clamp(time, 0, Math.max(0, total - 0.001));
-  const item = items.find((i) => at >= i.start && at < i.end) ?? items[items.length - 1];
-  return { index: item.index, source: item.segment.start + at - item.start };
+  if (!items.length) return { index: 0, source: 0 };
+  const total = items[items.length - 1].end;
+  const safeTime = Number.isFinite(time) ? time : 0;
+  const at = clamp(safeTime, 0, Math.max(0, total - 0.001));
+  // Media elements round seeks to microseconds. A frame step back and forward
+  // must still land on the following side of the cut.
+  let lo = 0, hi = items.length - 1, idx = items.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (at < items[mid].end - 1e-5) {
+      idx = mid;
+      hi = mid - 1;
+    } else {
+      lo = mid + 1;
+    }
+  }
+  const item = items[idx];
+  return { index: item.index, source: item.segment.start + Math.max(0, at - item.start) };
 }
 
 // ------------------------------------------------------------------------------------------- dynamic edits (fx)
@@ -752,12 +1070,18 @@ export const DEFAULT_DOC_FX: DocFx = {
 /** Segments with source-continuous splits merged (== editor_document.continuous_segments). */
 export const continuousSegments = renderSegments;
 
+const EMPTY_FX_CUES: FxCue[] = [];
+const mappedFxCache = new WeakMap<DocFx, { segments: Segment[]; result: FxCue[] }>();
 /** Cues of enabled kinds on the edit (E) timeline, sorted by (start, id) (== editor_document.mapped_fx). */
 export function mappedFx(doc: EditDocument): FxCue[] {
   const fx = doc.fx;
-  if (!fx?.cues.length) return [];
+  if (!fx?.cues.length) return EMPTY_FX_CUES;
+  const cached = mappedFxCache.get(fx);
+  if (cached && cached.segments === doc.segments) return cached.result;
   const disabled = new Set(fx.disabled);
-  return mappedCues(continuousSegments(doc.segments), fx.cues.filter((cue) => !disabled.has(cue.kind)));
+  const cues = mappedCues(continuousSegments(doc.segments), fx.cues.filter((cue) => !disabled.has(cue.kind)));
+  mappedFxCache.set(fx, { segments: doc.segments, result: cues });
+  return cues;
 }
 
 /** Beats on the edit (E) timeline (timeline lanes, beat list). */
@@ -780,25 +1104,28 @@ export function documentNeedsFx(doc: EditDocument): boolean {
 
 /** == editor_fx_render.MAX_PLAN_CUES (FxPlan.cues max_length). */
 const MAX_PLAN_CUES = 400;
-const planCueCache = new WeakMap<EditDocument, FxCue[]>();
+const planCueCache = new WeakMap<FxCue[], FxCue[]>();
 /** The cues a render draws: `mappedFx`, capped like the server's plan (== editor_fx_render.studio_plan). Memoised. */
-function planCues(doc: EditDocument): FxCue[] {
-  let cues = planCueCache.get(doc);
+export function planCues(doc: EditDocument): FxCue[] {
+  const mapped = mappedFx(doc);
+  if (mapped.length <= MAX_PLAN_CUES) return mapped;
+  let cues = planCueCache.get(mapped);
   if (!cues) {
-    cues = mappedFx(doc).slice(0, MAX_PLAN_CUES);
-    planCueCache.set(doc, cues);
+    cues = mapped.slice(0, MAX_PLAN_CUES);
+    planCueCache.set(mapped, cues);
   }
   return cues;
 }
 
-const warpCache = new WeakMap<EditDocument, Warp>();
+const warpCache = new WeakMap<FxCue[], { duration: number; warp: Warp }>();
 /** The speed ramps and freezes of the draft (E → F), == studio_scene's warp. Identity when it has none. */
 export function fxWarp(doc: EditDocument): Warp {
-  let warp = warpCache.get(doc);
-  if (!warp) {
-    warp = buildWarp(planCues(doc), Math.max(1 / 30, editDuration(doc)));
-    warpCache.set(doc, warp);
-  }
+  const cues = planCues(doc);
+  const dur = Math.max(1 / 30, editDuration(doc));
+  const cached = warpCache.get(cues);
+  if (cached && cached.duration === dur) return cached.warp;
+  const warp = buildWarp(cues, dur);
+  warpCache.set(cues, { duration: dur, warp });
   return warp;
 }
 
@@ -811,11 +1138,16 @@ export function mappedBleepSpans(doc: EditDocument): [number, number][] {
   return planCues(doc).filter((cue) => cue.kind === "bleep" && cue.end > cue.start).map((cue) => [cue.start, cue.end]);
 }
 
+const censoredWordsCache = new WeakMap<EditDocument, CaptionWord[]>();
 /** Mapped words with bleeped words censored ("f***"), as the server's ASS and fx-core captions draw them. */
 export function censoredMappedWords(doc: EditDocument): CaptionWord[] {
+  const cached = censoredWordsCache.get(doc);
+  if (cached) return cached;
   const words = mappedWords(doc);
   const spans = mappedBleepSpans(doc);
-  return spans.length ? censoredWords(words, spans) : words;
+  const result = spans.length ? censoredWords(words, spans) : words;
+  censoredWordsCache.set(doc, result);
+  return result;
 }
 
 /**

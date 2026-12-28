@@ -83,6 +83,19 @@ centre crop of 41-47% of the screen width.
 **Gameplay only** (no camera). The gameplay crop fills the frame (9:16, 31.6% of the width), as today's crop
 does, plus the HUD cut-outs.
 
+**A vertical stream in a landscape file** (`portrait_picture`). A phone stream re-uploaded as 16:9 is a portrait
+picture between two black bars, with the streamer's camera and the game already stacked for a vertical screen.
+Composing it again showed the camera twice and the game as a strip between the bars. The bars are measured on the
+same samples: a bar column is black (grey level <= 10) from top to bottom in >= 95% of the samples that show
+anything, each side carries at least 10% of the width, the bar ends on a straight edge (the first picture columns
+are lit like the ones behind them, so the dark around a speaker on a black stage is not a bar), and the picture
+between them is at most 0.7 wide per high. Bars that are there for part of the clip do not count. Such a clip is
+shown whole, whatever it was classified as: the picture takes the canvas width (its height, for one taller than
+9:16), centred on black; within 4% of 9:16 it fills the canvas. One crop, one scale: no camera panel, no cut-outs.
+The hook title ends on the seam under the stream's own camera when that lies across the top of the picture, and
+sits under the chin when only the face is known; captions take the first free row below that seam. A 4:3 or wider
+picture between bars is not affected.
+
 **HUD cut-outs.** An element at least 90% inside the crop (50% for one centred on the screen, whose middle is
 what matters) stays where it is. The others are cut from the source and overlaid on the gameplay panel:
 
@@ -90,8 +103,18 @@ what matters) stays where it is. The others are cut from the source and overlaid
 - slid inwards: left elements keep their distance from the left edge, right elements from the right;
 - at the gameplay scale, capped at 1.3x (a 9:16 crop scales the world 1.78x; the HUD stays readable, not huge);
 - side elements at mid height (36-68%) are left out: chat, notifications, weapon lists;
-- colliding cut-outs shrink together down to 60%, then the smaller gives way; nothing covers the middle of the
-  panel; cut-outs take at most 34% of it.
+- colliding cut-outs shrink together down to 60%, then the smaller gives way; two that come closer than 8% of the
+  canvas width count as colliding, so corner elements never close into one slab across the picture; cut-outs take
+  at most 34% of the panel;
+- **no cut-out covers the action**: the middle 40% of the canvas width between 30% and 88% of the gameplay panel's
+  height, where a follow camera keeps the car or the character and a shooter its crosshair. An element at the
+  side of it is made as narrow as the strip between the action and the frame edge and sits flush with that edge,
+  as long as it stays at least as large as it would be with the whole screen fitted across the canvas (below that
+  its labels cannot be read). One that cannot, or one centred on the screen, moves up or down out of the way when
+  that is at most 20% of the panel's height and is left out otherwise;
+- **no cut-out covers the caption rows**: the row the captions take with what the crop itself shows, 9% of the
+  canvas height above it (the renderer hangs the caption block from its row) and 4.5% below. A cut-out there moves
+  to the nearest free place by the same 20% rule.
 
 **Captions and hook title.** Reported with the existing fields:
 
@@ -101,6 +124,12 @@ what matters) stays where it is. The others are cut from the source and overlaid
 - `hook_center_y`: the seam under the camera panel (about 0.31-0.35). Without a camera it is not set and the
   title keeps its usual place at the top. On the FX path the gaming hook stays on the seam (the interview rule
   that moves it low does not apply: gaming captions never sit on the seam).
+
+**A faint HUD is still a HUD.** A HUD drawn without a backing loses most of its edges over a dark road or in
+motion blur: samples measured 0.34-0.39 of its edges while it was on screen the whole time, under the 0.45 that
+counts as present, and the cut-outs popped in two seconds into the clip. A sample between 0.25 and 0.45 now takes
+the state of the nearest clear sample (the earlier one when two are equally near); below 0.25 the HUD is gone,
+as before. This applies to the HUD only, not to the camera border.
 
 **Cuts and scene changes.** The layout is planned once per clip, so a jump cut inside one game session changes
 nothing. When the stream shows something else for a while (full-screen camera, a cutscene, an editor's zoom),
@@ -122,12 +151,16 @@ holds for less than 70% of the clip, the clip is not treated as gameplay.
   "gameplay_panel": [0, y, 1080, h],
   "hud": [{"source": [x, y, w, h], "at": [x, y, w, h]}],   // cut-outs: source rect, canvas rect
   "fallback_ranges": [[start, end]],       // seconds shown as the whole frame
-  "crosshair": true | false
+  "crosshair": true | false,
+  "picture": [x, y, w, h]                  // only for a vertical stream in a landscape file: the picture between the bars
 }
 ```
 
+For a vertical stream in a landscape file `facecam` and `facecam_panel` are null (nothing is composed), `gameplay`
+is the part of the picture shown and `gameplay_panel` is where it sits on the canvas.
+
 The clip's `.source_map.json` stores kind, filter and mode as for every layout, so the studio replays it. The
-`gaming` geometry is in the render report only; `save_clip_vertical_layout` does not persist it yet.
+`gaming` geometry is also kept there, in the framing report (`vertical_layout.framing.gaming`); the studio does not read it yet.
 
 ## Fallbacks
 
@@ -151,6 +184,15 @@ the same choice in the studio's layout menu (beside "Auto layout"). Not built.
   elements. Nothing ranks elements by importance.
 - HUD that comes and goes (kill feed, pop-ups) is below the persistence threshold and is not cut out.
 - A HUD element cut by the crop edge stays partly visible next to its cut-out when the cut-out is smaller.
+- Captions can sit on a followed car or character. They keep their row in the lower third (0.70-0.84), which is
+  where a follow camera puts the vehicle, and nothing here measures where the subject is: what stays in place
+  while the world moves finds a HUD but not a moving vehicle (on five clips of one vehicle game the share of
+  persistent edges under each caption row was 0.00-0.05 on the three where it drove, and only showed the vehicle
+  on the two where it stood still). Moving the captions by a fixed rule would trade the vehicle for the game's own
+  labels or the stream's, so the row is left where it is. Cut-outs do keep out of both the action and the caption
+  rows.
+- A cut-out is a rectangle of the screen: with a HUD drawn without a backing it carries the game picture behind it
+  and reads as a patch.
 - A keyed-out streamer (no rectangle) is shown as head and shoulders with the game behind them, and only when the
   game draws a HUD. Round cameras are not found.
 - A dark camera beside a dark, slow cutscene has no visible border and no calmer inside: it is still missed
@@ -231,6 +273,37 @@ Still open: a menu with content at both sides of the screen stays a strip under 
 shown larger without cutting one side); a logo in the middle of the gameplay crop stays where it is; a
 cutscene without a HUD where one character holds the frame for 90 % of the clip keeps the regular layout; in
 heavily edited videos a game character can be taken for a keyed-out streamer while the creators are off screen.
+
+### The hook title and the game's top elements (clip review, 21 Nov 2026)
+
+The hook title sits on the seam under the camera panel (at the top of the frame without a camera). The game's
+top elements, an hour label, a timer, a money counter, are pasted at the top of the game panel, right under that
+seam, so the title's second line was printed on the game's own text for its first four seconds (13 of 14
+reviewed gameplay clips).
+
+- A cut-out that overlaps the title's rows (from the seam, or from 11 % of the height without a camera, down
+  `HOOK_TITLE_REACH` = 14 % of the canvas height) is pasted from `STICKER_FROM_SECONDS` on, once the title has
+  gone, as the logo sticker already is. The report lists it with `"from"`.
+- The layout does not know whether the clip has a hook title: without one the label is simply absent for the
+  first 4.2 s. An element the crop still shows (not a cut-out) stays where it is.
+
+### Streamers side by side (clip review, 21 Nov 2026)
+
+Two or three creators keyed out next to each other over a game (a duo or trio channel) were not laid out as
+gameplay: the rectangle was drawn around one head, the others counted as faces outside the camera, and the clip
+ended as `people_on_screen`, which the regular layout showed as a small picture between blurred bars.
+
+- **Heads that sit side by side share one camera** (`keyed_group`, `group_camera_rect`). A companion is a fixed,
+  live head seen in at least 30 % of the samples (`KEYED_GROUP_MIN_PRESENCE`), on the same row, of a like size
+  and close to a head already in the group (`side_by_side`: centres within 0.6 of the taller head's height,
+  heights within a factor of two, gap at most 1.5 widths of the wider head). The top panel shows the group, and
+  the faces inside it no longer count as people on screen. A face across the picture, on another row or much
+  larger still does.
+- **A large head with its chin at the bottom of the picture** (`KEYED_LOW_CHIN`, 90 % of the height) is pasted
+  there: someone filmed has a body below the face. Over two or more HUD elements it may be up to 3.5 % of the
+  frame (`KEYED_LOW_FACE_MAX_AREA`) instead of 2 %. Over one watermark the limit stays.
+- The gameplay crop slides off the group by at most `CROP_SHIFT_MAX`, as for one head, so a wide group can
+  still show a shoulder at the bottom corner of the gameplay panel.
 
 ## Streams of story games (GTA 6)
 

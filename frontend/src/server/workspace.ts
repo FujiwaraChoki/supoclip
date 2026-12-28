@@ -1,3 +1,4 @@
+import type { NextResponse } from "next/server";
 import { getPrismaClient } from "@/server/prisma";
 
 export const WORKSPACE_COOKIE = "supoclip_team_id";
@@ -35,4 +36,14 @@ export async function getVerifiedActiveTeamId(userId: string): Promise<string | 
     select: { team_id: true },
   });
   return membership?.team_id ?? null;
+}
+
+export function setWorkspaceCookie(response: NextResponse, teamId: string | null) {
+  response.cookies.set(WORKSPACE_COOKIE, teamId ?? "", {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: teamId === null ? 0 : 60 * 60 * 24 * 365,
+  });
 }

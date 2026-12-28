@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { DistortionWaveProps } from "@/vendor/distortion-waves";
+import type { DistortionWaveProps } from "distortion-waves";
 
 /** How long the plan card stays in view before the wave carries it away. */
 const HOLD_MS = 700;
@@ -37,7 +37,7 @@ export function UpgradeThankYou({ active, planName, minutes, resolution, onClose
   useEffect(() => {
     if (!active) return;
     let cancelled = false;
-    void import("@/vendor/distortion-waves").then((mod) => {
+    void import("distortion-waves").then((mod) => {
       if (!cancelled) setWave(() => mod.DistortionWave);
     });
     return () => { cancelled = true; };

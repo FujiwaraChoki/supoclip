@@ -1,8 +1,8 @@
 // Shake picture modifier (§11.2): a decaying two-sine wobble, phases seeded per cue.
 //   dx, dy = amp·u·(1 − τ)·(sin(2πf·t + φ1) + 0.5·sin(2π·1.7f·t + φ2)) / 1.5,   τ = local / dur, t = local
 // x and y use independent phase pairs. No fixed overscan: frame.ts covers the frame through coverScale (AR-M5).
-import { registerPicture, type DrawerContext } from "../registry";
-import type { CueOf } from "../types";
+import { registerPicture, type DrawerContext } from "../registry.ts";
+import type { CueOf } from "../types.ts";
 
 /** The four seeded phases (radians): [φ1x, φ2x, φ1y, φ2y]. */
 export const shakePhases = (hash: DrawerContext["hash"]): [number, number, number, number] =>

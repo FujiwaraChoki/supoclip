@@ -1,14 +1,12 @@
 import { NextResponse } from "next/server";
 import { isBillingInterval, type BillingInterval } from "@/lib/billing-plans";
 import { monetizationEnabled } from "@/lib/monetization";
-import { BillingAccountHoldError } from "@/lib/stripe-accounts";
-import { getPrismaClient } from "@/server/prisma";
 import { getServerSession } from "@/server/session";
 import {
   createTeamCheckoutSession,
   withTeamBillingAccount,
 } from "@/server/stripe-team-billing";
-import { canManageBilling, TeamError } from "@/server/teams";
+import { billingErrorResponse, isBillingOwner } from "@/app/api/teams/billing";
 
 export async function POST(
   request: Request,
@@ -24,10 +22,7 @@ export async function POST(
   }
 
   const { teamId } = await context.params;
-  const membership = await getPrismaClient().teamMember.findUnique({
-    where: { team_id_user_id: { team_id: teamId, user_id: session.user.id } },
-  });
-  if (!membership || !canManageBilling(membership.role)) {
+  if (!(await isBillingOwner(teamId, session.user.id))) {
     return NextResponse.json(
       { error: "Only the team owner can manage team billing" },
       { status: 403 },
@@ -68,22 +63,8 @@ export async function POST(
     );
     return NextResponse.json(result);
   } catch (error) {
-    if (error instanceof TeamError) {
-      return NextResponse.json(
-        { error: error.message, code: error.code },
-        { status: error.status },
-      );
-    }
-    if (error instanceof BillingAccountHoldError) {
-      return NextResponse.json(
-        { error: error.message, code: "billing_transfer_pending" },
-        { status: 409 },
-      );
-    }
-    console.error("Failed to create team checkout session", error);
-    return NextResponse.json(
-      { error: "Unable to create checkout session" },
-      { status: 500 },
-    );
+    return billingErrorResponse(error, "Unable to create checkout session", {
+      logMessage: "Failed to create team checkout session",
+    });
   }
 }

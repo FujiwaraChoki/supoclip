@@ -29,10 +29,6 @@ export function isWorkflowErrorCode(value: unknown): value is WorkflowErrorCode 
 /** Failures a retry can fix. The others fail the same way again, so they offer another workflow instead. */
 const RETRYABLE: ReadonlySet<WorkflowErrorCode> = new Set(["analysis_incomplete", "plan_failed", "render_incomplete"]);
 
-export function isRetryableWorkflowError(code: WorkflowErrorCode) {
-  return RETRYABLE.has(code);
-}
-
 /** What to make from the same source after this failure: a new task, a retry, or nothing. */
 export type FailureAction =
   | { kind: "create"; workflow: "highlights" | "recap" }

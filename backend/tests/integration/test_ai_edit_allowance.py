@@ -16,18 +16,17 @@ from src.editor_document import EditDocument
 from tests.fixtures.factories import create_user
 
 
-@pytest.mark.parametrize("plan,limit", [("pro", 10), ("scale", 100)])
 async def test_concurrent_clips_share_one_durable_monthly_allowance(
-    initialized_database, db_session, app, plan, limit
+    initialized_database, db_session, app
 ):
+    limit = 10
     owner = str(uuid4())
-    await create_user(db_session, user_id=owner, plan=plan, subscription_status="active")
+    await create_user(db_session, user_id=owner, plan="pro", subscription_status="active")
     app.state.config.monetization_enabled = True
     sessions = async_sessionmaker(initialized_database, expire_on_commit=False)
-    slots = asyncio.Semaphore(16)
 
     async def submit():
-        async with slots, sessions() as db:
+        async with sessions() as db:
             try:
                 return await quota.AIEditAllowanceService(db, app.state.config).reserve(owner, uuid4().hex)
             except quota.AIEditLimitExceeded:
@@ -83,7 +82,11 @@ async def test_reset_windows_are_monthly_and_half_open(db_session, app, monkeypa
 class Redis:
     def __init__(self): self.data = {}
     async def get(self, key): return self.data.get(key)
-    async def set(self, key, value, **kwargs): self.data[key] = value
+    async def set(self, key, value, nx=False, **kwargs):
+        if nx and key in self.data:
+            return False
+        self.data[key] = value
+        return True
     async def delete(self, key): self.data.pop(key, None)
 
 

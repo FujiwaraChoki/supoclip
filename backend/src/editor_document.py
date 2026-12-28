@@ -155,6 +155,19 @@ class TextTransform(Model):
     scale: float = Field(default=1, ge=0.25, le=4)
 
 
+class TitleAnchor(Model):
+    """The automatic place, size and early end a hand-moved title's offset was made from (``contracts.FxHookAnchor``)."""
+    top: float = Field(ge=0, le=1)
+    scale: float = Field(default=1, ge=0.2, le=1)
+    end: float | None = Field(default=None, ge=0, le=86400, exclude_if=lambda value: value is None)
+
+
+class LayerTransform(TextTransform):
+    # Hook title only, set by a drag while fx-core draws it. None <=> the key is absent: the offset is older, or was made
+    # on a classic title, and fx-core keeps the placement rule those offsets were made against.
+    anchor: TitleAnchor | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
 class CaptionTransform(TextTransform):
     size: float | None = Field(default=None, ge=5, le=528)
 
@@ -214,7 +227,7 @@ class EditDocument(Model):
     # AI headline burned into the top safe area for the first seconds, as generated.
     hookTitle: str = Field(default="", max_length=200)
     hookTiming: HookTiming | None = None
-    textTransforms: dict[Literal["hook", "captions"], TextTransform] = Field(default_factory=dict)
+    textTransforms: dict[Literal["hook", "captions"], LayerTransform] = Field(default_factory=dict)
     captionTransforms: dict[Annotated[str, Field(max_length=300)], CaptionTransform] = Field(default_factory=dict, max_length=5000)
     broll: list[BRollClip] = Field(default_factory=list, max_length=60)
     # Dynamic edits (§5.1). None <=> the key is absent: it is never serialised as null, so every
@@ -630,8 +643,13 @@ def resolve_document_fx(document: EditDocument, style: EditStyle, *, seed: int,
             cue = cue.model_copy(update={"asset_id": match.asset_id, "url": match.url})
         auto.append(cue)
     auto = auto[: max(0, 400 - len(user_cues))]
+    # Style-only resolution on an unplanned draft uses heuristic beats; keep mood=None
+    # so enabling an active intensity later still triggers NeedsPlan instead of silently
+    # resolving with zero beats.
+    keep_unplanned_mood = not style.active and not current.beats and current.mood is None
     fx = current.model_copy(update={
-        "style": style, "seed": seed, "mood": plan.mood, "sensitivity": plan.sensitivity, "timing": plan.timing,
+        "style": style, "seed": seed, "mood": None if keep_unplanned_mood else plan.mood,
+        "sensitivity": plan.sensitivity, "timing": plan.timing,
         "cues": sorted([*user_cues, *auto], key=lambda c: (c.start, c.id)), "music": plan.music,
         "grade": plan.grade, "grain": plan.grain, "progressBar": plan.progress_bar, "loopEnding": plan.loop_ending,
         "hookTitleSuppressed": plan.hook_title_suppressed,
@@ -737,7 +755,7 @@ def write_ass(
         center_y_override=round((style.y + caption_transform.y) * height),
         center_x_override=round((0.5 + caption_transform.x) * width),
         hook_editor_style={
-            **hook_transform.model_dump(),
+            **hook_transform.model_dump(include={"x", "y", "scale"}),
             "base_px": max(34, min(66, int(original_font_px * 0.82))),
             **(document.hookTiming.model_dump() if document.hookTiming else {}),
         },
@@ -960,8 +978,8 @@ def render_document(
     A draft with dynamic edits (``document_needs_fx``) renders through
     ``editor_fx_render.render_document_fx`` and returns its outcome; any other
     draft renders exactly as before and returns None."""
-    from .clip_editor import _ffprobe_size, _escape_filter_path
-    from .media.ffmpeg import audio_fade_out_filter
+    from .clip_editor import _ffprobe_size
+    from .media.ffmpeg import audio_edge_fades, subtitles_filter_fragment
     from .media.broll_overlay import broll_input_args, broll_overlay_graph, normalize_broll_overlays
     from .video_utils import ass_fonts_dir
 
@@ -1066,7 +1084,7 @@ def render_document(
         + ("[audio]" if audio else "")
     )
     write_ass(ass, document, width, height)
-    subtitles = f"ass={_escape_filter_path(ass)}:fontsdir={_escape_filter_path(fonts or Path('fonts'))}"
+    subtitles = subtitles_filter_fragment(ass, fonts or Path("fonts"))
     if overlays:
         # Footage fills the output frame over the framed, graded picture and
         # under the captions, as in the preview.
@@ -1083,7 +1101,7 @@ def render_document(
         # fades so it cannot click.
         filters.append(
             f"[audio]volume={0 if document.muted else document.volume},"
-            f"{audio_fade_out_filter(total)}[outa]"
+            f"{audio_edge_fades(total)}[outa]"
         )
     command = [
         "ffmpeg",

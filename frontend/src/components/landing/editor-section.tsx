@@ -108,7 +108,7 @@ function Segmented<T extends string>({ options, value, onChange }: {
   );
 }
 
-function StudioMock() {
+export function StudioMock() {
   const t = useTranslations("editor");
   const videoRef = useRef<HTMLVideoElement>(null);
   const [active, setActive] = useState(0);
@@ -262,7 +262,7 @@ function StudioMock() {
                   muted
                   loop
                   playsInline
-                  preload="metadata"
+                  preload="none"
                   aria-label={clip.hook}
                   onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
                   onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}

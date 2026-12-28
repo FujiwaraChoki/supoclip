@@ -242,25 +242,9 @@ def write_half_matte(path: Path, *, w: int, h: int, dur: float, fps: int = 15, c
     return path
 
 
-def use_core_bundle(monkeypatch, tmp_path_factory) -> None:
-    """``FX_CORE_BUNDLE=<path>`` runs P2 with that fx-core bundle (a fresh ``build-fx-core.mjs --out`` build) in a copy
-    of ``src/fx_runtime``; otherwise the committed bundle is used."""
-    bundle = os.environ.get("FX_CORE_BUNDLE")
-    if not bundle:
-        return
-    runtime = tmp_path_factory.mktemp("fx_runtime")
-    for name in ("main.ts", "host.ts", "protocol.ts", "deno.json", "deno.lock"):
-        shutil.copy2(fx_chain.FX_RUNTIME_DIR / name, runtime / name)
-    shutil.copy2(bundle, runtime / "fx-core.js")
-    monkeypatch.setattr(fx_chain, "FX_RUNTIME_DIR", runtime)
-    monkeypatch.setattr(fx_chain, "FX_MAIN_TS", runtime / "main.ts")
-    monkeypatch.setattr(fx_chain, "FX_DENO_CONFIG", runtime / "deno.json")
-
-
 @pytest.fixture
-def chain_deps(monkeypatch, tmp_path_factory):
+def chain_deps(monkeypatch):
     """Stubs fx_audio / fx_analysis unless FX_CHAIN_REAL_DEPS=1. Returns the analysis stub (or None when real)."""
-    use_core_bundle(monkeypatch, tmp_path_factory)
     if os.environ.get("FX_CHAIN_REAL_DEPS") == "1":
         return None
     analysis = StubAnalysis()

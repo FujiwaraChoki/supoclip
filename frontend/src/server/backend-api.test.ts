@@ -104,6 +104,20 @@ describe("client platform", () => {
   });
 
   it.each([
+    [{ "x-real-ip": "1.1.1.1", "x-forwarded-for": "9.9.9.9" }, "1.1.1.1"],
+    // Only the last hop was added by our proxy; the rest can be made up.
+    [{ "x-forwarded-for": "9.9.9.9, 1.1.1.1" }, "1.1.1.1"],
+    [{ "x-supoclip-client-ip": "9.9.9.9" }, undefined],
+    [{ "x-real-ip": "<script>" }, undefined],
+  ])("sends the browser's address from %j as %j", async (sent, forwarded) => {
+    incomingHeaders.current = new Headers(sent as Record<string, string>);
+    const fetchMock = vi.fn().mockResolvedValue(new Response("{}"));
+    vi.stubGlobal("fetch", fetchMock);
+    await fetchBackend("/tasks/workflows", { userId: "owner" });
+    expect(fetchMock.mock.calls[0][1].headers["x-supoclip-client-ip"]).toBe(forwarded);
+  });
+
+  it.each([
     ["ios", "ios"],
     [" iOS ", "ios"],
     ["web", undefined],

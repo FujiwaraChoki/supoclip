@@ -89,7 +89,7 @@ def test_all_hard_cut_offsets_go_straight_to_concat(tmp_path, caplog):
     assert len(commands) == 1
     graph = commands[0][commands[0].index("-filter_complex") + 1]
     # The joined audio fades out over the clip's last 50 ms so the cut cannot click.
-    assert "concat=n=2:v=1:a=1[v][joined];[joined]afade=t=out:st=4.975:d=0.025[a]" in graph
+    assert "concat=n=2:v=1:a=1[v][joined];[joined]afade=t=in:st=0:d=0.012,afade=t=out:st=4.975:d=0.025[a]" in graph
     assert "xfade" not in graph
     assert "Crossfade stitch failed" not in caplog.text
 
@@ -174,8 +174,10 @@ def test_hook_teaser_reads_its_own_window(tmp_path):
     assert "[0:v]trim=start=0.500:end=30.500" in graph
 
 
-def _source(tmp_path, seconds):
-    source = tmp_path / "source.mp4"
+@pytest.fixture(scope="module")
+def source(tmp_path_factory):
+    source = tmp_path_factory.mktemp("sparse-inputs") / "source.mp4"
+    seconds = 240
     subprocess.run(
         [
             "ffmpeg", "-v", "error", "-y",
@@ -190,8 +192,7 @@ def _source(tmp_path, seconds):
 
 
 @needs_ffmpeg
-def test_sparse_out_of_order_render_has_the_planned_length(tmp_path):
-    source = _source(tmp_path, 240)
+def test_sparse_out_of_order_render_has_the_planned_length(tmp_path, source):
     ranges = [(200.0, 203.0), (20.0, 23.5), (120.0, 122.0)]
     offsets = [0.0, 2.96, 6.42]
     output = tmp_path / "trailer.mp4"
@@ -203,8 +204,7 @@ def test_sparse_out_of_order_render_has_the_planned_length(tmp_path):
 
 
 @needs_ffmpeg
-def test_shared_window_out_of_order_render_has_the_planned_length(tmp_path):
-    source = _source(tmp_path, 240)
+def test_shared_window_out_of_order_render_has_the_planned_length(tmp_path, source):
     # The first and last beats come from one window, played around a far one.
     ranges = [(200.0, 203.0), (20.0, 23.5), (210.0, 212.0)]
     offsets = [0.0, 2.96, 6.42]
@@ -217,8 +217,7 @@ def test_shared_window_out_of_order_render_has_the_planned_length(tmp_path):
 
 
 @needs_ffmpeg
-def test_pre_cut_pieces_render_the_planned_length(tmp_path, monkeypatch):
-    source = _source(tmp_path, 160)
+def test_pre_cut_pieces_render_the_planned_length(tmp_path, source, monkeypatch):
     monkeypatch.setattr(ffmpeg, "SPARSE_MAX_INPUTS", 2)
     ranges = [(150.0, 152.0), (10.0, 11.5), (80.0, 82.0)]
     offsets = [0.0, 2.0, 3.5]
@@ -231,12 +230,11 @@ def test_pre_cut_pieces_render_the_planned_length(tmp_path, monkeypatch):
 
 
 @needs_ffmpeg
-def test_a_hard_cut_before_a_crossfade_keeps_the_planned_timeline(tmp_path):
+def test_a_hard_cut_before_a_crossfade_keeps_the_planned_timeline(tmp_path, source):
     # Cleanup leaves a sliver inside a planned range (intra-range junctions
     # hard-cut), then the planner's dissolve joins the next range. concat's
     # microsecond timebase used to make the later xfade fail, and the hard
     # concat fallback played every later range late against its offsets.
-    source = _source(tmp_path, 60)
     ranges = [(10.0, 12.0), (12.5, 12.8), (13.2, 20.0), (30.0, 40.0), (41.0, 50.0)]
     offsets = [0.0, 2.0, 2.3, 8.98, 18.83]
     output = tmp_path / "part.mp4"
@@ -264,7 +262,7 @@ def test_a_failed_legacy_crossfade_still_hard_concats(tmp_path):
     with patch.object(ffmpeg, "render_ranges_crossfade_ffmpeg", return_value=False):
         commands = _capture(tmp_path, [(1.0, 3.0), (5.0, 8.0)])
     graph = commands[0][commands[0].index("-filter_complex") + 1]
-    assert "concat=n=2:v=1:a=1[v][joined];[joined]afade=t=out:st=4.975:d=0.025[a]" in graph
+    assert "concat=n=2:v=1:a=1[v][joined];[joined]afade=t=in:st=0:d=0.012,afade=t=out:st=4.975:d=0.025[a]" in graph
 
 
 def _peak_rss_mb(monkeypatch):

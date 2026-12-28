@@ -2,10 +2,12 @@
 Clip repository - handles all database operations for generated clips.
 """
 
+from ..api.clip_thumbnails import clip_thumbnail_url
 from .clip_export_repository import ClipExportRepository
 from .edit_transaction import commit_unless_editing
 from .media_repository import persist_clip, queue_clip_delete
 from .social_repository import SocialRepository
+from ..word_spacing import written_text
 from sqlalchemy.exc import DBAPIError
 
 
@@ -98,6 +100,9 @@ def _clip_selects(where: str) -> List[str]:
     ]
 
 
+_UNSET = object()
+
+
 class ClipRepository:
     """Repository for clip-related database operations."""
 
@@ -148,7 +153,8 @@ class ClipRepository:
             "start_time": start_time,
             "end_time": end_time,
             "duration": duration,
-            "text": text,
+            # Words arrive joined with spaces; Chinese, Japanese and Thai are stored as they are written.
+            "text": written_text(text),
             "relevance_score": relevance_score,
             "reasoning": reasoning,
             "clip_order": clip_order,
@@ -261,9 +267,9 @@ class ClipRepository:
                 base_params,
             ),
         ]
-        if fx_meta:
+        if fx_meta is not None:
             statement, params = attempts[0]
-            attempts.insert(0, (_with_fx_meta(statement), {**params, "fx_meta": json.dumps(fx_meta)}))
+            attempts.insert(0, (_with_fx_meta(statement), {**params, "fx_meta": json.dumps(fx_meta) if fx_meta else None}))
         result = await _execute_newest_supported(db, attempts)
         clip_id = result.scalar()
         if not clip_id:
@@ -296,6 +302,7 @@ class ClipRepository:
                     "clip_order": row.clip_order,
                     "created_at": row.created_at.isoformat(),
                     "video_url": f"/tasks/{task_id}/clips/{row.id}/file",
+                    "thumbnail_url": clip_thumbnail_url(task_id, row.id, row.filename),
                     "virality_score": getattr(row, "virality_score", 0) or 0,
                     "hook_score": getattr(row, "hook_score", 0) or 0,
                     "engagement_score": getattr(row, "engagement_score", 0) or 0,
@@ -397,6 +404,7 @@ class ClipRepository:
             "workflow_meta": _workflow_meta(getattr(row, "workflow_meta", None)),
             "created_at": row.created_at.isoformat(),
             "video_url": f"/tasks/{row.task_id}/clips/{row.id}/file",
+            "thumbnail_url": clip_thumbnail_url(row.task_id, row.id, row.filename),
             **_fx_meta(row),
         }
 
@@ -412,6 +420,7 @@ class ClipRepository:
         text: str,
         workflow_meta: Optional[Dict[str, Any]] = None,
         fx_meta: Optional[Dict[str, Any]] = None,
+        hook_title: Any = _UNSET,
     ) -> None:
         """Update core clip metadata and file path.
 
@@ -419,6 +428,7 @@ class ClipRepository:
         (a split narrows a planned clip's ranges to the half it kept).
         ``fx_meta``, when given, replaces the clip's dynamic-edits metadata (an
         edited FX clip keeps it non-null).
+        ``hook_title``, when given (including None), updates the clip's headline.
         """
         rows = await db.execute(sa_text(
             "SELECT id, task_id, filename, file_path FROM generated_clips WHERE id = :clip_id"
@@ -429,14 +439,15 @@ class ClipRepository:
         file_path = await persist_clip(db, file_path, previous["task_id"])
         if previous["file_path"] != file_path:
             await queue_clip_delete(db, previous)
-        params = {
+        params: Dict[str, Any] = {
             "clip_id": clip_id,
             "filename": filename,
             "file_path": file_path,
             "start_time": start_time,
             "end_time": end_time,
             "duration": duration,
-            "text": text,
+            # Words arrive joined with spaces; Chinese, Japanese and Thai are stored as they are written.
+            "text": written_text(text),
         }
         statement = """
                 UPDATE generated_clips
@@ -449,24 +460,28 @@ class ClipRepository:
                     updated_at = NOW()
                 WHERE id = :clip_id
                 """
-        attempts = [(statement.format(meta=""), params)]
+        optional_columns: List[Tuple[str, str, Any]] = []
+        if hook_title is not _UNSET:
+            optional_columns.append(("hook_title", "\n                    hook_title = :hook_title,", hook_title))
         if workflow_meta is not None:
-            attempts.insert(0, (
-                statement.format(meta="\n                    workflow_meta = CAST(:workflow_meta AS JSONB),"),
-                {**params, "workflow_meta": json.dumps(workflow_meta)},
+            optional_columns.append((
+                "workflow_meta",
+                "\n                    workflow_meta = CAST(:workflow_meta AS JSONB),",
+                json.dumps(workflow_meta),
             ))
-        if fx_meta:
-            fx_fragment = "\n                    fx_meta = CAST(:fx_meta AS JSONB),"
-            fx_params = {**params, "fx_meta": json.dumps(fx_meta)}
-            if workflow_meta is not None:
-                attempts.insert(0, (
-                    statement.format(
-                        meta="\n                    workflow_meta = CAST(:workflow_meta AS JSONB)," + fx_fragment
-                    ),
-                    {**fx_params, "workflow_meta": json.dumps(workflow_meta)},
-                ))
-            else:
-                attempts.insert(0, (statement.format(meta=fx_fragment), fx_params))
+        if fx_meta is not None:
+            optional_columns.append((
+                "fx_meta",
+                "\n                    fx_meta = CAST(:fx_meta AS JSONB),",
+                json.dumps(fx_meta),
+            ))
+        # Build progressive fallback statements from newest schema down to base columns.
+        attempts: List[Tuple[str, Dict[str, Any]]] = []
+        for count in range(len(optional_columns), -1, -1):
+            subset = optional_columns[:count]
+            meta_sql = "".join(frag for _, frag, _ in subset)
+            attempt_params = {**params, **{name: val for name, _, val in subset}}
+            attempts.append((statement.format(meta=meta_sql), attempt_params))
         await _execute_newest_supported(db, attempts)
         await commit_unless_editing(db)
 

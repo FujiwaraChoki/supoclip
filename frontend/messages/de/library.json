@@ -65,6 +65,10 @@
   "signInBody": "Du musst angemeldet sein, um deine Generierungen zu sehen.",
   "signIn": "Anmelden",
   "loadError": "Aufgaben konnten nicht geladen werden",
+  "loadMore": "Mehr laden",
+  "loadingMore": "Wird geladen…",
+  "showing": "{shown} von {total} angezeigt",
+  "loadMoreError": "Weitere Generierungen konnten nicht geladen werden. Versuche es noch einmal.",
   "refreshError": "Die Sammelaktion ist durch, aber die Liste konnte nicht aktualisiert werden.",
   "cancel": {
     "empty": "In der Auswahl sind keine aktiven Generierungen zum Abbrechen.",

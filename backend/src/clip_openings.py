@@ -50,6 +50,25 @@ _DANGLING_CONJUNCTIONS = {
     "oder",
     "denn",
 }
+# The same words in other languages, used when the transcript's language is
+# known. They are kept apart because a conjunction in one language is an
+# ordinary word in another (Spanish "o" is "or", Portuguese "o" is "the").
+# Words that as often open a real claim are left out, as "so" is above.
+_DANGLING_CONJUNCTIONS_BY_LANGUAGE = {
+    "es": {"pero", "y", "e", "o", "porque", "además", "tampoco"},
+    "pt": {"mas", "e", "ou", "porque", "porém", "também"},
+    "fr": {"mais", "et", "ou", "car", "puis"},
+    "it": {"ma", "e", "ed", "o", "oppure", "però", "anche"},
+    "nl": {"maar", "en", "of", "want"},
+    "ro": {"dar", "și", "şi", "si", "sau", "iar", "însă", "insa", "fiindcă", "fiindca", "deoarece", "căci", "caci"},
+    "id": {"tapi", "tetapi", "dan", "atau", "karena", "namun"},
+}
+
+
+def _dangling_conjunctions(language: Optional[str]) -> set:
+    """Conjunctions for a transcript language ("pt", "es_419"); English and German without one."""
+    base = (language or "").strip().lower().replace("-", "_").split("_", 1)[0]
+    return _DANGLING_CONJUNCTIONS_BY_LANGUAGE.get(base, _DANGLING_CONJUNCTIONS)
 # "So" usually opens a real claim ("So never season eggs..."); only these
 # continuations of an earlier argument count as dangling.
 _DANGLING_PHRASES = (
@@ -107,11 +126,11 @@ def split_sentences(texts: Sequence[str]) -> List[List[int]]:
     return sentences
 
 
-def is_dangling(tokens: Sequence[str]) -> bool:
+def is_dangling(tokens: Sequence[str], language: Optional[str] = None) -> bool:
     """Whether a sentence opens by continuing something the viewer did not hear."""
     if not tokens:
         return False
-    if tokens[0] in _DANGLING_CONJUNCTIONS:
+    if tokens[0] in _dangling_conjunctions(language):
         return True
     phrase = " ".join(tokens[:6])
     return any(phrase.startswith(prefix) for prefix in _DANGLING_PHRASES)
@@ -132,12 +151,14 @@ def _leading_fragment_count(sentence_tokens: Sequence[Sequence[str]]) -> int:
     return short
 
 
-def _classify(sentence_tokens: Sequence[Sequence[str]]) -> tuple[int, Optional[str], bool]:
+def _classify(
+    sentence_tokens: Sequence[Sequence[str]], language: Optional[str] = None
+) -> tuple[int, Optional[str], bool]:
     """(sentences to skip, issue, whether a long dangling sentence remains)."""
     skip = _leading_fragment_count(sentence_tokens)
     issue = "fragment" if skip else None
     dangling_long = False
-    if skip < len(sentence_tokens) and is_dangling(sentence_tokens[skip]):
+    if skip < len(sentence_tokens) and is_dangling(sentence_tokens[skip], language):
         issue = issue or "dangling"
         if len(sentence_tokens[skip]) <= OPENING_DANGLING_TRIM_MAX_WORDS:
             skip += 1
@@ -146,14 +167,14 @@ def _classify(sentence_tokens: Sequence[Sequence[str]]) -> tuple[int, Optional[s
     return skip, issue, dangling_long
 
 
-def opening_text_issue(text: str) -> Optional[str]:
+def opening_text_issue(text: str, language: Optional[str] = None) -> Optional[str]:
     """Classify an opening from text alone (no word timings available)."""
     texts = (text or "").split()
     sentences = split_sentences(texts)
     if not sentences:
         return None
     tokens = [_content_tokens([texts[i] for i in sentence]) for sentence in sentences]
-    return _classify(tokens)[1]
+    return _classify(tokens, language)[1]
 
 
 def opening_label_seconds(
@@ -178,6 +199,7 @@ def review_opening(
     clip_end: float,
     min_duration: float,
     max_trim_seconds: float = OPENING_MAX_TRIM_SECONDS,
+    language: Optional[str] = None,
 ) -> OpeningReview:
     """Decide how to repair the opening of a clip.
 
@@ -187,7 +209,8 @@ def review_opening(
     ``clip_start`` to. Lead-in fragments are skipped, along with a short
     dangling sentence after them, when the new opening is one the renderer
     keeps as-is and the clip still meets ``min_duration``. Anything that cannot
-    be trimmed within those limits is penalised instead.
+    be trimmed within those limits is penalised instead. ``language`` is the
+    transcript's language code; without it the English and German words apply.
     """
     words = list(words)
     opening = _sentence_start_word_index(words, clip_start, CLIP_START_SNAP_WINDOW_SECONDS)
@@ -205,7 +228,7 @@ def review_opening(
         for sentence in sentences
     ]
 
-    skip, issue, dangling_long = _classify(tokens)
+    skip, issue, dangling_long = _classify(tokens, language)
     if issue is None:
         return OpeningReview()
     if skip == 0:
@@ -224,7 +247,7 @@ def review_opening(
             # The renderer would rewind a pronoun or "yeah" opening straight
             # back into what was skipped.
             and not _opening_is_weak(words, target)
-            and (dangling_long or not is_dangling(tokens[skip]))
+            and (dangling_long or not is_dangling(tokens[skip], language))
         ):
             label = opening_label_seconds(words, target)
     if label is None:

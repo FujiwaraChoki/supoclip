@@ -23,6 +23,8 @@ PAID_PLAN_MINUTE_LIMIT_CONFIG = {
 FULL_HD_SHORT_SIDE = 1080
 HD_SHORT_SIDE = 720
 SCHEDULING_PLANS = {"scale", "team"}
+# Clipping live streams (live_source.py): Creator ("scale") and Team.
+LIVE_CLIPPING_PLANS = {"scale", "team"}
 # Periods longer than this are annual; their allowance still resets monthly.
 MAX_MONTHLY_PERIOD_DAYS = 32
 
@@ -44,6 +46,38 @@ def grants_paid_access(
     if normalized_status in PAID_PLAN_STATUSES:
         return True
     return normalized_status == "past_due" and (provider or "").lower() == "stripe"
+
+
+def active_grant(row: Any, now: datetime, *, team: bool = False) -> bool:
+    """A paid subscription takes precedence over temporary access."""
+    return (
+        row.plan == "free"
+        # A failed first checkout cannot take an existing evaluation away.
+        # Keep denying new grants during pending payments at the admin boundary.
+        and (
+            row.subscription_status in {"canceled", "incomplete_expired"}
+            or (not team and row.subscription_status in {"inactive", "incomplete"})
+            or (row.subscription_status == "inactive"
+                and not getattr(row, "pending_plan", None)
+                and not getattr(row, "pending_plan_invoice_id", None))
+        )
+        and getattr(row, "grant_plan", None) in ({"team"} if team else {"pro", "scale"})
+        and row.grant_start is not None and row.grant_end is not None
+        and row.grant_start <= now < row.grant_end
+    )
+
+
+def _grant_fields(row: Any) -> dict[str, Any]:
+    return {
+        "plan": row.grant_plan,
+        "subscription_status": "trialing",
+        "subscription_provider": "grant",
+        "billing_period_start": row.grant_start,
+        "billing_period_end": row.grant_end,
+        "trial_ends_at": row.grant_end,
+        "cancel_at": None,
+        "legacy_hd": False,
+    }
 
 
 def source_minutes(duration_seconds: float | None) -> int:
@@ -126,6 +160,7 @@ class BillingService:
                         subscription_provider,
                         billing_period_start,
                         billing_period_end,
+                        grant_plan, grant_start, grant_end, pending_plan, pending_plan_invoice_id,
                         trial_ends_at,
                         subscription_cancel_at,
                         legacy_hd
@@ -138,6 +173,8 @@ class BillingService:
             row = result.fetchone()
             if not row:
                 raise ValueError("User not found")
+            if active_grant(row, datetime.now(timezone.utc)):
+                return _grant_fields(row)
 
             return {
                 "plan": (row.plan or "free").lower(),
@@ -177,6 +214,7 @@ class BillingService:
                     subscription_status,
                     subscription_provider,
                     seat_limit,
+                    grant_plan, grant_start, grant_end, pending_plan, pending_plan_invoice_id,
                     billing_period_start,
                     billing_period_end,
                     subscription_cancel_at
@@ -189,6 +227,8 @@ class BillingService:
         row = result.fetchone()
         if not row:
             raise ValueError("Team not found")
+        if active_grant(row, datetime.now(timezone.utc), team=True):
+            return {**_grant_fields(row), "name": row.name, "seat_limit": self.config.team_included_seats}
 
         return {
             "name": row.name,
@@ -418,6 +458,7 @@ class BillingService:
                 "output_short_side": None,
                 "legacy_hd": False,
                 "can_schedule_posts": True,
+                "can_clip_live": True,
                 "can_create_task": True,
                 "upgrade_required": False,
                 "reason": None,
@@ -461,7 +502,12 @@ class BillingService:
             "max_youtube_duration_seconds": max_duration,
             # One per-video cap for links and uploads alike.
             "max_upload_duration_seconds": max_duration,
-            "max_upload_bytes": self.config.max_video_upload_bytes,
+            # Each paid plan's cap, so an upgrade offer quotes the server's limit, not a build-time copy.
+            "plan_max_duration_seconds": {
+                "pro": self.config.pro_youtube_max_video_duration,
+                "scale": self.config.scale_youtube_max_video_duration,
+            },
+            "max_upload_bytes": self.config.max_upload_bytes_for_plan(plan, status, provider),
             "subscription_status": status,
             "subscription_provider": row.get("subscription_provider"),
             "period_start": start,
@@ -486,6 +532,7 @@ class BillingService:
                 "output_short_side": HD_SHORT_SIDE,
                 "legacy_hd": False,
                 "can_schedule_posts": False,
+                "can_clip_live": False,
                 "can_create_task": False,
                 "upgrade_required": True,
                 "reason": (
@@ -526,7 +573,8 @@ class BillingService:
         billing_end = row.get("billing_period_end")
         billing_interval = (
             "year"
-            if billing_start
+            if provider != "grant"
+            and billing_start
             and billing_end
             and (billing_end - billing_start).days > MAX_MONTHLY_PERIOD_DAYS
             else "month"
@@ -564,6 +612,7 @@ class BillingService:
             "output_short_side": FULL_HD_SHORT_SIDE if full_hd else HD_SHORT_SIDE,
             "legacy_hd": legacy_hd,
             "can_schedule_posts": plan in SCHEDULING_PLANS,
+            "can_clip_live": plan in LIVE_CLIPPING_PLANS,
             "can_create_task": can_create,
             "upgrade_required": team_exhausted,
             "reason": reason,

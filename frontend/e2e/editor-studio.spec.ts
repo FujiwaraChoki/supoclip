@@ -742,12 +742,17 @@ test("preview, caption dragging and responsive layout", async ({
   });
 });
 
-test("browser export contains edited video and audio through multiple cuts", async ({
+for (const removeRange of [false, true]) test(`browser export contains edited video and audio after ${removeRange ? "range removal" : "splitting"}`, async ({
   page,
 }, info) => {
   await setup(page);
   await page.getByLabel("Seek to word 2", { exact: true }).click();
   await page.getByRole("button", { name: "Split at playhead" }).click();
+  if (removeRange) {
+    await page.getByRole("button", { name: "Mark range" }).click();
+    await page.getByLabel("Seek to word 3", { exact: true }).click();
+    await page.getByRole("button", { name: "Remove range" }).click();
+  }
   await page.getByRole("tab", { name: "Framing" }).click();
   await page.getByRole("radio", { name: "Original", exact: true }).click();
   await page.getByRole("button", { name: "Export", exact: true }).click();
@@ -770,7 +775,7 @@ test("browser export contains edited video and audio through multiple cuts", asy
   expect(
     probe.streams.some((s: { codec_type: string }) => s.codec_type === "audio"),
   ).toBe(true);
-  expect(Number(probe.format.duration)).toBeCloseTo(3, 1);
+  expect(Number(probe.format.duration)).toBeCloseTo(removeRange ? 2 : 3, 1);
 });
 
 
@@ -793,4 +798,104 @@ test("wide content offers landscape, preserves playhead, and supports undo and r
   await page.getByRole("button", { name: "Redo", exact: true }).click();
   await expect(source).toHaveAttribute("src", /clean\.mp4$/);
   await expect.poll(() => documents.get("clip1")!.document.framing).toEqual({ ...initial.framing, aspect: "original", fit: "contain" });
+});
+
+test("frame and keyboard navigation follow the edit through skipped and repeated footage", async ({ page }) => {
+  await setup(page, false, undefined, {
+    ...draft,
+    segments: [
+      { id: "last", start: 2, end: 3 },
+      { id: "first", start: 0, end: 0.5 },
+      { id: "again", start: 2, end: 3 },
+    ],
+  });
+  const source = () => page.locator("video").evaluate((v: HTMLVideoElement) => v.currentTime);
+  await expect.poll(source).toBeCloseTo(2, 3);
+  await page.keyboard.press("ArrowDown");
+  await expect.poll(source).toBeCloseTo(0, 3);
+  await page.keyboard.press("ArrowUp");
+  await expect.poll(source).toBeCloseTo(2, 3);
+  await page.keyboard.press("Shift+ArrowRight");
+  await expect.poll(source).toBeCloseTo(0, 3);
+  await page.getByRole("button", { name: "Previous frame" }).click();
+  await expect.poll(source).toBeCloseTo(3 - 1 / 24, 3);
+  await page.getByRole("button", { name: "Next frame" }).click();
+  await expect.poll(source).toBeCloseTo(0, 3);
+  await page.keyboard.press("Shift+ArrowRight");
+  await expect.poll(source).toBeCloseTo(2.5, 3);
+  await expect(page.getByRole("button", { name: /^Segment 3,/ })).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Shift+ArrowLeft");
+  await expect.poll(source).toBeCloseTo(0, 3);
+});
+
+test("entering an out-of-range in point leaves the out point fixed", async ({ page }) => {
+  await setup(page);
+  const end = page.getByLabel("Out point seconds");
+  await end.fill("2");
+  const start = page.getByLabel("In point seconds");
+  await start.fill("0.5");
+  await start.press("Escape");
+  await expect(start).toHaveValue("0");
+  await start.fill("9");
+  await start.press("Enter");
+  await expect(end).toHaveValue("2");
+  await expect(start).toHaveValue("1.96");
+});
+
+test("mark a range across a cut, remove it, undo and keep just that range after reload", async ({ page }, info) => {
+  const documents = await setup(page, false, undefined, {
+    ...draft,
+    segments: [{ id: "a", start: 0, end: 1.5 }, { id: "b", start: 1.5, end: 3 }],
+  });
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const saved = () => documents.get("clip1")!.document.segments.map(s => [s.start, s.end]);
+  await button("Seek to word 2").click();
+  await button("Mark range").click();
+  await button("Seek to word 3").click();
+  await expect(button("Remove range")).toBeEnabled();
+  await page.screenshot({ path: info.outputPath("marked-range.png") });
+  await button("Remove range").click();
+  await expect.poll(saved).toEqual([[0, 1], [2, 3]]);
+  await expect(page.getByLabel("In point seconds")).toHaveValue("2");
+  await button("Undo").click();
+  await expect.poll(saved).toEqual([[0, 1.5], [1.5, 3]]);
+  await button("Seek to word 3").click();
+  await page.keyboard.press("m");
+  await page.keyboard.press("Shift+ArrowLeft");
+  await button("Keep only range").click();
+  await expect.poll(saved).toEqual([[1, 1.5], [1.5, 2]]);
+  await page.reload();
+  await expect(page.getByLabel("In point seconds")).toHaveValue("1");
+  await expect(button("Seek to word 1")).toBeDisabled();
+  await page.keyboard.press("End");
+  await expect(page.getByLabel("Out point seconds")).toHaveValue("2");
+  await page.keyboard.press("Home");
+  await expect(page.getByLabel("Out point seconds")).toHaveValue("1.5");
+});
+
+test("preview continues after the source ends mid-edit with looping off", async ({ page }) => {
+  await setup(page, false, undefined, {
+    ...draft,
+    segments: [{ id: "tail", start: 2.7, end: 3 }, { id: "head", start: 0, end: 0.6 }],
+  });
+  await page.getByRole("button", { name: "Loop selected edit" }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await expect(page.getByRole("button", { name: /^Segment 2,/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
+  await expect.poll(() => page.locator("video").evaluate((v: HTMLVideoElement) => v.currentTime)).toBeCloseTo(0.6, 2);
+});
+
+test("marking and cancelling on a narrow screen leaves the draft unchanged", async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const documents = await setup(page);
+  await page.getByRole("button", { name: "Mark range" }).click();
+  await page.getByRole("button", { name: "Seek to word 2" }).click();
+  const timeline = page.getByLabel("Clip timeline", { exact: true });
+  await expect(timeline.getByRole("button", { name: "Keep only range" })).toBeEnabled();
+  await timeline.screenshot({ path: info.outputPath("mobile-range.png") });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Mark range" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeDisabled();
+  expect(documents.get("clip1")!.revision).toBe(0);
 });

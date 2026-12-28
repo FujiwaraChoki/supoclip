@@ -34,6 +34,10 @@ WORKFLOWS = "workflows"
 TIKTOK_PUBLISHING = "tiktok_publishing"
 INSTAGRAM_PUBLISHING = "instagram_publishing"
 DYNAMIC_EDITS = "dynamic_edits"
+CREATOR_AGENT = "creator_agent"
+PEBBLE_ONBOARDING = "pebble_onboarding"
+LIVE_CLIPPING = "live_clipping"
+WHOLE_VIDEO_PARTS = "whole_video_parts"
 
 
 @dataclass(frozen=True)
@@ -53,6 +57,10 @@ DEFAULT_FLAGS: dict[str, FeatureFlag] = {
     TIKTOK_PUBLISHING: FeatureFlag(TIKTOK_PUBLISHING, admins_bypass=False),
     INSTAGRAM_PUBLISHING: FeatureFlag(INSTAGRAM_PUBLISHING),
     DYNAMIC_EDITS: FeatureFlag(DYNAMIC_EDITS),
+    CREATOR_AGENT: FeatureFlag(CREATOR_AGENT),
+    PEBBLE_ONBOARDING: FeatureFlag(PEBBLE_ONBOARDING),
+    LIVE_CLIPPING: FeatureFlag(LIVE_CLIPPING),
+    WHOLE_VIDEO_PARTS: FeatureFlag(WHOLE_VIDEO_PARTS),
 }
 
 _cache: Optional[tuple[float, dict[str, FeatureFlag]]] = None

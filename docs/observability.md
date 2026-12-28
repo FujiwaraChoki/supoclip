@@ -11,8 +11,10 @@ is the default for self-hosted installs.
 | Desktop (Electron) | analytics, session replay, exceptions | — |
 | iOS | analytics, crashes | — |
 
-Production uses the PostHog project **SupoClip** (EU cloud, project id
-`314504`) and the Axiom dataset **`supoclip-prod`** (org `supoclip-tjzv`).
+Production uses the PostHog project **SupoClip** (self-hosted at
+`https://ph.supoclip.com`, project id `1`) and the Axiom dataset **`supoclip-prod`**
+(org `supoclip-tjzv`). Data from before 2026-11-24 stays in the old EU cloud project
+`314504`.
 
 ## Following an error from PostHog to the logs
 
@@ -58,6 +60,26 @@ The event has no account id. A job that waited only because that account was
 already rendering does not use this clock: it is queued again with a new
 enqueue time.
 
+## Checks on finished clips
+
+After a render the worker looks at the finished clip (`backend/src/media/clip_checks.py`) and writes one
+`Clip checked` line. It only flags defects: it never changes, delays or fails a clip.
+
+| Flag | What a viewer sees |
+|------|--------------------|
+| `caption_glyphs` | Caption or title letters drawn wrong: empty boxes, unjoined Arabic, misplaced Indic vowel signs, letters no font has. |
+| `source_smear` | Streaks where the source's own captions were painted out. |
+| `title_over_face` | The hook title covers eyes, nose or mouth for at least half a second. Titles drawn by the Dynamic edits stage are not checked. |
+
+Fields: `clip_check_revision` (the build), `clip_check_flags`, `clip_check_flag_count`, `clip_check_ran` (checks
+that applied to this clip), `clip_check_errors` (checks that could not run), `clip_check_ms`, and
+`clip_check_compromised_share`: the share of the clip where the layout planner noted that the crop leaves
+something out. That last one is a trend to watch, not a defect; most such shots look fine.
+
+For a defect rate, count the lines whose `clip_check_flags` holds a name, divided by the lines whose
+`clip_check_ran` holds it, per `clip_check_revision`. The numbers behind each flag are in the clip's sidecar
+(`vertical_layout.framing.checks`), when the format has a framing report. No clip text is logged or stored.
+
 ## Product funnel events
 
 Custom events measure signup → first generation → payment → retention. Each
@@ -77,12 +99,13 @@ Names and properties are typed in one place per side:
 
 | Event | Fired | Properties |
 |-------|-------|------------|
+| `landing_viewed` | A signed-out visitor saw the landing page while its A/B test runs; once per page load ([landing-experiment.md](landing-experiment.md)) | `variant` (`control`, `combined`), `$feature/landing-page` |
 | `signup_completed` | Email sign-up succeeded (`components/auth/sign-up.tsx`) | `method` |
 | `source_entered` | A supported link is in the create composer, or a video file was picked; once per distinct source | `source_kind` (`youtube`, `twitch`, `kick`, `upload`) |
 | `generate_clicked` | Generate pressed with a valid request, before the plan check | `workflow`, `source_kind` (or `unknown`), `has_instructions`, `blocked_by_upgrade` |
 | `upgrade_dialog_shown` | The upgrade dialog opens | `reason` (`start`, `limit`, `video_too_long`, `custom_fonts`, `explore`), `plan`, `source` |
 | `video_too_long_shown` | The create page refused a video for its length (`VIDEO_TOO_LONG`, or an upload over the limit) and showed the range picker and/or upgrade; once per video | `source_kind`, `plan`, `duration_minutes`, `max_minutes`, `range_offered`, `upgrade_offered` |
-| `source_range_chosen` | A task was created for a picked part of such a video | `source_kind`, `plan`, `range_minutes`, `start_minutes`, `duration_minutes` |
+| `source_range_chosen` | A task was created for a picked part of a video | `source_kind`, `plan`, `range_minutes`, `start_minutes`, `duration_minutes`, `over_limit` (the plan wouldn't take the whole video) |
 | `video_too_long_upgrade_clicked` | "Upgrade to …" in that prompt, before checkout opens (then `checkout_started` on the server) | `plan`, `target_plan`, `duration_minutes` |
 | `editor_opened` | The clip studio loaded a finished task; once per task | `clip_count` |
 | `ai_edit_submitted` | The studio accepted an AI edit, or refused it at the daily limit | `outcome` (`accepted`, `limit_reached`) |

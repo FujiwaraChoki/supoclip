@@ -23,10 +23,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from ..clip_source_map import normalize_source_ranges, source_range_bounds
+from ..segment_edges import local_window, local_window_cuts, reviewed_edges
 from ..workflows.durations import WORKFLOW_RENDER_HARD_MAX_SECONDS
-from ..workflows.language import is_no_space
+from ..word_spacing import written_text
 from .common import logger
 from .fallback_window import fallback_window
+from .sentence_bounds import sentence_bounds
 from .ffmpeg import crossfade_fade_for_ranges
 from .timeline import (
     apply_segment_hook_teaser,
@@ -34,12 +36,10 @@ from .timeline import (
     build_keep_ranges_from_source_ranges,
     clamp_keep_ranges_to_max_duration,
     extend_keep_ranges_to_sentence_boundary,
-    get_words_for_keep_ranges,
     keep_ranges_transcript_text,
     parse_timestamp_to_seconds,
     snap_clip_start_to_sentence,
 )
-from .transcription import load_cached_transcript_data
 
 Range = Tuple[float, float]
 
@@ -103,6 +103,9 @@ def _resolve_legacy(
     # is the first chapter in it, or its first seconds. A fallback stored before that carries no target
     # length and keeps its range.
     fallback = segment.get("hook_type") == "fallback" and not provided_keep_ranges and len(source_ranges) == 1
+    on_sentences = False
+    # A clip cut from its labels on a file stitched from sections stays in its own stretch of that file.
+    window: Optional[Range] = None
     if fallback:
         range_start, range_end = source_ranges[0]
         start_seconds, end_seconds = fallback_window(
@@ -121,9 +124,24 @@ def _resolve_legacy(
         if fallback and _kept_seconds(keep_ranges) < min(MIN_CLEANED_CLIP_SECONDS, end_seconds - start_seconds):
             keep_ranges = list(source_ranges)
     else:
-        start_seconds = snap_clip_start_to_sentence(
-            video_path, start_seconds, end_seconds
+        # The labels become a first and a last sentence (media.sentence_bounds): a clip opens on a sentence
+        # that stands alone and closes on a finished one, inside the cap. Without word timings the start
+        # is snapped word by word, as before.
+        # Stored edges are used only when they are two real times next to these labels (``segment_edges``).
+        reviewed = reviewed_edges(segment, start_seconds, end_seconds)
+        window = local_window(segment)
+        sentences = sentence_bounds(
+            video_path, start_seconds, end_seconds, max_clip_seconds,
+            **({"edges": reviewed} if reviewed is not None else {}),
+            **({"window": window, "window_cuts": local_window_cuts(segment)} if window is not None else {}),
         )
+        on_sentences = sentences is not None
+        if sentences is not None:
+            start_seconds, end_seconds = sentences
+        else:
+            start_seconds = snap_clip_start_to_sentence(
+                video_path, start_seconds, end_seconds
+            )
         keep_ranges = build_clip_keep_ranges(
             video_path,
             start_seconds,
@@ -135,7 +153,15 @@ def _resolve_legacy(
         # Planned ranges never come here, so workflow budgets (SpeechClock) are unaffected.
         if _kept_seconds(keep_ranges) < min(MIN_CLEANED_CLIP_SECONDS, end_seconds - start_seconds):
             keep_ranges = [(start_seconds, end_seconds)]
-    keep_ranges = extend_keep_ranges_to_sentence_boundary(video_path, keep_ranges)
+    if not on_sentences:
+        # Sentence bounds already end on a finished sentence; extending again would run into the next one.
+        keep_ranges = extend_keep_ranges_to_sentence_boundary(video_path, keep_ranges)
+    if window is not None:
+        # Whatever placed the cuts (sentences, the word-level snap, the extension to a sentence end), none
+        # of it plays the section stitched in next to this one.
+        keep_ranges = normalize_source_ranges(
+            (max(start, window[0]), min(end, window[1])) for start, end in keep_ranges
+        )
     clip_text = segment.get("text", "")
     if not provided_keep_ranges and not source_ranges:
         keep_ranges = apply_segment_hook_teaser(video_path, keep_ranges, segment)
@@ -221,20 +247,8 @@ def _resolve_planned(
 
 
 def _planned_text(video_path: Path, keep: Sequence[Range]) -> str:
-    """Spoken text of a planned clip, written the way its language writes it.
-
-    Chinese, Japanese and Thai words are joined without spaces, as the
-    planner joined its units; other languages read like highlights text.
-    """
-    transcript_data = load_cached_transcript_data(video_path) or {}
-    tokens = [
-        str(word["text"]).strip()
-        for word in get_words_for_keep_ranges(transcript_data, list(keep))
-        if str(word["text"]).strip()
-    ]
-    if tokens and is_no_space(transcript_data.get("language_code"), "".join(tokens[:60])):
-        return "".join(tokens)
-    return keep_ranges_transcript_text(video_path, list(keep))
+    """Spoken text of a planned clip, written the way its language writes it."""
+    return written_text(keep_ranges_transcript_text(video_path, list(keep))) or ""
 
 
 def expand_ranges_with_groups(

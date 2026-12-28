@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import {
   AlignCenter,
@@ -9,6 +9,7 @@ import {
   Crop,
   Highlighter,
   Info,
+  Move,
   Palette,
   Play,
   Plus,
@@ -35,21 +36,28 @@ import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   DEFAULT_EFFECTS,
+  activeWordIdAt,
   captionAt,
   captionKey,
   captionTransform,
   clamp,
+  framingRoom,
+  manualFraming,
   outputSize,
   replaceWords,
   setCaptionVisualSize,
   textTransform,
   uid,
+  usesGeneratedLayout,
+  type CaptionWord,
   type EditDocument,
   type CaptionStyle,
   type CaptionTransform,
   type EditorState,
+  type Segment,
 } from "@/lib/editor/document";
 import { fxCaptionRowShift } from "@/lib/editor/render";
+import { joinWords } from "@/lib/fx/core/spacing";
 import { isFxTemplate } from "@/lib/fx/core/types";
 import { offeredFxTemplates } from "@/lib/fx/edit-style-request";
 import { cn } from "@/lib/utils";
@@ -57,7 +65,7 @@ import { useEditStylesInfo } from "@/components/edit-intensity";
 import { editorMessage, Field, Panel, Range, Section } from "./studio-ui";
 import { BRollPanel } from "./broll-panel";
 import { CaptionTemplatePicker } from "./caption-template-picker";
-import { FxLookControls, FxPanel, storedStyle, useFxEditor } from "./fx-panel";
+import { FxLookControls, FxPanel, useFxEditor } from "./fx-panel";
 export type InspectorTab = "captions" | "framing" | "broll" | "audio" | "effects" | "edits";
 
 const TABS = [
@@ -119,6 +127,303 @@ function SwitchRow({
   );
 }
 
+const VIRTUALIZE_WORDS_THRESHOLD = 40;
+const WORD_ROW_STRIDE = 60;
+const WORD_OVERSCAN = 3;
+
+const TranscriptWordRow = memo(function TranscriptWordRow({
+  word,
+  index,
+  totalWords,
+  isCurrent,
+  playable,
+  duration,
+  virtualized,
+  onSeek,
+  onChangeText,
+  onToggleHighlight,
+  onDelete,
+  onChangeStart,
+  onSortWords,
+  onChangeEnd,
+  onFocusWord,
+  onBlurWord,
+}: {
+  word: CaptionWord;
+  index: number;
+  totalWords: number;
+  isCurrent: boolean;
+  playable: boolean;
+  duration: number;
+  virtualized: boolean;
+  onSeek: (start: number, end: number) => void;
+  onChangeText: (wordId: string, text: string) => void;
+  onToggleHighlight: (wordId: string) => void;
+  onDelete: (wordId: string) => void;
+  onChangeStart: (wordId: string, value: number) => void;
+  onSortWords: (wordId: string) => void;
+  onChangeEnd: (wordId: string, value: number) => void;
+  onFocusWord: (wordId: string) => void;
+  onBlurWord: () => void;
+}) {
+  const t = useTranslations("editor");
+  return (
+    <li
+      aria-setsize={totalWords}
+      aria-posinset={index + 1}
+      onFocus={() => onFocusWord(word.id)}
+      onBlur={onBlurWord}
+      style={virtualized ? { position: "absolute", top: index * WORD_ROW_STRIDE, left: 0, right: 0, height: 56 } : undefined}
+      className={cn(
+        "group grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-x-1 rounded-md py-1 pr-1 transition-colors hover:bg-accent/60",
+        virtualized && "box-border",
+        isCurrent && "bg-accent",
+      )}
+    >
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-label={t("captions.seekWord", { n: index + 1 })}
+        title={t("captions.seekWordTitle")}
+        disabled={!playable}
+        onClick={() => onSeek(word.start, word.end)}
+        className="size-7 text-muted-foreground"
+      >
+        <Play className="size-3" />
+      </Button>
+      <input
+        className="h-7 min-w-0 rounded-sm bg-transparent px-1.5 text-sm outline-none focus:bg-background focus:ring-2 focus:ring-ring/50"
+        aria-label={t("captions.word", { n: index + 1 })}
+        maxLength={120}
+        value={word.text}
+        onChange={(e) => onChangeText(word.id, e.target.value)}
+      />
+      <span className="flex items-center">
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label={t("captions.highlightWord", { n: index + 1 })}
+          aria-pressed={word.highlight}
+          className={cn(
+            "size-7",
+            word.highlight
+              ? "bg-yellow-100 text-yellow-800 hover:bg-yellow-200"
+              : "text-muted-foreground",
+          )}
+          onClick={() => onToggleHighlight(word.id)}
+        >
+          <Highlighter className="size-3.5" />
+        </Button>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label={t("captions.deleteWord", { n: index + 1 })}
+          className="size-7 text-muted-foreground hover:text-destructive"
+          onClick={() => onDelete(word.id)}
+        >
+          <Trash2 className="size-3.5" />
+        </Button>
+      </span>
+      <div className="col-start-2 col-span-2 flex items-center gap-1.5 px-1.5 text-[11px] text-muted-foreground tabular-nums">
+        <input
+          aria-label={t("captions.wordStart", { n: index + 1 })}
+          className="w-14 [appearance:textfield] rounded-sm bg-transparent px-1 outline-none hover:bg-background focus:bg-background focus:ring-2 focus:ring-ring/50 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+          type="number"
+          min={0}
+          max={Math.max(0, word.end - 0.01)}
+          step="0.01"
+          value={Number(word.start.toFixed(2))}
+          onChange={(e) => {
+            if (e.target.value === "") return;
+            const value = Number(e.target.value);
+            if (!Number.isFinite(value)) return;
+            onChangeStart(word.id, value);
+          }}
+          onBlur={() => onSortWords(word.id)}
+        />
+        <span aria-hidden>→</span>
+        <input
+          aria-label={t("captions.wordEnd", { n: index + 1 })}
+          className="w-14 [appearance:textfield] rounded-sm bg-transparent px-1 outline-none hover:bg-background focus:bg-background focus:ring-2 focus:ring-ring/50 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+          type="number"
+          min={word.start + 0.01}
+          max={duration}
+          step="0.01"
+          value={Number(word.end.toFixed(2))}
+          onChange={(e) => {
+            if (e.target.value === "") return;
+            const value = Number(e.target.value);
+            if (!Number.isFinite(value)) return;
+            onChangeEnd(word.id, value);
+          }}
+        />
+      </div>
+    </li>
+  );
+});
+
+const TranscriptWordList = memo(function TranscriptWordList({
+  words,
+  segments,
+  activeWordId,
+  duration,
+  seek,
+  update,
+}: {
+  words: CaptionWord[];
+  segments: Segment[];
+  activeWordId: string | null;
+  duration: number;
+  seek: (value: number, end?: number) => void;
+  update: (change: (doc: EditDocument) => EditDocument, group?: string) => void;
+}) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [focusedWordId, setFocusedWordId] = useState<string | null>(null);
+  const virtualized = words.length > VIRTUALIZE_WORDS_THRESHOLD;
+
+  // Keep React scrollTop in sync with the stable scroll container across virtualization/length transitions.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const nextTop = virtualized
+      ? Math.min(el.scrollTop, Math.max(0, words.length * WORD_ROW_STRIDE - 288))
+      : el.scrollTop;
+    if (el.scrollTop !== nextTop) el.scrollTop = nextTop;
+    setScrollTop(nextTop);
+  }, [virtualized, words.length]);
+
+  const handleChangeText = useCallback((wordId: string, text: string) => {
+    update(
+      (d) => ({
+        ...d,
+        words: d.words.map((w) => (w.id === wordId ? { ...w, text } : w)),
+      }),
+      `word-${wordId}`,
+    );
+  }, [update]);
+
+  const handleToggleHighlight = useCallback((wordId: string) => {
+    update((d) => ({
+      ...d,
+      words: d.words.map((w) => (w.id === wordId ? { ...w, highlight: !w.highlight } : w)),
+    }));
+  }, [update]);
+
+  const handleDelete = useCallback((wordId: string) => {
+    update((d) => ({
+      ...d,
+      words: d.words.filter((w) => w.id !== wordId),
+    }));
+  }, [update]);
+
+  const handleChangeStart = useCallback((wordId: string, value: number) => {
+    update(
+      (d) => ({
+        ...d,
+        words: d.words.map((w) =>
+          w.id === wordId
+            ? { ...w, start: clamp(value, 0, Math.max(0, w.end - 0.01)) }
+            : w,
+        ),
+      }),
+      `timing-${wordId}`,
+    );
+  }, [update]);
+
+  const handleSortWords = useCallback((wordId: string) => {
+    update(
+      (d) => {
+        const sorted = [...d.words].sort((a, b) => a.start - b.start);
+        const changed = sorted.some((w, idx) => w.id !== d.words[idx]?.id);
+        return changed ? { ...d, words: sorted } : d;
+      },
+      `timing-${wordId}`,
+    );
+  }, [update]);
+
+  const handleChangeEnd = useCallback((wordId: string, value: number) => {
+    update(
+      (d) => ({
+        ...d,
+        words: d.words.map((w) =>
+          w.id === wordId
+            ? { ...w, end: clamp(value, Math.min(duration, w.start + 0.01), duration) }
+            : w,
+        ),
+      }),
+      `timing-${wordId}`,
+    );
+  }, [duration, update]);
+
+  const handleFocusWord = useCallback((wordId: string) => setFocusedWordId(wordId), []);
+  const handleBlurWord = useCallback(() => {
+    setFocusedWordId((current) => {
+      if (!current) return null;
+      const container = scrollRef.current;
+      if (container && container.contains(document.activeElement)) return current;
+      return null;
+    });
+  }, []);
+
+  const indices: number[] = [];
+  if (virtualized) {
+    // Container is capped at max-h-72 (288px); render visible rows + overscan + focused row.
+    const maxScroll = Math.max(0, words.length * WORD_ROW_STRIDE - 288);
+    const effectiveScrollTop = Math.min(scrollTop, maxScroll);
+    const start = Math.max(0, Math.floor(effectiveScrollTop / WORD_ROW_STRIDE) - WORD_OVERSCAN);
+    const visibleCount = Math.ceil(288 / WORD_ROW_STRIDE) + WORD_OVERSCAN * 2;
+    const end = Math.min(words.length - 1, start + visibleCount);
+    const focusedIndex = focusedWordId ? words.findIndex((w) => w.id === focusedWordId) : -1;
+    if (focusedIndex >= 0 && focusedIndex < start) indices.push(focusedIndex);
+    for (let i = start; i <= end; i++) indices.push(i);
+    if (focusedIndex > end) indices.push(focusedIndex);
+  } else {
+    for (let i = 0; i < words.length; i++) indices.push(i);
+  }
+
+  const rows = indices.map((i) => {
+    const word = words[i];
+    const playable = segments.some((s) => s.start < word.end && word.start < s.end);
+    return (
+      <TranscriptWordRow
+        key={word.id}
+        word={word}
+        index={i}
+        totalWords={words.length}
+        isCurrent={word.id === activeWordId}
+        playable={playable}
+        duration={duration}
+        virtualized={virtualized}
+        onSeek={seek}
+        onChangeText={handleChangeText}
+        onToggleHighlight={handleToggleHighlight}
+        onDelete={handleDelete}
+        onChangeStart={handleChangeStart}
+        onSortWords={handleSortWords}
+        onChangeEnd={handleChangeEnd}
+        onFocusWord={handleFocusWord}
+        onBlurWord={handleBlurWord}
+      />
+    );
+  });
+
+  return (
+    <div
+      ref={scrollRef}
+      onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+      className="max-h-72 overflow-y-auto rounded-lg border p-1"
+    >
+      <ol
+        className={virtualized ? "relative" : "space-y-1"}
+        style={virtualized ? { height: Math.max(0, words.length * WORD_ROW_STRIDE - 4) } : undefined}
+      >
+        {rows}
+      </ol>
+    </div>
+  );
+});
+
 interface Props {
   doc: EditDocument;
   asset: EditorState;
@@ -132,16 +437,73 @@ interface Props {
   selectFxCue?: (id: string | null) => void;
   /** Called when a face analysis finished, so the session's face track can be reloaded. */
   onFxAnalysisReady?: () => void;
+  /** Flush pending draft edits to the server (e.g. before starting face analysis). */
+  save?: () => Promise<void>;
   time: number;
   editTime: number;
-  seek: (value: number) => void;
+  /** Optional ref for reading the latest source time on click when Inspector skips playhead re-renders. */
+  timeRef?: React.RefObject<number>;
+  seek: (value: number, end?: number) => void;
   update: (change: (doc: EditDocument) => EditDocument, group?: string) => void;
   applyAll: (style: CaptionStyle) => Promise<void>;
   endpoint: string;
   brollId: string | null;
   selectBroll: (id: string | null) => void;
 }
-export function Inspector({
+
+function activeCaptionKeyAt(doc: EditDocument, editTime: number): string | null {
+  const active = captionAt(doc, editTime);
+  return active ? captionKey(doc, active) : null;
+}
+
+function areInspectorPropsEqual(prev: Props, next: Props): boolean {
+  if (
+    prev.doc !== next.doc ||
+    prev.asset !== next.asset ||
+    prev.tab !== next.tab ||
+    prev.fxCueId !== next.fxCueId ||
+    prev.brollId !== next.brollId ||
+    prev.endpoint !== next.endpoint ||
+    prev.onTabChange !== next.onTabChange ||
+    prev.setTab !== next.setTab ||
+    prev.selectFxCue !== next.selectFxCue ||
+    prev.selectBroll !== next.selectBroll ||
+    prev.onFxAnalysisReady !== next.onFxAnalysisReady ||
+    prev.save !== next.save ||
+    prev.seek !== next.seek ||
+    prev.update !== next.update ||
+    prev.applyAll !== next.applyAll ||
+    prev.timeRef !== next.timeRef
+  ) {
+    return false;
+  }
+  if (next.tab === "broll") return prev.time === next.time;
+  // "edits" falls back to showing "captions" when dynamic edits are unavailable on a plain draft.
+  const showsCaptions =
+    next.tab === "captions" ||
+    (next.tab === "edits" && !next.doc.fx && !isFxTemplate(next.doc.captions.template));
+  if (showsCaptions) {
+    if (
+      activeWordIdAt(next.doc, prev.time) !== activeWordIdAt(next.doc, next.time) ||
+      activeCaptionKeyAt(next.doc, prev.editTime) !== activeCaptionKeyAt(next.doc, next.editTime)
+    ) {
+      return false;
+    }
+    if (next.doc.captionRows && isFxTemplate(next.doc.captions.template)) {
+      const out = outputSize(next.doc, next.asset.width, next.asset.height);
+      if (
+        fxCaptionRowShift(next.doc, out.width, out.height, prev.editTime, next.asset.captionLooks) !==
+        fxCaptionRowShift(next.doc, out.width, out.height, next.editTime, next.asset.captionLooks)
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return true;
+}
+
+export const Inspector = memo(function Inspector({
   doc,
   asset,
   tab,
@@ -150,8 +512,10 @@ export function Inspector({
   fxCueId,
   selectFxCue,
   onFxAnalysisReady,
+  save,
   time,
   editTime,
+  timeRef,
   seek,
   update,
   applyAll,
@@ -162,7 +526,7 @@ export function Inspector({
   const t = useTranslations("editor");
   const changeTab = onTabChange ?? setTab;
   const editStyles = useEditStylesInfo();
-  const fxEditor = useFxEditor({ endpoint, doc, update });
+  const fxEditor = useFxEditor({ endpoint, doc, update, save });
   // Dynamic edits show for users who may turn them on, and on any draft that already has them.
   const fxAvailable = editStyles?.enabled === true || !!doc.fx || isFxTemplate(doc.captions.template);
   const tabs = TABS.filter(([id]) => id !== "edits" || fxAvailable);
@@ -173,26 +537,38 @@ export function Inspector({
     // Only a new selection moves the tab; switching tabs afterwards is the user's choice.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fxCueId]);
-  const changeTemplate = (template: string) => {
+  const fxEditorRef = useRef(fxEditor);
+  fxEditorRef.current = fxEditor;
+  const docRef = useRef(doc);
+  docRef.current = doc;
+  const changeTemplate = useCallback((template: string) => {
     const change = (d: EditDocument): EditDocument => ({ ...d, captions: { ...d.captions, template } });
-    // Animated templates draw their accents from the edit plan: resolve whenever one is involved.
-    if (isFxTemplate(template) || isFxTemplate(doc.captions.template) || doc.fx)
-      void fxEditor.apply(storedStyle(doc), change, { keepChangeOnNeedsPlan: true });
+    const currentDoc = docRef.current;
+    // Animated templates draw their accents from the edit plan: resolve whenever one is involved,
+    // preserving any pending needsPlan style instead of resetting it to storedStyle(doc).
+    if (isFxTemplate(template) || isFxTemplate(currentDoc.captions.template) || currentDoc.fx)
+      void fxEditorRef.current.apply(fxEditorRef.current.style, change, { keepChangeOnNeedsPlan: true });
     else update(change);
-  };
-  const activeCaption = captionAt(doc, editTime);
+  }, [update]);
+  const activeCaption = shownTab === "captions" ? captionAt(doc, editTime) : undefined;
   const captionId = activeCaption ? captionKey(doc, activeCaption) : undefined;
   const placement: CaptionTransform = activeCaption ? captionTransform(doc, activeCaption) : textTransform(doc, "captions");
   const captionSize = (placement.size ?? doc.captions.size) * placement.scale;
   // A caption on a per-shot row (interview clips) shows where it is drawn until it gets its own position.
   const outSize = outputSize(doc, asset.width, asset.height);
-  const rowShift = activeCaption && captionId && !doc.captionTransforms?.[captionId]
+  const rowShift = shownTab === "captions" && activeCaption && captionId && !doc.captionTransforms?.[captionId]
     ? fxCaptionRowShift(doc, outSize.width, outSize.height, editTime, asset.captionLooks) : 0;
+  const activeWordId = shownTab === "captions" ? activeWordIdAt(doc, time) : null;
+  const offeredTemplates = useMemo(() => offeredFxTemplates(editStyles), [editStyles]);
   const scriptWords = useRef(doc.words);
   const [script, setScript] = useState<string | null>(null),
     [applying, setApplying] = useState(false);
   const caption = (change: Partial<CaptionStyle>, group = "caption-style") =>
     update((d) => ({ ...d, captions: { ...d.captions, ...change } }), group);
+  // The generated layout is one finished picture: it can be zoomed, and moved only once zoomed in.
+  const generatedLayout = usesGeneratedLayout(doc, asset);
+  const room = framingRoom(doc, asset);
+  const noRoomHint = generatedLayout ? t("framing.generatedNoRoom") : t("framing.noRoom");
   return (
     <Panel
       aria-label={t("inspector.tools")}
@@ -211,10 +587,12 @@ export function Inspector({
                 className: "h-auto min-w-0 flex-col gap-1 rounded-lg px-0.5 py-1.5 text-[11px] text-muted-foreground data-[state=active]:text-foreground data-[state=active]:shadow-[0_1px_2px_rgb(0_0_0/0.08)]",
                 children: <><Icon />{t(`tabs.${id}`)}</>,
               };
-              // The studio tour opens the Edits tab and points at its trigger.
+              // The studio tours open a tab and point at its trigger.
               return id === "edits"
                 ? <TabsTrigger key={id} data-tour="studio-edits-tab" {...trigger} />
-                : <TabsTrigger key={id} {...trigger} />;
+                : id === "framing"
+                  ? <TabsTrigger key={id} data-tour="studio-framing-tab" {...trigger} />
+                  : <TabsTrigger key={id} {...trigger} />;
             })}
           </TabsList>
         </div>
@@ -228,7 +606,7 @@ export function Inspector({
                 <CaptionTemplatePicker
                   value={doc.captions.template}
                   looks={asset.captionLooks}
-                  offered={offeredFxTemplates(editStyles)}
+                  offered={offeredTemplates}
                   onChange={changeTemplate}
                   disabled={fxEditor.busy === "plan"}
                 />
@@ -384,10 +762,15 @@ export function Inspector({
                   size="sm"
                   variant="outline"
                   onClick={() => {
+                    const effectiveStyle: CaptionStyle = {
+                      ...doc.captions,
+                      size: clamp(Math.round(captionSize), 20, 132),
+                      y: clamp(Number((doc.captions.y + placement.y + rowShift).toFixed(4)), 0.1, 0.9),
+                    };
                     try {
                       localStorage.setItem(
                         "supoclip-caption-style",
-                        JSON.stringify(doc.captions),
+                        JSON.stringify(effectiveStyle),
                       );
                       toast.success(t("captions.saved"));
                     } catch {
@@ -403,12 +786,37 @@ export function Inspector({
                   variant="outline"
                   onClick={() => {
                     try {
-                      const style = JSON.parse(
+                      const raw = JSON.parse(
                         localStorage.getItem("supoclip-caption-style") ||
                           "null",
                       );
-                      if (style?.font && style?.size) caption(style);
-                      else toast.info(t("captions.saveFirst"));
+                      if (!raw?.font || !raw?.size) {
+                        toast.info(t("captions.saveFirst"));
+                        return;
+                      }
+                      const nextStyle: CaptionStyle = {
+                        ...doc.captions,
+                        ...raw,
+                        template:
+                          isFxTemplate(raw.template) && !fxAvailable
+                            ? doc.captions.template
+                            : (raw.template ?? doc.captions.template),
+                      };
+                      const applyStyle = (d: EditDocument): EditDocument => {
+                        const nextTextTransforms = d.textTransforms ? { ...d.textTransforms } : undefined;
+                        if (nextTextTransforms) delete nextTextTransforms.captions;
+                        return {
+                          ...d,
+                          captions: nextStyle,
+                          ...(nextTextTransforms ? { textTransforms: nextTextTransforms } : {}),
+                          ...(d.captionTransforms ? { captionTransforms: {} } : {}),
+                        };
+                      };
+                      if (isFxTemplate(nextStyle.template) || isFxTemplate(doc.captions.template) || doc.fx) {
+                        void fxEditor.apply(fxEditor.style, applyStyle, { keepChangeOnNeedsPlan: true });
+                      } else {
+                        update(applyStyle, "caption-style");
+                      }
                     } catch {
                       toast.error(t("captions.loadFailed"));
                     }
@@ -423,8 +831,13 @@ export function Inspector({
                   disabled={applying}
                   onClick={async () => {
                     setApplying(true);
+                    const effectiveStyle: CaptionStyle = {
+                      ...doc.captions,
+                      size: clamp(Math.round(captionSize), 20, 132),
+                      y: clamp(Number((doc.captions.y + placement.y + rowShift).toFixed(4)), 0.1, 0.9),
+                    };
                     try {
-                      await applyAll(doc.captions);
+                      await applyAll(effectiveStyle);
                     } finally {
                       setApplying(false);
                     }
@@ -468,7 +881,7 @@ export function Inspector({
                     scriptWords.current = doc.words;
                     setScript(
                       script === null
-                        ? doc.words.map((w) => w.text).join(" ")
+                        ? joinWords(doc.words.map((w) => w.text))
                         : null,
                     );
                   }}
@@ -483,25 +896,29 @@ export function Inspector({
                     className="min-h-24 bg-background text-sm"
                     aria-label={t("captions.scriptAria")}
                     value={script}
-                    onChange={(e) => {
-                      const text = e.target.value;
-                      setScript(text);
-                      try {
-                        update(
-                          (d) => ({
-                            ...d,
-                            words: replaceWords(
-                              scriptWords.current,
-                              text,
-                              asset.duration,
-                            ),
-                          }),
-                          "script",
-                        );
-                      } catch (error) {
-                        toast.error(editorMessage(t, (error as Error).message));
-                      }
-                    }}
+                      onChange={(e) => {
+                        const text = e.target.value;
+                        setScript(text);
+                        try {
+                          update(
+                            (d) => {
+                              // Re-anchor against current words when external edits changed them
+                              // (e.g., highlight toggles, timing tweaks, or word deletions).
+                              const baseWords = d.words.length === scriptWords.current.length &&
+                                d.words.every((w, i) => w.id === scriptWords.current[i].id)
+                                ? d.words.map((w, i) => ({ ...scriptWords.current[i], highlight: w.highlight, start: w.start, end: w.end }))
+                                : d.words;
+                              return {
+                                ...d,
+                                words: replaceWords(baseWords, text, asset.duration),
+                              };
+                            },
+                            "script",
+                          );
+                        } catch (error) {
+                          toast.error(editorMessage(t, (error as Error).message));
+                        }
+                      }}
                   />
                   <div className="flex items-center justify-between gap-3">
                     <p className="text-xs text-muted-foreground">
@@ -511,14 +928,18 @@ export function Inspector({
                       size="sm"
                       onClick={() => {
                         try {
-                          update((d) => ({
-                            ...d,
-                            words: replaceWords(
-                              scriptWords.current,
-                              script,
-                              asset.duration,
-                            ),
-                          }));
+                          const currentText = joinWords(doc.words.map((w) => w.text)).trim().replace(/\s+/g, " ");
+                          const targetText = script.trim().replace(/\s+/g, " ");
+                          if (currentText !== targetText) {
+                            update((d) => ({
+                              ...d,
+                              words: replaceWords(
+                                d.words,
+                                script,
+                                asset.duration,
+                              ),
+                            }));
+                          }
                           setScript(null);
                         } catch (e) {
                           toast.error(editorMessage(t, (e as Error).message));
@@ -530,156 +951,20 @@ export function Inspector({
                   </div>
                 </div>
               )}
-              <ol className="max-h-72 space-y-1 overflow-y-auto rounded-lg border p-1">
-                {doc.words.map((word, i) => {
-                  const current = time >= word.start && time < word.end;
-                  return (
-                    <li
-                      key={word.id}
-                      className={cn(
-                        "group grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-x-1 rounded-md py-1 pr-1 transition-colors hover:bg-accent/60",
-                        current && "bg-accent",
-                      )}
-                    >
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        aria-label={t("captions.seekWord", { n: i + 1 })}
-                        title={t("captions.seekWordTitle")}
-                        onClick={() => seek(word.start)}
-                        className="size-7 text-muted-foreground"
-                      >
-                        <Play className="size-3" />
-                      </Button>
-                      <input
-                        className="h-7 min-w-0 rounded-sm bg-transparent px-1.5 text-sm outline-none focus:bg-background focus:ring-2 focus:ring-ring/50"
-                        aria-label={t("captions.word", { n: i + 1 })}
-                        maxLength={120}
-                        value={word.text}
-                        onChange={(e) =>
-                          update(
-                            (d) => ({
-                              ...d,
-                              words: d.words.map((w) =>
-                                w.id === word.id
-                                  ? { ...w, text: e.target.value }
-                                  : w,
-                              ),
-                            }),
-                            `word-${word.id}`,
-                          )
-                        }
-                      />
-                      <span className="flex items-center">
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          aria-label={t("captions.highlightWord", { n: i + 1 })}
-                          aria-pressed={word.highlight}
-                          className={cn(
-                            "size-7",
-                            word.highlight
-                              ? "bg-yellow-100 text-yellow-800 hover:bg-yellow-200"
-                              : "text-muted-foreground",
-                          )}
-                          onClick={() =>
-                            update((d) => ({
-                              ...d,
-                              words: d.words.map((w) =>
-                                w.id === word.id
-                                  ? { ...w, highlight: !w.highlight }
-                                  : w,
-                              ),
-                            }))
-                          }
-                        >
-                          <Highlighter className="size-3.5" />
-                        </Button>
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          aria-label={t("captions.deleteWord", { n: i + 1 })}
-                          className="size-7 text-muted-foreground hover:text-destructive"
-                          onClick={() =>
-                            update((d) => ({
-                              ...d,
-                              words: d.words.filter((w) => w.id !== word.id),
-                            }))
-                          }
-                        >
-                          <Trash2 className="size-3.5" />
-                        </Button>
-                      </span>
-                      <div className="col-start-2 col-span-2 flex items-center gap-1.5 px-1.5 text-[11px] text-muted-foreground tabular-nums">
-                        <input
-                          aria-label={t("captions.wordStart", { n: i + 1 })}
-                          className="w-14 [appearance:textfield] rounded-sm bg-transparent px-1 outline-none hover:bg-background focus:bg-background focus:ring-2 focus:ring-ring/50 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                          type="number"
-                          min={0}
-                          max={word.end - 0.01}
-                          step="0.01"
-                          value={Number(word.start.toFixed(2))}
-                          onChange={(e) =>
-                            update(
-                              (d) => ({
-                                ...d,
-                                words: d.words.map((w) =>
-                                  w.id === word.id
-                                    ? {
-                                        ...w,
-                                        start: clamp(
-                                          Number(e.target.value),
-                                          0,
-                                          w.end - 0.01,
-                                        ),
-                                      }
-                                    : w,
-                                ),
-                              }),
-                              `timing-${word.id}`,
-                            )
-                          }
-                        />
-                        <span aria-hidden>→</span>
-                        <input
-                          aria-label={t("captions.wordEnd", { n: i + 1 })}
-                          className="w-14 [appearance:textfield] rounded-sm bg-transparent px-1 outline-none hover:bg-background focus:bg-background focus:ring-2 focus:ring-ring/50 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                          type="number"
-                          min={word.start + 0.01}
-                          max={asset.duration}
-                          step="0.01"
-                          value={Number(word.end.toFixed(2))}
-                          onChange={(e) =>
-                            update(
-                              (d) => ({
-                                ...d,
-                                words: d.words.map((w) =>
-                                  w.id === word.id
-                                    ? {
-                                        ...w,
-                                        end: clamp(
-                                          Number(e.target.value),
-                                          w.start + 0.01,
-                                          asset.duration,
-                                        ),
-                                      }
-                                    : w,
-                                ),
-                              }),
-                              `timing-${word.id}`,
-                            )
-                          }
-                        />
-                      </div>
-                    </li>
-                  );
-                })}
-              </ol>
+              <TranscriptWordList
+                words={doc.words}
+                segments={doc.segments}
+                activeWordId={activeWordId}
+                duration={asset.duration}
+                seek={seek}
+                update={update}
+              />
               <Button
                 size="sm"
                 variant="outline"
                 className="w-full"
-                onClick={() =>
+                onClick={() => {
+                  const at = timeRef?.current ?? time;
                   update((d) => ({
                     ...d,
                     words: [
@@ -687,13 +972,13 @@ export function Inspector({
                       {
                         id: uid(),
                         text: t("captions.newWord"),
-                        start: Math.min(time, asset.duration - 0.1),
-                        end: Math.min(asset.duration, time + 0.5),
+                        start: Math.min(at, asset.duration - 0.1),
+                        end: Math.min(asset.duration, at + 0.5),
                         highlight: false,
                       },
                     ].sort((a, b) => a.start - b.start),
-                  }))
-                }
+                  }));
+                }}
               >
                 <Plus />
                 {t("captions.addWord")}
@@ -703,12 +988,27 @@ export function Inspector({
           <TabsContent value="framing" className="space-y-6 p-4">
             <Section
               title={t("framing.title")}
-              description={t("framing.description")}
+              description={t(generatedLayout ? "framing.generatedDescription" : room.x || room.y ? "framing.description" : "framing.noRoomDescription")}
             >
               {asset.landscapeRecommended && doc.framing.aspect !== "original" && <Alert><Info /><AlertDescription>
                 {t("framing.landscapeHint")}
                 <Button variant="outline" size="sm" className="mt-2 w-full" onClick={() => update(current => ({ ...current, framing: { ...current.framing, aspect: "original", fit: "contain", zoom: 1, x: .5, y: .5 } }))}>{t("framing.useLandscape")}</Button>
               </AlertDescription></Alert>}
+              {generatedLayout && (
+                <Alert data-testid="reframe-notice">
+                  <Move />
+                  <AlertDescription>
+                    {t("framing.reframeHint")}
+                    <Button
+                      size="sm"
+                      className="mt-2 w-full"
+                      onClick={() => update((current) => ({ ...current, framing: manualFraming(current.framing) }))}
+                    >
+                      {t("framing.reframe")}
+                    </Button>
+                  </AlertDescription>
+                </Alert>
+              )}
               <Field label={t("framing.aspect")}>
                 <ToggleGroup
                   type="single"
@@ -797,6 +1097,8 @@ export function Inspector({
                 max={100}
                 value={doc.framing.x * 100}
                 unit="%"
+                disabled={!room.x}
+                hint={!room.x && room.y ? noRoomHint : undefined}
                 onChange={(x) =>
                   update(
                     (d) => ({ ...d, framing: { ...d.framing, x: x / 100 } }),
@@ -810,6 +1112,8 @@ export function Inspector({
                 max={100}
                 value={doc.framing.y * 100}
                 unit="%"
+                disabled={!room.y}
+                hint={!room.y ? noRoomHint : undefined}
                 onChange={(y) =>
                   update(
                     (d) => ({ ...d, framing: { ...d.framing, y: y / 100 } }),
@@ -821,6 +1125,7 @@ export function Inspector({
                 size="sm"
                 variant="outline"
                 className="w-full"
+                disabled={!room.x && !room.y && doc.framing.zoom === 1}
                 onClick={() =>
                   update((d) => ({
                     ...d,
@@ -928,7 +1233,7 @@ export function Inspector({
               ))}
             </Section>
             {fxAvailable && (
-              <FxLookControls doc={doc} update={update} editor={fxEditor} grades={editStyles?.enabled ? editStyles.grades : undefined} />
+              <FxLookControls doc={doc} update={update} editor={fxEditor} grades={editStyles?.enabled ? editStyles.grades : undefined} showError />
             )}
           </TabsContent>
           {fxAvailable && (
@@ -950,4 +1255,4 @@ export function Inspector({
       </Tabs>
     </Panel>
   );
-}
+}, areInspectorPropsEqual);

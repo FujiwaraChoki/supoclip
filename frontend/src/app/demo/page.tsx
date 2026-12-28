@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { getLocale, getTranslations } from "next-intl/server";
-import { ArrowRight, Captions, ExternalLink, Github, Info, ScanFace, Sparkles, Type, Youtube } from "lucide-react";
+import { YouTubeIcon } from "@/components/youtube-icon";
+import { ArrowRight, Captions, ExternalLink, Github, Info, ScanFace, Sparkles, Type } from "lucide-react";
 
 import { RelatedGuides } from "@/components/marketing/related-guides";
 import { SiteFooter } from "@/components/marketing/site-footer";
@@ -91,7 +92,7 @@ export default async function DemoPage() {
           </h1>
           <p className="mt-6 max-w-3xl text-lg leading-8 text-muted-foreground">{t("demo.intro")}</p>
           <a href={DEMO_SOURCE.url} target="_blank" rel="noopener noreferrer" className="mt-8 inline-flex items-center gap-3 rounded-lg border bg-background p-3 pr-4 text-sm transition-colors hover:border-foreground/30">
-            <span className="flex h-9 w-9 items-center justify-center rounded-md bg-red-500/10"><Youtube className="h-4 w-4 text-red-500" /></span>
+            <YouTubeIcon href={null} />
             <span>
               <span className="block font-medium">{DEMO_SOURCE.title}</span>
               <span className="block text-xs text-muted-foreground">{t("demo.sourceLabel")}</span>

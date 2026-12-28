@@ -1,3 +1,6 @@
+import type { Locale } from "@/i18n/config";
+import { GUIDE_LOCALES } from "@/lib/localized-guides";
+
 /**
  * Single registry of indexable marketing pages. The landing page, footer,
  * SEO pages, and blog all link from here so new pages are never orphaned.
@@ -5,8 +8,8 @@
 export type MarketingLinkGroup = "product" | "guide" | "comparison";
 
 export interface MarketingLink {
-  /** English-only editorial destinations keep their English navigation labels. */
-  language?: "en";
+  /** Supported locales for partially-translated editorial destinations; omit when covered in all app locales. */
+  languages?: readonly Locale[];
   href: string;
   group: MarketingLinkGroup;
   eyebrow: string;
@@ -23,13 +26,37 @@ export const OPUSCLIP_COMPARISON_HREF = "/blog/supoclip-vs-opusclip";
 
 export const marketingLinks: MarketingLink[] = [
   {
-    href: "/blog/how-to-clip-gta-6", language: "en", group: "guide", eyebrow: "GTA 6 clipping",
-    title: "How to clip GTA 6", label: "How to clip GTA 6",
-    description: "What clipping campaigns pay, Rockstar's rules, and the workflow from VOD to vertical clips.",
-    related: ["/blog/twitch-vod-to-shorts", "/blog/find-best-moments-in-video", "/blog/tiktok-publishing-is-live"],
+    href: "/blog/klap-alternative", languages: ["en"], group: "comparison", eyebrow: "Podcast editing",
+    title: "Klap vs SupoClip for interviews", label: "Klap alternative",
+    description: "Compare framing and editing time per usable podcast clip.",
+    related: ["/blog/podcast-to-shorts", "/blog/vizard-alternative", "/blog/supoclip-vs-opusclip-klap-vizard"],
   },
   {
-    href: "/blog/tiktok-publishing-is-live", language: "en", group: "guide", eyebrow: "Product update",
+    href: "/blog/vizard-alternative", languages: ["en"], group: "comparison", eyebrow: "Webinar review",
+    title: "Vizard vs SupoClip for webinars", label: "Vizard alternative",
+    description: "Keep a webinar edit ready for late corrections.",
+    related: ["/blog/repurpose-webinar-clips", "/blog/klap-alternative", "/blog/self-hosted-video-clipping"],
+  },
+  {
+    href: "/blog/self-hosted-video-clipping", languages: ["en"], group: "guide", eyebrow: "Self-hosting",
+    title: "What leaves your clipping server?", label: "Local video clipping",
+    description: "Check where audio, transcripts and exports go.",
+    related: [SELF_HOSTING_GUIDE_HREF, "/blog/open-source-video-clippers", "/open-source-video-clipper"],
+  },
+  {
+    href: "/blog/how-to-make-money-clipping", languages: ["en"], group: "guide", eyebrow: "Make money clipping",
+    title: "How to make money clipping", label: "Make money clipping",
+    description: "How Whop Content Rewards, client retainers, and platform rules actually pay—with an interactive calculator.",
+    related: ["/blog/how-to-clip-gta-6", "/blog/podcast-to-shorts", "/blog/find-best-moments-in-video"],
+  },
+  {
+    href: "/blog/how-to-clip-gta-6", languages: GUIDE_LOCALES, group: "guide", eyebrow: "GTA 6 clipping",
+    title: "How to clip GTA 6", label: "How to clip GTA 6",
+    description: "What clipping campaigns pay, Rockstar's rules, and the workflow from VOD to vertical clips.",
+    related: ["/blog/how-to-make-money-clipping", "/blog/twitch-vod-to-shorts", "/blog/find-best-moments-in-video"],
+  },
+  {
+    href: "/blog/tiktok-publishing-is-live", languages: ["en"], group: "guide", eyebrow: "Product update",
     title: "TikTok publishing is now live in SupoClip", label: "TikTok publishing",
     description: "Connect TikTok, publish to TikTok and YouTube together on the web, and schedule ahead on Creator.",
     related: ["/blog/schedule-week-of-youtube-shorts", "/blog/word-by-word-video-captions", "/youtube-shorts-clipper"],
@@ -77,16 +104,28 @@ export const marketingLinks: MarketingLink[] = [
     title: "Self-host SupoClip with Docker Compose",
     label: "Self-hosting guide",
     description: "Requirements, environment variables, first boot, a fully local setup, and production checks.",
-    related: ["/open-source-video-clipper", OPUSCLIP_COMPARISON_HREF, "/youtube-shorts-clipper"],
+    related: ["/open-source-video-clipper", "/blog/self-hosted-video-clipping", "/youtube-shorts-clipper"],
+  },
+  {
+    href: "/blog/supoclip-vs-opusclip-klap-vizard", languages: ["en"], group: "comparison", eyebrow: "Comparison",
+    title: "SupoClip vs OpusClip vs Klap vs Vizard", label: "SupoClip vs OpusClip, Klap, Vizard",
+    description: "Free plans, price per hour or clip, exports and publishing across four AI clippers.",
+    related: ["/blog/free-opusclip-alternatives", "/blog/klap-alternative", "/blog/vizard-alternative"],
+  },
+  {
+    href: "/blog/free-opusclip-alternatives", languages: ["en"], group: "comparison", eyebrow: "Comparison",
+    title: "Best free OpusClip alternatives", label: "Free OpusClip alternatives",
+    description: "What the free tiers of hosted clippers include, and open-source tools with no watermark.",
+    related: ["/blog/supoclip-vs-opusclip-klap-vizard", "/blog/open-source-video-clippers", SELF_HOSTING_GUIDE_HREF],
   },
   {
     href: OPUSCLIP_COMPARISON_HREF,
     group: "comparison",
     eyebrow: "Comparison",
-    title: "SupoClip vs OpusClip: a sourced comparison",
+    title: "Compare SupoClip and OpusClip on one interview",
     label: "SupoClip vs OpusClip",
-    description: "Pricing model, deployment, watermarks, and workflow, with every claim linked to a source.",
-    related: [SELF_HOSTING_GUIDE_HREF, "/blog/best-free-opusclip-alternative", "/ai-video-clipper"],
+    description: "Check source minutes, watermarks and editing effort using two example clips.",
+    related: ["/blog/supoclip-vs-opusclip-klap-vizard", SELF_HOSTING_GUIDE_HREF, "/blog/best-free-opusclip-alternative"],
   },
   {
     href: "/blog/best-free-opusclip-alternative",
@@ -95,7 +134,7 @@ export const marketingLinks: MarketingLink[] = [
     title: "Free OpusClip alternative: costs and tradeoffs",
     label: "Self-hosted OpusClip alternative",
     description: "Understand the compute, provider costs, and maintenance behind a self-hosted workflow.",
-    related: [OPUSCLIP_COMPARISON_HREF, SELF_HOSTING_GUIDE_HREF, "/blog/supoclip-vs-supo-live"],
+    related: ["/blog/free-opusclip-alternatives", OPUSCLIP_COMPARISON_HREF, "/blog/supoclip-vs-supo-live"],
   },
   {
     href: "/blog/supoclip-vs-supo-live",
@@ -107,43 +146,61 @@ export const marketingLinks: MarketingLink[] = [
     related: ["/open-source-video-clipper", SELF_HOSTING_GUIDE_HREF, OPUSCLIP_COMPARISON_HREF],
   },
   {
-    href: "/blog/podcast-to-shorts", language: "en", group: "guide", eyebrow: "Podcast clips",
-    title: "Turn a video podcast into Shorts and Reels", label: "Podcast to Shorts",
+    href: "/blog/podcast-to-shorts", languages: GUIDE_LOCALES, group: "guide", eyebrow: "Podcast clips",
+    title: "How to turn a podcast into 10 Shorts", label: "Podcast to Shorts",
     description: "Choose complete ideas, correct captions, and follow real clips back to the source.",
-    related: ["/blog/tiktok-publishing-is-live", "/blog/word-by-word-video-captions", "/youtube-shorts-clipper"],
+    related: ["/blog/automate-weekly-podcast-workflow", "/blog/how-much-time-does-ai-clipping-actually-save", "/blog/manage-short-form-content-for-five-clients"],
   },
   {
-    href: "/blog/find-best-moments-in-video", language: "en", group: "guide", eyebrow: "Highlight selection",
+    href: "/blog/manage-short-form-content-for-five-clients", languages: ["en"], group: "guide", eyebrow: "Agency workflow",
+    title: "Manage short-form content for five clients", label: "Manage five clients",
+    description: "Budget source minutes and organize a weekly review and delivery calendar for five shows.",
+    related: ["/blog/tiktok-publishing-is-live", "/blog/automate-weekly-podcast-workflow", "/blog/how-much-time-does-ai-clipping-actually-save"],
+  },
+  {
+    href: "/blog/automate-weekly-podcast-workflow", languages: ["en"], group: "guide", eyebrow: "Automation workflow",
+    title: "Automate a weekly podcast workflow", label: "Automate podcast workflow",
+    description: "Queue highlights through the API or an assistant and review clips before scheduling.",
+    related: ["/blog/podcast-to-shorts", "/blog/manage-short-form-content-for-five-clients", "/blog/schedule-week-of-youtube-shorts"],
+  },
+  {
+    href: "/blog/how-much-time-does-ai-clipping-actually-save", languages: ["en"], group: "guide", eyebrow: "Time breakdown",
+    title: "How much time does AI clipping actually save?", label: "AI clipping time saved",
+    description: "Separate unattended processing time from active editing minutes with a timed interview test and stage-by-stage breakdown.",
+    related: [OPUSCLIP_COMPARISON_HREF, "/blog/podcast-to-shorts", "/blog/manage-short-form-content-for-five-clients"],
+  },
+  {
+    href: "/blog/find-best-moments-in-video", languages: GUIDE_LOCALES, group: "guide", eyebrow: "Highlight selection",
     title: "Find the best moments in a long video", label: "Find video highlights",
     description: "Use a practical checklist for hooks, context, payoff, and clean boundaries.",
     related: ["/blog/podcast-to-shorts", "/blog/repurpose-webinar-clips", "/ai-video-clipper"],
   },
   {
-    href: "/blog/twitch-vod-to-shorts", language: "en", group: "guide", eyebrow: "Stream clips",
+    href: "/blog/twitch-vod-to-shorts", languages: GUIDE_LOCALES, group: "guide", eyebrow: "Stream clips",
     title: "Turn Twitch VODs into TikTok clips and Shorts", label: "Twitch VOD to Shorts",
     description: "Review spoken highlights, preserve gameplay context, and export vertical clips.",
     related: ["/blog/how-to-clip-gta-6", "/blog/find-best-moments-in-video", "/blog/word-by-word-video-captions"],
   },
   {
-    href: "/blog/repurpose-webinar-clips", language: "en", group: "guide", eyebrow: "Webinar repurposing",
+    href: "/blog/repurpose-webinar-clips", languages: ["en"], group: "guide", eyebrow: "Webinar repurposing",
     title: "Repurpose a webinar into social media clips", label: "Webinar clips",
     description: "Turn audience questions and useful answers into clips with readable slides and captions.",
     related: ["/blog/find-best-moments-in-video", "/blog/word-by-word-video-captions", "/blog/schedule-week-of-youtube-shorts"],
   },
   {
-    href: "/blog/word-by-word-video-captions", language: "en", group: "guide", eyebrow: "Caption editing",
+    href: "/blog/word-by-word-video-captions", languages: GUIDE_LOCALES, group: "guide", eyebrow: "Caption editing",
     title: "Add readable word-by-word captions to clips", label: "Word-by-word captions",
     description: "Correct the transcript, choose a style, and keep subtitles clear of platform controls.",
     related: ["/blog/podcast-to-shorts", "/blog/twitch-vod-to-shorts", "/blog/repurpose-webinar-clips"],
   },
   {
-    href: "/blog/schedule-week-of-youtube-shorts", language: "en", group: "guide", eyebrow: "Publishing workflow",
+    href: "/blog/schedule-week-of-youtube-shorts", languages: ["en"], group: "guide", eyebrow: "Publishing workflow",
     title: "Create and schedule a week of YouTube Shorts", label: "Schedule YouTube Shorts",
     description: "Build a distinct batch, review each clip, and verify scheduled publication.",
     related: ["/blog/podcast-to-shorts", "/youtube-shorts-clipper", "/blog/repurpose-webinar-clips"],
   },
   {
-    href: "/blog/open-source-video-clippers", language: "en", group: "comparison", eyebrow: "Open-source comparison",
+    href: "/blog/open-source-video-clippers", languages: ["en"], group: "comparison", eyebrow: "Open-source comparison",
     title: "Compare SupoClip, Clips AI, and Auto-Editor", label: "Open-source video clippers",
     description: "Choose an app, Python library, or command-line tool for the editing job you need.",
     related: ["/open-source-video-clipper", SELF_HOSTING_GUIDE_HREF, OPUSCLIP_COMPARISON_HREF],

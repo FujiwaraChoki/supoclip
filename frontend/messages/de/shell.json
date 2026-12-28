@@ -2,12 +2,14 @@
   "nav": {
     "create": "Erstellen",
     "library": "Mediathek",
+    "chat": "Chat",
     "social": "Social",
     "analytics": "Analysen",
     "agents": "Agenten & API",
     "settings": "Einstellungen",
     "admin": "Verwaltung",
-    "newGeneration": "Neue Generierung"
+    "newGeneration": "Neue Generierung",
+    "calendar": "Kalender"
   },
   "search": {
     "generations": "Generierungen suchen",
@@ -27,15 +29,17 @@
     "analyticsHint": "So laufen deine veröffentlichten Clips",
     "agentsHint": "API-Schlüssel & MCP",
     "team": "Team & Workspaces",
-    "teamHint": "Mitglieder, Plätze & gemeinsame Stunden verwalten"
+    "teamHint": "Mitglieder, Plätze & gemeinsame Stunden verwalten",
+    "calendarHint": "Alles Geplante und Veröffentlichte",
+    "chatHint": "Lass deinen Agenten clippen, bearbeiten oder posten"
   },
   "usage": {
     "pickPlan": "Wähl einen Tarif, um loszulegen",
     "moreWith": "Mehr mit {name}",
     "left": "Noch {count} in diesem Zeitraum",
     "videosThisPeriod": "Videos in diesem Zeitraum",
-    "minutesOf": "{used} / {limit} Min.",
-    "minutes": "{used} Min.",
+    "minutesOf": "{used} / {limit} Min. genutzt",
+    "minutes": "{used} Min. genutzt",
     "minutesLeft": "noch {count} Min. diesen Monat",
     "minutesThisMonth": "Minuten Video diesen Monat",
     "activateTeam": "Team-Tarif aktivieren",
@@ -99,5 +103,13 @@
     "theme": "Design",
     "themeLight": "Hell",
     "themeDark": "Dunkel"
+  },
+  "chatMoved": {
+    "title": "Dein Agent ist in den Chat umgezogen",
+    "body": "Die Startseite ist jetzt nur noch zum Erstellen von Clips da. Deinen Agenten findest du hier, mit all deinen Chats und allem, was er sich gemerkt hat.",
+    "recent": "Mach weiter, wo du aufgehört hast",
+    "untitled": "Neuer Chat",
+    "gotIt": "Verstanden",
+    "open": "Chat öffnen"
   }
 }

@@ -31,6 +31,12 @@ def disable_paid_youtube_fallback(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_live_hook_title_review(monkeypatch):
+    """The hook title review is a model call; a test that wants one turns it on with its own agent."""
+    monkeypatch.setenv("HOOK_TITLE_REVIEW", "off")
+
+
+@pytest.fixture(autouse=True)
 def editor_store():
     """Studio sessions and jobs in memory; unit tests have no PostgreSQL."""
     from src import editor_state

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createCanvas } from "@napi-rs/canvas";
 import type { DrawOp, FxContext2D } from "./host";
 import { applyColorMatrix, composeMatrix, filterMatrix, IDENTITY_MATRIX, rasterize, tracePath } from "./raster";
-import { pictureOps } from "./layout";
+import { fontCss, pictureOps } from "./layout";
 import { IDENTITY_PICTURE } from "./registry";
 import { stickerOps, STICKER_PALETTES } from "./looks/sticker";
 import { expectGolden, renderOpsToPng, renderSceneToPng } from "./test-utils/golden";
@@ -83,7 +83,7 @@ describe("text", () => {
     expect(names.indexOf("strokeText")).toBeLessThan(names.indexOf("fillText"));
     expect(calls).toContainEqual(["=textBaseline", "middle"]);
     expect(calls).toContainEqual(["=lineWidth", 8]);
-    expect(calls).toContainEqual(["=font", '50px "FX-TikTokSans-Bold", "Noto Sans", "Noto Sans CJK SC", "Noto Sans Arabic", "Noto Sans Devanagari", "Noto Sans Thai", sans-serif']);
+    expect(calls).toContainEqual(["=font", fontCss("FX-TikTokSans-Bold", 50)]);
     const blurs = calls.filter((c) => c[0] === "=shadowBlur").map((c) => c[1]);
     expect(blurs).toEqual([3, 0]);
   });
@@ -144,7 +144,7 @@ describe("raster goldens", () => {
           : template === "behind_head" ? { ...scene.caption!, stroke_color: null, stroke_px: 0 } : { ...scene.caption!, font: "Poppins-ExtraBold" };
       expectGolden(`base__${template}_t1.05`, renderSceneToPng({ ...scene, caption: { ...style, template } }, 1.05));
     }
-  });
+  }, 30_000); // four full-size frames; a shared CI runner needs more than the default 5 s
 
   it("picture ops: punch toward the face, whip blur, spin, RGB split + slices", () => {
     const states = {

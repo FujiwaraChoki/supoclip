@@ -266,11 +266,16 @@ def test_completion_accepts_parts_that_match_the_signed_length(storage):
     storage.client.complete_multipart_upload.assert_called_once()
 
 
-def test_begin_upload_rejects_files_over_the_configured_limit(storage):
+def test_begin_upload_rejects_files_over_the_largest_plan_limit(storage):
+    # Each plan's own cap is checked when the upload is reserved; storage only
+    # refuses what no plan allows.
     storage.config.max_video_upload_bytes = 4_000_000_000
+    storage.config.pro_max_video_upload_bytes = 60_000_000_000
+    storage.config.scale_max_video_upload_bytes = 90_000_000_000
+    storage.config.team_max_video_upload_bytes = 90_000_000_000
     storage._client = Mock()
-    with pytest.raises(ValueError, match="4 GB"):
-        storage.begin_upload("owner", "video.mp4", 4_000_000_001, "video/mp4")
+    with pytest.raises(ValueError, match="90 GB"):
+        storage.begin_upload("owner", "video.mp4", 90_000_000_001, "video/mp4")
     storage.client.create_multipart_upload.assert_not_called()
 
 
@@ -715,9 +720,9 @@ def test_legacy_video_names_remain_uploadable(storage, filename):
     assert storage.begin_upload('owner', filename, 7, 'video/mp4')['video_path'].endswith('.mp4')
 
 
-@pytest.mark.parametrize("prefix", ["proxy-", "apify-", "rapidapi-", "oxy-", "videoscale-", "ytdl-"])
-@pytest.mark.parametrize("recent", [False, True])
-def test_orphan_scan_reclaims_staged_downloads_after_grace(storage, tmp_path, prefix, recent):
+# The same grace period applies to current downloads and old staging folders.
+@pytest.mark.parametrize("prefix", ["proxy-", "apify-", "rapidapi-", "ytdl-"])
+def test_orphan_scan_reclaims_staged_downloads_after_grace(storage, tmp_path, prefix):
     from src.workers.media_cleanup import orphan_candidates
 
     directory = tmp_path / f"{prefix}abcdefghijk-test"
@@ -725,12 +730,10 @@ def test_orphan_scan_reclaims_staged_downloads_after_grace(storage, tmp_path, pr
     media = directory / "abcdefghijk.mp4"
     media.write_bytes(b"temporary source")
     old = time.time() - storage.config.media_orphan_grace_seconds - 60
-    os.utime(media, (old, old))
     os.utime(directory, (old, old))
-    if recent:
-        os.utime(media, None)
-    candidates = list(orphan_candidates(storage))
-    assert ((str(directory), True) in candidates) is (not recent)
+    assert (str(directory), True) not in list(orphan_candidates(storage))
+    os.utime(media, (old, old))
+    assert (str(directory), True) in list(orphan_candidates(storage))
 
 
 def test_orphan_scan_reclaims_interrupted_proxy_attempt(storage, tmp_path):

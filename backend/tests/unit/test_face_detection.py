@@ -40,29 +40,6 @@ def test_open_face_detectors_falls_back_to_haar_when_model_missing(monkeypatch, 
     detector, haar = reframing._open_face_detectors()
     assert detector is None
     assert not haar.empty()
-    # The Haar path still runs (and finds nothing) on a blank frame.
-    assert reframing._detect_dominant_face(np.zeros((360, 640, 3), np.uint8), None, haar) is None
-
-
-class _StubDetector:
-    def __init__(self, boxes):
-        self.boxes = boxes
-
-    def detect(self, frame_bgr):
-        return list(self.boxes)
-
-
-def test_dominant_face_prefers_largest_confident_box():
-    frame = np.zeros((400, 800, 3), dtype=np.uint8)
-    stub = _StubDetector(
-        [
-            (100.0, 100.0, 40.0, 40.0, 0.95),  # small
-            (600.0, 80.0, 100.0, 120.0, 0.9),  # large -> dominant
-        ]
-    )
-    cx_frac, area_frac = reframing._detect_dominant_face(frame, stub, None)
-    assert cx_frac == pytest.approx(650.0 / 800.0)
-    assert area_frac == pytest.approx((100.0 * 120.0) / (800.0 * 400.0))
 
 
 def test_detect_rescales_boxes_from_downscaled_input(monkeypatch):

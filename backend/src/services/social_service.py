@@ -36,6 +36,7 @@ from .social_publish_email_service import (
 from ..media_storage import STORAGE_ERRORS, MediaStorage, is_s3, media_work
 from ..repositories.clip_repository import ClipRepository
 from ..repositories.social_repository import SocialRepository, TERMINAL_POST_STATUSES
+from ..repositories.youtube_data_repository import YOUTUBE, YouTubeDataRepository
 from ..repositories.task_repository import TaskRepository
 from ..runtime_settings import decrypt_setting_value, encrypt_setting_value
 from ..social import (
@@ -87,6 +88,9 @@ MOBILE_STATE_PREFIX = "m."
 MOBILE_CLIENTS = frozenset({"ios"})
 MAX_TITLE_LENGTH = 255
 MAX_CAPTION_LENGTH = 2200
+# How far ahead a post may be scheduled.
+MAX_SCHEDULE_DAYS = 365
+REVOKED_GRANT_MESSAGE = "YouTube access was removed. Reconnect the account to publish."
 _HASHTAG_RE = re.compile(r"[^0-9A-Za-z_À-￿]+")
 
 
@@ -127,6 +131,7 @@ class SocialService:
         self.config = config or get_config()
         self.queue_adapter = queue_adapter or JobQueue
         self.repo = SocialRepository
+        self.youtube_data = YouTubeDataRepository
         self.clip_repo = ClipRepository
         self.task_repo = TaskRepository
         self.storage = MediaStorage(self.config)
@@ -394,7 +399,65 @@ class SocialService:
                 _decrypt_or_none(account.get("access_token_encrypted")),
                 _decrypt_or_none(account.get("refresh_token_encrypted")),
             )
+            if account["provider"] == YOUTUBE:
+                await self.purge_youtube_account(account["id"], reason="disconnected")
         return removed
+
+    async def purge_youtube_account(self, account_id: str, *, reason: str) -> Optional[Dict[str, Any]]:
+        """Delete a disconnected YouTube account's API data.
+
+        Failures are only logged: the retention job retries every account that
+        is disconnected but not yet purged.
+        """
+        try:
+            purged = await self.youtube_data.purge_account(self.db, account_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Could not delete YouTube data of social account %s (%s): %s",
+                account_id,
+                type(exc).__name__,
+                redact(exc),
+            )
+            return None
+        if purged:
+            logger.info(
+                "Deleted YouTube data of social account %s (%s): %s posts, %s snapshots, %s agent results",
+                account_id,
+                reason,
+                purged["posts"],
+                purged["snapshots"],
+                purged["agent_results"],
+            )
+        return purged
+
+    async def handle_revoked_grant(self, account: Dict[str, Any]) -> None:
+        """The user removed our access at Google: disconnect and delete the data."""
+        await self.retire_youtube_account(account["id"], reason="grant revoked", revoke_grant=False)
+
+    async def retire_youtube_account(
+        self, account_id: str, *, reason: str, revoke_grant: bool
+    ) -> None:
+        """Disconnect a YouTube account on our side and delete its API data.
+
+        ``revoke_grant`` also ends the grant at Google, for a grant that still
+        works (data we could not refresh in time, a deleted channel).
+        """
+        account = (
+            await self.repo.get_account_with_tokens(self.db, account_id) if revoke_grant else None
+        )
+        revoked = await self.repo.revoke_account_by_id(
+            self.db,
+            account_id,
+            reason="YouTube was disconnected before publishing. Reconnect it to publish.",
+        )
+        if revoked and account:
+            await self._revoke_at_provider(
+                account["provider"],
+                account_id,
+                _decrypt_or_none(account.get("access_token_encrypted")),
+                _decrypt_or_none(account.get("refresh_token_encrypted")),
+            )
+        await self.purge_youtube_account(account_id, reason=reason)
 
     async def disconnect_all(
         self, user_id: str, *, team_id: Optional[str] = None
@@ -460,6 +523,9 @@ class SocialService:
         try:
             tokens = await self._call_provider(provider.refresh_tokens, refresh_token)
         except SocialProviderError as exc:
+            if exc.revoked and provider.name == YOUTUBE:
+                await self.handle_revoked_grant(account)
+                raise SocialProviderError(REVOKED_GRANT_MESSAGE, reauth=True, revoked=True) from None
             if exc.reauth:
                 await self.repo.set_account_status(
                     self.db, account["id"], "reauth_required", str(exc)
@@ -590,11 +656,15 @@ class SocialService:
             options = await self.publishing_options(
                 user_id, account["id"], team_id=team_id
             )
-            if normalized_privacy not in options["privacy_levels"]:
-                raise SocialValidationError(
-                    "This TikTok account does not currently allow that visibility. "
-                    "Refresh its publishing options or check its privacy settings in TikTok."
-                )
+            allowed = options["privacy_levels"]
+            if normalized_privacy not in allowed:
+                if privacy_level is None and "private" in allowed:
+                    normalized_privacy = "private"
+                else:
+                    raise SocialValidationError(
+                        "This TikTok account does not currently allow that visibility. "
+                        "Refresh its publishing options or check its privacy settings in TikTok."
+                    )
 
         clean_title = (title or clip.get("hook_title") or f"Clip {clip.get('clip_order', '')}").strip()
         clean_title = clean_title[:MAX_TITLE_LENGTH]
@@ -675,7 +745,21 @@ class SocialService:
         status: Optional[str] = None,
         limit: int = 100,
         team_id: Optional[str] = None,
+        starts_at: Optional[str] = None,
+        ends_at: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
+        window = {}
+        for name, value in (("starts_at", starts_at), ("ends_at", ends_at)):
+            if value:
+                parsed = _parse_datetime(value)
+                if parsed is None:
+                    raise SocialValidationError(f"{name} must be an ISO-8601 timestamp")
+                window[name] = parsed
+        if "starts_at" in window and "ends_at" in window:
+            if window["ends_at"] <= window["starts_at"]:
+                raise SocialValidationError("ends_at must be after starts_at")
+            if window["ends_at"] - window["starts_at"] > timedelta(days=100):
+                raise SocialValidationError("Ask for at most 100 days of posts at a time")
         return await self.repo.list_posts(
             self.db,
             user_id,
@@ -683,8 +767,65 @@ class SocialService:
             clip_id=clip_id,
             status=status,
             limit=limit,
+            **window,
             **_team_kw(team_id),
         )
+
+    async def update_post(
+        self,
+        user_id: str,
+        post_id: str,
+        *,
+        scheduled_for: Optional[str] = None,
+        title: Optional[str] = None,
+        caption: Optional[str] = None,
+        hashtags: Optional[List[str]] = None,
+        team_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Move or reword a scheduled post (the posting calendar, the agent)."""
+        post = await self.repo.get_user_post(self.db, user_id, post_id, **_team_kw(team_id))
+        if not post:
+            raise SocialNotFound("Post not found")
+        if post["status"] != "scheduled":
+            raise SocialValidationError(
+                f"Only scheduled posts can be changed (status is {post['status']})."
+            )
+        fields: Dict[str, Any] = {}
+        if scheduled_for is not None:
+            when = _parse_schedule(scheduled_for)
+            if when is None or when <= datetime.now(timezone.utc) + timedelta(seconds=30):
+                raise SocialValidationError(
+                    "Pick a time in the future. To post right away, publish the clip instead."
+                )
+            if when > datetime.now(timezone.utc) + timedelta(days=MAX_SCHEDULE_DAYS):
+                raise SocialValidationError(
+                    f"Posts can be scheduled at most {MAX_SCHEDULE_DAYS} days ahead."
+                )
+            if not await self.can_schedule(user_id, team_id=team_id):
+                raise SocialPlanRequired(
+                    "Scheduling posts requires an active Team plan."
+                    if team_id
+                    else "Scheduling posts is available on the Creator plan."
+                )
+            fields["scheduled_for"] = when
+        if title is not None:
+            clean_title = title.strip()[:MAX_TITLE_LENGTH]
+            if not clean_title:
+                raise SocialValidationError("The title can't be empty.")
+            fields["title"] = clean_title
+        if caption is not None:
+            fields["caption"] = caption.strip()[:MAX_CAPTION_LENGTH]
+        if hashtags is not None:
+            fields["hashtags"] = normalize_hashtags(hashtags)
+        if not fields:
+            return post
+        if not await self.repo.update_scheduled_post(
+            self.db, user_id, post_id, fields=fields, **_team_kw(team_id)
+        ):
+            raise SocialValidationError("This post is already going out and can't be changed.")
+        updated = await self.repo.get_post(self.db, post_id)
+        assert updated is not None
+        return updated
 
     async def get_post(
         self, user_id: str, post_id: str, *, team_id: Optional[str] = None
@@ -958,9 +1099,12 @@ class SocialService:
             _fallback_post_url(post["provider"], account, external_post_id)
             if external_post_id else None
         )
-        await self.repo.update_post(
+        # A cron poll and a redelivered job can resolve the same accepted upload.
+        # Only the worker that commits this transition owns its event and email.
+        published = await self.repo.update_post(
             self.db,
             post["id"],
+            publishing_attempt=post["attempts"],
             status="published",
             external_post_id=external_post_id,
             external_url=url,
@@ -969,6 +1113,8 @@ class SocialService:
             published_at=datetime.now(timezone.utc),
             media_token_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
         )
+        if not published:
+            return
         logger.info("Published post %s to %s: %s", post["id"], post["provider"], url)
         capture_event(
             "social_post_published",
@@ -984,12 +1130,16 @@ class SocialService:
 
     async def _send_publish_notification_if_needed(self, post_id: str) -> None:
         try:
-            context = await self.repo.get_post_notification_context(self.db, post_id)
-        except Exception:  # noqa: BLE001 - notification must never fail publishing
-            logger.exception(
-                "Failed to load publish notification context for post %s", post_id
-            )
-            return
+            await self._send_publish_notification(post_id)
+        except Exception:  # A failed query must not poison the next poll in the batch.
+            logger.exception("Failed to send publish notification for post %s", post_id)
+            try:
+                await self.db.rollback()
+            except Exception:
+                logger.exception("Could not roll back the notification transaction")
+
+    async def _send_publish_notification(self, post_id: str) -> None:
+        context = await self.repo.get_post_notification_context(self.db, post_id)
         if not context:
             logger.warning("Post %s missing notification context; skipping email", post_id)
             return
@@ -1014,29 +1164,24 @@ class SocialService:
                 post_id,
             )
             return
-        try:
-            await email_service.send_clip_published_email(
-                recipient=SocialPublishRecipient(
-                    email=user_email,
-                    name=context.get("user_name"),
-                    first_name=context.get("user_first_name"),
-                ),
-                provider=context["provider"],
-                title=context.get("title") or context.get("hook_title"),
-                external_url=context.get("external_url"),
-                task_id=context.get("task_id"),
-                account_display_name=context.get("account_display_name"),
-                account_username=context.get("account_username"),
-            )
-            stamped = await self.repo.mark_publish_notification_sent(self.db, post_id)
-            if not stamped:
-                logger.info(
-                    "Publish notification stamp already existed for post %s",
-                    post_id,
-                )
-        except Exception:  # noqa: BLE001 - notification must never fail publishing
-            logger.exception(
-                "Failed to send publish notification for post %s", post_id
+        await email_service.send_clip_published_email(
+            recipient=SocialPublishRecipient(
+                email=user_email,
+                name=context.get("user_name"),
+                first_name=context.get("user_first_name"),
+            ),
+            provider=context["provider"],
+            title=context.get("title") or context.get("hook_title"),
+            external_url=context.get("external_url"),
+            task_id=context.get("task_id"),
+            account_display_name=context.get("account_display_name"),
+            account_username=context.get("account_username"),
+        )
+        stamped = await self.repo.mark_publish_notification_sent(self.db, post_id)
+        if not stamped:
+            logger.info(
+                "Publish notification stamp already existed for post %s",
+                post_id,
             )
 
     async def _handle_publish_failure(
@@ -1062,9 +1207,12 @@ class SocialService:
         )
         if can_retry:
             delay = min(3600, 300 * attempts)
-            await self.repo.update_post(
-                self.db, post["id"], status="queued", error_message=message, **handle_fields
+            updated = await self.repo.update_post(
+                self.db, post["id"], publishing_attempt=attempts,
+                status="queued", error_message=message, **handle_fields
             )
+            if not updated:
+                return await self.repo.get_post(self.db, post["id"]) or post
             await self._enqueue_publish(post["id"], attempts, defer_seconds=delay)
             logger.warning(
                 "Publish attempt %s for post %s failed, retrying in %ss: %s",
@@ -1075,7 +1223,7 @@ class SocialService:
             )
         else:
             await self.repo.update_post(
-                self.db, post["id"], status="failed", error_message=message, **handle_fields
+                self.db, post["id"], publishing_attempt=attempts, status="failed", error_message=message, **handle_fields
             )
             logger.error("Publish failed for post %s: %s", post["id"], message)
         return await self.repo.get_post(self.db, post["id"]) or post
@@ -1091,7 +1239,7 @@ class SocialService:
             await self.repo.update_post(
                 self.db,
                 post["id"],
-                status="failed",
+                publishing_attempt=post["attempts"], status="failed",
                 error_message="Lost track of the pending upload.",
             )
             return await self.repo.get_post(self.db, post["id"]) or post
@@ -1102,7 +1250,7 @@ class SocialService:
             minutes=PENDING_PUBLISH_TIMEOUT_MINUTES
         ):
             await self.repo.update_post(
-                self.db, post["id"], status="failed",
+                self.db, post["id"], publishing_attempt=post["attempts"], status="failed",
                 error_message="Could not confirm the upload within 45 minutes. Retry to check its status again.",
             )
             return await self.repo.get_post(self.db, post["id"]) or post
@@ -1191,7 +1339,10 @@ class SocialService:
                 dict(account.get("metadata") or {}),
             )
         except SocialProviderError as exc:
-            if exc.reauth:
+            if exc.gone and post["provider"] == YOUTUBE:
+                # The video was deleted on YouTube: its id and statistics go too.
+                await self.youtube_data.purge_posts(self.db, [post["id"]])
+            elif exc.reauth and not exc.revoked:
                 await self.repo.set_account_status(
                     self.db, account["id"], "reauth_required", str(exc)
                 )

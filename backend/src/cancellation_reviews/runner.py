@@ -38,7 +38,7 @@ from .evidence import (
 from .folding import feedback_of, fold_event
 from .judging import ClipJudgment, JudgeUnavailable, assess_case, judge_clip, model_name
 from .report import customer_text, plan_hint, render_report, render_update
-from .schema import account_column, has_table
+from .schema import account_column, has_column, has_table
 
 logger = logging.getLogger(__name__)
 
@@ -106,7 +106,9 @@ async def fold_pending_events(db, settle: timedelta, source_account: str | None)
     return folded
 
 
-async def reconcile(db, now: datetime, source_account: str | None) -> int:
+async def reconcile(
+    db, now: datetime, source_account: str | None, settle: timedelta = timedelta(0)
+) -> int:
     """Catch cancellations no webhook told us about (missed delivery, an account without an endpoint)."""
     created = 0
     account = await account_column(db)
@@ -142,17 +144,44 @@ async def reconcile(db, now: datetime, source_account: str | None) -> int:
         return created
     # A customer who cancels mid-transfer: their source subscription was stopped by the transfer
     # (excluded), and the cancellation itself only shows up in the migration row.
+    # Wait through the settle window so follow-up Stripe webhooks carrying cancellation_details
+    # (or a destination subscription deletion) arrive before we investigate.
+    has_updated_at = await has_column(db, "stripe_account_migrations", "updated_at")
+    not_before_sql = (
+        "GREATEST(:now, m.updated_at + make_interval(secs => :settle_seconds))"
+        if has_updated_at
+        else ":now"
+    )
+    reopen_params: dict[str, Any] = {"now": now, "max_fold_attempts": store.MAX_FOLD_ATTEMPTS}
+    if has_updated_at:
+        reopen_params["settle_seconds"] = int(settle.total_seconds())
     reopened = await db.execute(
         text(
-            """
-            UPDATE cancellation_reviews r SET status = 'pending', exclusion_reason = NULL, not_before = :now,
-                   attempts = 0, updated_at = NOW()
+            f"""
+            UPDATE cancellation_reviews r
+            SET status = 'pending', exclusion_reason = NULL, not_before = {not_before_sql},
+                attempts = 0, updated_at = NOW()
             FROM stripe_account_migrations m
             WHERE r.status = 'excluded' AND r.exclusion_reason = 'account_migration_transfer'
               AND m.cancellation_requested AND m.source_subscription = r.subscription_id
+              AND (
+                  m.destination_subscription IS NULL
+                  OR (
+                      NOT EXISTS (
+                          SELECT 1 FROM cancellation_reviews d
+                          WHERE d.subscription_id = m.destination_subscription
+                            AND d.status NOT IN ('withdrawn', 'excluded', 'merged')
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1 FROM stripe_cancellation_events e
+                          WHERE e.subscription_id = m.destination_subscription
+                            AND e.folded_at IS NULL AND e.fold_attempts < :max_fold_attempts
+                      )
+                  )
+              )
             """
         ),
-        {"now": now},
+        reopen_params,
     )
     await db.commit()
     return created + (reopened.rowcount or 0)
@@ -184,17 +213,31 @@ async def classify(db, review: dict[str, Any]) -> tuple[str, str | None, list[st
             return "exclude", "account_migration_rollback", flags
     if migration and migration["cancellation_requested"]:
         flags.append("cancelled during the move between Stripe accounts")
+        dest_sub = migration.get("destination_subscription") if migration["is_source"] else None
+        prefer_dest = "OR (subscription_id = :dest_sub AND status = 'pending')" if dest_sub else ""
+        params: dict[str, Any] = {"user_id": migration["user_id"], "id": review["id"]}
+        if dest_sub:
+            params["dest_sub"] = dest_sub
         other = (
             await db.execute(
                 text(
-                    """
+                    f"""
                     SELECT id FROM cancellation_reviews
-                    WHERE user_id = :user_id AND id <> :id AND status IN ('reported', 'processing')
-                      AND created_at >= NOW() - INTERVAL '14 days'
+                    WHERE id <> :id
+                      AND (
+                          (
+                              user_id = :user_id
+                              AND (
+                                  status = 'processing'
+                                  OR (status = 'reported' AND COALESCE(reported_at, created_at) >= NOW() - INTERVAL '14 days')
+                              )
+                          )
+                          {prefer_dest}
+                      )
                     LIMIT 1
                     """
                 ),
-                {"user_id": migration["user_id"], "id": review["id"]},
+                params,
             )
         ).first()
         if other:
@@ -397,7 +440,7 @@ async def process_cancellation_reviews(ctx: dict[str, Any] | None = None) -> dic
         if not await has_table(db, "cancellation_reviews"):
             return {"enabled": True, "waiting_for": "the API to apply the migration"}
         folded = await fold_pending_events(db, settle, source_account)
-        reconciled = await reconcile(db, now, source_account)
+        reconciled = await reconcile(db, now, source_account, settle)
         notes = await attach_late_notes(db, now)
     outcomes = []
     started = time.monotonic()

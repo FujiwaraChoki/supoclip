@@ -15,7 +15,7 @@ test-frontend:
 
 test-e2e:
 	cd frontend && pnpm install --frozen-lockfile
-	cd frontend && $(FRONTEND_TEST_ENV) pnpm exec playwright install --with-deps
+	cd frontend && $(FRONTEND_TEST_ENV) pnpm exec playwright install --with-deps --only-shell chromium
 	cd frontend && $(FRONTEND_TEST_ENV) pnpm run test:e2e
 
 check:

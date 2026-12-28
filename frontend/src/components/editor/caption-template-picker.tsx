@@ -3,6 +3,7 @@
 // The Captions tab's template picker: the classic (ASS) templates as compact swatches, and the animated templates as
 // live 9:16 tiles drawn by fx-core (the create screen's component). Animated templates are offered only when
 // `/tasks/edit-styles` says so for this user; a draft that already uses one always keeps its own tile.
+import { memo } from "react";
 import { useTranslations } from "next-intl";
 
 import { CaptionStyleTiles } from "@/components/caption-style-tiles";
@@ -28,7 +29,7 @@ export function animatedTemplates(offered: readonly FxCaptionTemplate[], current
   return ids;
 }
 
-export function CaptionTemplatePicker({ value, looks, offered, onChange, disabled }: {
+export const CaptionTemplatePicker = memo(function CaptionTemplatePicker({ value, looks, offered, onChange, disabled }: {
   /** The draft's template (`captions.template`); absent means "default". */
   value: string | undefined;
   looks?: Record<string, CaptionLook>;
@@ -96,4 +97,4 @@ export function CaptionTemplatePicker({ value, looks, offered, onChange, disable
       )}
     </div>
   );
-}
+});

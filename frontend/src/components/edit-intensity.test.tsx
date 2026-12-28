@@ -105,7 +105,7 @@ describe("useEditStylesInfo", () => {
     expect(result.current).toBeNull();
     await waitFor(() => expect(result.current?.enabled).toBe(true));
     expect(result.current?.intensities).toEqual(["off", "bold"]);
-    expect(fetch).toHaveBeenCalledWith("/api/tasks/edit-styles", { cache: "no-store" });
+    expect(fetch).toHaveBeenCalledWith("/api/tasks/edit-styles", { cache: "no-cache" });
   });
 
   it("stays quiet until asked", () => {

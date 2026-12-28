@@ -217,6 +217,13 @@ describe("paid upgrades", () => {
     vi.mocked(getServerStripeClient).mockReturnValue({ invoices: { retrieve: vi.fn() } } as never);
   });
 
+  it.each(["canceled", "incomplete_expired"] as const)("clears failed first checkout fields on %s", async (status) => {
+    const rows = store({ plan: "free", pending_plan: "pro", pending_plan_invoice_id: "in_old" });
+    await syncSubscriptionUpdate(subscription(status, "price_pro"));
+    expect(rows.read()).toMatchObject({ plan: "free", subscription_status: status,
+      pending_plan: null, pending_plan_invoice_id: null });
+  });
+
   it("does not move the billing window while the upgrade invoice is open", async () => {
     const updateMany = vi.fn().mockResolvedValue({ count: 1 });
     vi.mocked(getPrismaClient).mockReturnValue({

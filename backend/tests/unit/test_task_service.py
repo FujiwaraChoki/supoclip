@@ -87,9 +87,6 @@ def build_task_service() -> TaskService:
     service.clip_repo.get_clips_by_task = AsyncMock(return_value=[])
     service.clip_repo.create_clip = AsyncMock(return_value="clip-1")
     service.video_service.create_single_clip = AsyncMock(return_value=build_clip_result())
-    service.video_service.apply_single_transition = AsyncMock(
-        side_effect=lambda _prev_clip_path, clip_info, _index, _clips_output_dir: clip_info
-    )
     service.video_service.process_video_complete = AsyncMock(
         return_value={
             "clips": [build_clip_result()],
@@ -570,7 +567,6 @@ async def test_process_task_keeps_generated_clips_standalone():
     )
 
     assert result["clips_count"] == 2
-    service.video_service.apply_single_transition.assert_not_awaited()
     saved_paths = [
         call.kwargs["file_path"]
         for call in service.clip_repo.create_clip.await_args_list
@@ -813,6 +809,7 @@ async def test_old_queued_task_keeps_reservation_while_job_exists_or_redis_unkno
     from datetime import timedelta
     from types import SimpleNamespace
     service = TaskService(db=AsyncMock())
+    service._task_run_guard = lambda _: nullcontext()
     now = datetime.now(timezone.utc)
     task = {"id": "queued-task", "status": "queued", "created_at": now - timedelta(hours=1)}
     service.task_repo.get_task_by_id = AsyncMock(side_effect=[task, {**task, "status": "error"}])
@@ -837,9 +834,8 @@ async def test_old_queued_task_keeps_reservation_while_job_exists_or_redis_unkno
 async def test_legacy_queue_reservations_keep_full_arq_retention_window(age_hours, missing):
     from datetime import timedelta
     service = TaskService(db=AsyncMock())
-    service.task_repo.load_source_metadata = AsyncMock(return_value={})
-    task = {"id": "legacy", "created_at": datetime.now(timezone.utc) - timedelta(hours=age_hours)}
-    assert await service._queued_job_is_missing(task) is missing
+    task = {"status": "queued", "created_at": datetime.now(timezone.utc) - timedelta(hours=age_hours)}
+    assert await service._job_is_missing(task, None) is missing
 
 
 @pytest.mark.asyncio
@@ -937,13 +933,15 @@ async def test_task_applies_the_same_length_to_selection_cache_and_render(preset
     )
     assert service.video_service.process_video_complete.await_args.kwargs["clip_length"] == preset
     assert service.video_service.create_single_clip.await_args.kwargs["max_clip_seconds"] == cap
-    source_key = TaskService._build_cache_key("upload://source.mp4", "upload", "fast")
+    media_key = TaskService._build_cache_key("upload://source.mp4", "upload", "fast")
+    source_key = TaskService._build_transcript_cache_key(media_key, service.config, "fast")
     analysis_key = TaskService._build_analysis_cache_key(source_key, preset)
     assert [call.args[1] for call in service.cache_repo.get_cache.await_args_list] == [
         source_key, analysis_key,
     ]
     # The source row keeps the shared transcript; the analysis goes to the preset row.
     source_write, analysis_write = service.cache_repo.upsert_cache.await_args_list
+    assert source_write.kwargs["media_cache_key"] == media_key
     assert source_write.kwargs["cache_key"] == source_key
     assert source_write.kwargs["transcript_text"] == "Transcript"
     assert source_write.kwargs["analysis_json"] is None
@@ -955,7 +953,8 @@ async def test_task_applies_the_same_length_to_selection_cache_and_render(preset
 @pytest.mark.asyncio
 async def test_preset_task_reuses_cached_transcript_with_its_own_analysis():
     service = build_task_service()
-    source_key = TaskService._build_cache_key("upload://source.mp4", "upload", "fast")
+    media_key = TaskService._build_cache_key("upload://source.mp4", "upload", "fast")
+    source_key = TaskService._build_transcript_cache_key(media_key, service.config, "fast")
     rows = {
         source_key: {"transcript_text": "Shared transcript", "analysis_json": '{"auto": true}'},
         TaskService._build_analysis_cache_key(source_key, "long"): {"analysis_json": '{"long": true}'},

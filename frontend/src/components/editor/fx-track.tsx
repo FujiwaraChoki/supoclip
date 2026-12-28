@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState } from "react";
+import { memo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
@@ -43,8 +43,6 @@ const SFX_TRIM_DB: Partial<Record<SoundId, number>> = { ticker: -6, riser: -4, w
 const ROW = 9, GAP = 1;
 export const FX_LANE_HEIGHT = 40;
 
-/** The stored cue a mapped piece came from: `@k` (repeat) suffixes stripped. */
-export const cueStoredId = storedCueId;
 /** A span the server split at a junction is stored as `id`, `id~1`, ...: they are one cue to the user. */
 const cueGroup = (id: string) => id.split("~")[0];
 
@@ -58,7 +56,9 @@ export function removeFxCue(doc: EditDocument, id: string): EditDocument {
   const group = cueGroup(id);
   const removed = fx.cues.filter((cue) => cueGroup(cue.id) === group);
   if (!removed.length) return doc;
-  const auto = removed.some((cue) => cue.origin === "auto");
+  // An AI cue that the user dragged or edited keeps its non-u<n> id with origin="user";
+  // suppress it too so re-resolving never resurrects it.
+  const auto = removed.some((cue) => cue.origin === "auto") || !/^u\d+$/.test(group);
   return {
     ...doc,
     fx: {
@@ -75,9 +75,28 @@ export function moveFxCue(doc: EditDocument, id: string, seconds: number, source
   const cue = fx?.cues.find((c) => c.id === id);
   if (!fx || !cue) return doc;
   const length = cue.end - cue.start;
-  const start = clamp(cue.start + seconds, 0, Math.max(0, sourceDuration - length));
+  let minStart = 0;
+  let maxStart = Math.max(0, sourceDuration - length);
+  if (cue.kind === "speed") {
+    // Speed ramps cannot overlap (backend _validate_fx rejects overlapping speed cues with 400).
+    const others = fx.cues
+      .filter((c) => c.kind === "speed" && c.id !== id)
+      .sort((a, b) => a.start - b.start);
+    const before = [...others].reverse().find((c) => c.end <= cue.start + 1e-6);
+    const after = others.find((c) => c.start >= cue.end - 1e-6);
+    if (before) minStart = Math.max(minStart, before.end);
+    if (after) maxStart = Math.min(maxStart, after.start - length);
+    if (maxStart < minStart) return doc;
+  }
+  const start = clamp(cue.start + seconds, minStart, maxStart);
   const round = (v: number) => Math.round(v * 1000) / 1000;
   const moved = { ...cue, start: round(start), end: round(start + length), origin: "user" as const };
+  if (
+    cue.kind === "speed" &&
+    fx.cues.some((c) => c.kind === "speed" && c.id !== id && moved.start < c.end - 1e-6 && c.start < moved.end - 1e-6)
+  ) {
+    return doc;
+  }
   return { ...doc, fx: { ...fx, cues: fx.cues.map((c) => (c.id === id ? moved : c)).sort(byStartThenId) } };
 }
 
@@ -118,7 +137,9 @@ interface Props {
   /** Source duration (clean.mp4). */
   duration: number;
   /** Source time under the playhead, where a picked sound goes. */
-  playheadSource: number;
+  playheadSource?: number;
+  /** Lazy getter for the source time under the playhead (avoids re-rendering the FX lane on every tick). */
+  getPlayheadSource?: () => number;
   /** Controlled sound picker (the lane header opens it too). */
   pickerOpen: boolean;
   setPickerOpen: (open: boolean) => void;
@@ -129,8 +150,8 @@ interface Props {
  * diamonds, spans are bars; a freeze carries its hold, a speed ramp is hatched. Click selects and seeks, drag moves
  * (the cue becomes the user's), double-click opens it in the inspector, double-click on empty space adds a sound.
  */
-export function FxTrack({
-  doc, selected, select, open, seekOut, update, at, secondsPerPixel, duration, playheadSource, pickerOpen, setPickerOpen,
+export const FxTrack = memo(function FxTrack({
+  doc, selected, select, open, seekOut, update, at, secondsPerPixel, duration, playheadSource = 0, getPlayheadSource, pickerOpen, setPickerOpen,
 }: Props) {
   const t = useTranslations("editor");
   const total = Math.max(0.01, editDuration(doc));
@@ -311,7 +332,8 @@ export function FxTrack({
               type="button"
               className="rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
               onClick={() => {
-                update((current) => addUserSound(current, playheadSource, sound));
+                const sourceTime = getPlayheadSource ? getPlayheadSource() : playheadSource;
+                update((current) => addUserSound(current, sourceTime, sound));
                 select(nextUserCueId(doc.fx?.cues ?? []));
                 setPickerOpen(false);
               }}
@@ -323,4 +345,19 @@ export function FxTrack({
       </PopoverContent>
     </Popover>
   );
-}
+}, (prev, next) =>
+  prev.doc.segments === next.doc.segments &&
+  prev.doc.fx === next.doc.fx &&
+  prev.selected === next.selected &&
+  prev.pickerOpen === next.pickerOpen &&
+  prev.duration === next.duration &&
+  prev.playheadSource === next.playheadSource &&
+  prev.getPlayheadSource === next.getPlayheadSource &&
+  prev.select === next.select &&
+  prev.open === next.open &&
+  prev.seekOut === next.seekOut &&
+  prev.update === next.update &&
+  prev.at === next.at &&
+  prev.secondsPerPixel === next.secondsPerPixel &&
+  prev.setPickerOpen === next.setPickerOpen,
+);

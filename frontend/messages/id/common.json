@@ -20,5 +20,6 @@
   "duration": {
     "hours": "{count, plural, one {# jam} other {# jam}}",
     "minutes": "{count, plural, one {# menit} other {# menit}}"
-  }
+  },
+  "grantExpiry": "Akses sementara berakhir pada {date}. Tanpa perpanjangan otomatis."
 }

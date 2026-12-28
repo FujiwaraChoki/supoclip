@@ -3,14 +3,14 @@
 // hold with clock.o (o0 ≤ o < o0 + hold, o0 = the hold piece's start). During the hold: a white rim flash on the first
 // 2 frames (a camera-shutter hit), and the beat label slapped on in the sticker look. Nothing draws when the render's
 // warp has no hold at this instant (safe mode, FX_WARP=off, an identity retry).
-import type { DrawOp } from "../host";
-import { rectOp, round3 } from "../layout";
-import { registerCue, type CueDrawer } from "../registry";
-import type { PreparedScene } from "../scene";
-import { slapAlpha, slapScale, stickerOps, stickerPalette, stickerTilt } from "../looks/sticker";
-import { stickerPlacement } from "../overlays/sticker";
-import { FPS, type CueOf } from "../types";
-import { quantize } from "../warp";
+import type { DrawOp } from "../host.ts";
+import { rectOp, round3 } from "../layout.ts";
+import { registerCue, type CueDrawer } from "../registry.ts";
+import type { PreparedScene } from "../scene.ts";
+import { slapAlpha, slapScale, stickerOps, stickerPalette, stickerTilt } from "../looks/sticker.ts";
+import { stickerPlacement } from "../overlays/sticker.ts";
+import { FPS, type CueOf } from "../types.ts";
+import { quantize } from "../warp.ts";
 
 export const RIM_PX = 16;                       // u px
 export const RIM_ALPHA: readonly number[] = [1, 0.5];   // per hold frame (2 frames)

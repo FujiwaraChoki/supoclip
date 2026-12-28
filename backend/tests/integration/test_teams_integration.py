@@ -141,6 +141,7 @@ async def test_team_task_library_and_cross_tenant_isolation_http(client, db_sess
     ids_a = {t["id"] for t in tasks_a}
     assert team_task["id"] in ids_a
     assert personal_task["id"] not in ids_a
+    assert list_a.json()["total_count"] == 1
 
     detail_a = await client.get(f"/tasks/{team_task['id']}", headers=_sign(uid_editor, team_a))
     assert detail_a.status_code == 200
@@ -152,6 +153,7 @@ async def test_team_task_library_and_cross_tenant_isolation_http(client, db_sess
     ids_personal = {t["id"] for t in list_personal.json()["tasks"]}
     assert personal_task["id"] in ids_personal
     assert team_task["id"] not in ids_personal
+    assert list_personal.json()["total_count"] == 1
 
     # 3. Outsider cannot access Team A's task directly or forge Team A header.
     outsider_detail = await client.get(f"/tasks/{team_task['id']}", headers=_sign(uid_outsider, team_b))

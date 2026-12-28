@@ -1,0 +1,331 @@
+{
+  "greeting": {
+    "upLate": "Masih begadang, {name}?",
+    "morning": "Pagi, {name}.",
+    "afternoon": "Hai {name}.",
+    "evening": "Malam, {name}."
+  },
+  "subtitle": "Masukkan video atau bilang apa yang kamu butuhkan. Aku potong, poles, dan posting.",
+  "thinking": "Berpikir",
+  "composer": {
+    "label": "Kirim pesan ke agen",
+    "placeholder": "Minta apa saja…",
+    "placeholderHome": "Tempel tautan video, atau minta aku merencanakan minggumu…",
+    "placeholderReply": "Balas…",
+    "placeholderApproval": "Balas, atau jawab di atas…",
+    "attach": "Lampirkan",
+    "send": "Kirim",
+    "stop": "Berhenti",
+    "remove": "Hapus",
+    "videoLink": "Tautan video",
+    "clipThis": "Buat clip dari video ini",
+    "disclaimer": "Agen bisa saja salah. Dia selalu bertanya dulu sebelum langsung memposting apa pun.",
+    "lookAtThis": "Coba lihat ini",
+    "uploading": "Mengunggah",
+    "dropTitle": "Lepaskan di sini",
+    "dropBody": "Video untuk dipotong, gambar, PDF, dan file teks seperti naskah atau caption.",
+    "tooMany": "Maksimal {count} file per pesan.",
+    "unsupported": "{name} bukan jenis file yang bisa dibaca Agent.",
+    "tooBig": "{name} terlalu besar. Gambar maksimal 20 MB, PDF maksimal 10 MB, file teks maksimal 500 KB.",
+    "tooBigTotal": "Itu terlalu banyak untuk satu pesan. Kirim sebagian file di pesan berikutnya.",
+    "readFailed": "Tidak bisa membaca {name}.",
+    "kinds": {
+      "video": "Video",
+      "image": "Gambar",
+      "pdf": "PDF",
+      "text": "Teks"
+    },
+    "placeholderLocked": "Chat termasuk dalam Creator"
+  },
+  "home": {
+    "recentChats": "Chat terbaru",
+    "noChats": "Chat kamu dengan agen akan muncul di sini.",
+    "untitled": "Chat baru",
+    "needsYou": "Menunggumu",
+    "comingUp": "Akan datang",
+    "calendar": "Kalender",
+    "nothingScheduled": "Belum ada yang dijadwalkan. Mau aku rencanakan minggumu?"
+  },
+  "errors": {
+    "send": "Pesan tidak terkirim. Coba lagi.",
+    "load": "Chat ini tidak bisa dimuat.",
+    "retry": "Coba lagi",
+    "rename": "Tidak bisa mengganti nama chat.",
+    "delete": "Tidak bisa menghapus chat."
+  },
+  "chat": {
+    "back": "Kembali ke semua chat",
+    "newChat": "Chat baru",
+    "more": "Lainnya",
+    "rename": "Ganti nama",
+    "delete": "Hapus chat"
+  },
+  "options": {
+    "recommended": "Disarankan",
+    "confirmCount": "{count, plural, one {Pilih yang ini} other {Pilih # ini}}",
+    "pickSome": "Pilih satu atau lebih"
+  },
+  "cards": {
+    "noClipsYet": "Belum ada clip.",
+    "newProject": "Proyek baru",
+    "projectReady": "{count, plural, one {# clip siap} other {# clip siap}}",
+    "projectFailed": "Yang ini tidak berhasil. Buka untuk melihat alasannya.",
+    "projectQueued": "Memulai…",
+    "untitledPost": "Postingan tanpa judul",
+    "viewPost": "Lihat postingan",
+    "calendarEmpty": "Tidak ada apa pun di kalender untuk hari-hari ini.",
+    "openCalendar": "Buka kalender",
+    "studioEdit": "Edit di studio",
+    "editFailed": "Editannya tidak berhasil.",
+    "openStudio": "Buka di studio",
+    "download": "Unduh",
+    "whenReady": "Saat “{title}” siap",
+    "thisProject": "proyek ini",
+    "views30": "Tayangan, 30 hari terakhir",
+    "published": "Postingan terpublikasi",
+    "openAnalytics": "Buka analitik",
+    "remembered": "Diingat: {note}",
+    "defaultsSaved": "Pengaturan bawaan barumu tersimpan",
+    "restyled": "Gaya caption di {title} sudah diganti",
+    "trimmed": "Dipangkas"
+  },
+  "postStatus": {
+    "scheduled": "Terjadwal",
+    "queued": "Dalam antrean",
+    "publishing": "Memposting",
+    "published": "Dipublikasikan",
+    "failed": "Gagal",
+    "cancelled": "Dibatalkan"
+  },
+  "editStep": {
+    "preparing": "Membuka studio",
+    "ai": "Mengedit",
+    "render": "Merender",
+    "done": "Selesai"
+  },
+  "approval": {
+    "publishTitle": "{count, plural, one {Posting ini sekarang?} other {Posting # ini sekarang?}}",
+    "deleteTitle": "Hapus proyek ini?",
+    "deleteBody": "Proyek dan semua clip-nya akan dihapus permanen.",
+    "decline": "Nanti saja",
+    "publish": "Posting sekarang",
+    "delete": "Hapus"
+  },
+  "notice": {
+    "projectDone": "“{title}” sudah siap",
+    "projectEnded": "“{title}” berhenti",
+    "editDone": "Edit untuk “{title}” selesai",
+    "editEnded": "Edit untuk “{title}” berhenti"
+  },
+  "steps": {
+    "generic": "Sedang dikerjakan",
+    "waiting": "Menunggu OK darimu",
+    "declined": "dilewati",
+    "failed": "tidak berhasil",
+    "lookedAround": "{count, plural, one {Mengecek satu hal} other {Mengecek # hal}}",
+    "get_overview": {
+      "running": "Mengecek akunmu",
+      "done": "Sudah mengecek akunmu"
+    },
+    "list_projects": {
+      "running": "Melihat-lihat proyekmu",
+      "done": "Sudah melihat proyekmu"
+    },
+    "get_project": {
+      "running": "Membuka proyek",
+      "done": "Proyek dibuka"
+    },
+    "find_clips": {
+      "running": "Mencari di clip-mu",
+      "done": "Sudah mencari di clip-mu"
+    },
+    "get_clip_transcript": {
+      "running": "Membaca clip",
+      "done": "Sudah membaca clip"
+    },
+    "create_project": {
+      "running": "Memulai proyek baru",
+      "done": "Proyek baru dimulai"
+    },
+    "when_project_finishes": {
+      "running": "Menyiapkan langkah berikutnya",
+      "done": "Aku lanjutkan begitu siap"
+    },
+    "project_action": {
+      "running": "Memperbarui proyek",
+      "done": "Proyek diperbarui"
+    },
+    "delete_project": {
+      "running": "Menghapus proyek",
+      "done": "Proyek dihapus"
+    },
+    "list_caption_styles": {
+      "running": "Melihat gaya caption",
+      "done": "Sudah melihat gaya caption"
+    },
+    "edit_clip": {
+      "running": "Mengirim editan ke studio",
+      "done": "Mengedit di latar belakang"
+    },
+    "check_background_work": {
+      "running": "Mengecek editan",
+      "done": "Sudah mengecek editan"
+    },
+    "trim_clip": {
+      "running": "Memangkas clip",
+      "done": "Clip dipangkas"
+    },
+    "restyle_project": {
+      "running": "Mengganti gaya caption",
+      "done": "Gaya caption diganti"
+    },
+    "get_calendar": {
+      "running": "Membuka kalendermu",
+      "done": "Sudah mengecek kalendermu"
+    },
+    "suggest_posting_times": {
+      "running": "Mencari waktu posting yang pas",
+      "done": "Ketemu waktu posting yang pas"
+    },
+    "draft_caption": {
+      "running": "Menulis caption",
+      "done": "Caption sudah ditulis"
+    },
+    "schedule_post": {
+      "running": "Menjadwalkan postingan",
+      "done": "Postingan dijadwalkan"
+    },
+    "publish_now": {
+      "running": "Memposting",
+      "done": "Sudah diposting"
+    },
+    "update_post": {
+      "running": "Memperbarui postingan",
+      "done": "Postingan diperbarui"
+    },
+    "post_action": {
+      "running": "Memperbarui postingan",
+      "done": "Postingan diperbarui"
+    },
+    "get_performance": {
+      "running": "Mengambil angka-angkamu",
+      "done": "Angka-angkamu sudah diambil"
+    },
+    "update_create_defaults": {
+      "running": "Menyimpan pengaturan bawaanmu",
+      "done": "Pengaturan bawaanmu tersimpan"
+    },
+    "remember": {
+      "running": "Mencatat",
+      "done": "Sudah dicatat"
+    },
+    "forget": {
+      "running": "Melupakan itu",
+      "done": "Sudah dilupakan"
+    },
+    "show_options": {
+      "running": "Menyiapkan pilihan",
+      "done": "Ini beberapa pilihan"
+    }
+  },
+  "settings": {
+    "title": "Chat",
+    "description": "Yang diingat agenmu antar-chat. Minta dia mengingat atau melupakan sesuatu, atau hapus catatan di sini.",
+    "memoryEmpty": "Belum ada.",
+    "forget": "Lupakan",
+    "forgetFailed": "Tidak bisa menghapus catatan itu."
+  },
+  "onboarding": {
+    "film": {
+      "online": "Online",
+      "placeholder": "Tanya apa saja ke Agent…",
+      "agentAsk": "Bikin clip dari podcast-ku dan posting 3 terbaik minggu ini",
+      "agentSteps": {
+        "0": "Mencari momen terkuat",
+        "1": "Memilih 3 hook terbaik",
+        "2": "Menulis caption dengan gayamu"
+      },
+      "scheduled": "3 postingan dijadwalkan",
+      "days": {
+        "0": "Sen",
+        "1": "Sel",
+        "2": "Rab",
+        "3": "Kam",
+        "4": "Jum",
+        "5": "Sab",
+        "6": "Min"
+      },
+      "agentReply": "Beres! Tiga postingan sudah dijadwalkan Selasa, Kamis, dan Sabtu jam 7 malam, saat penontonmu paling aktif.",
+      "chips": {
+        "0": "Padatkan clip 2",
+        "1": "Rencanakan minggu depan"
+      },
+      "ready": "3 clip siap",
+      "working": "Sedang dikerjakan",
+      "done": "Semua beres",
+      "thisWeek": "Minggu ini",
+      "agentChips": {
+        "0": "9 momen",
+        "1": "3 terbaik dipilih",
+        "2": "Caption selesai"
+      },
+      "emptyTitle": "Mau bikin apa hari ini?",
+      "emptyChips": {
+        "0": "Potong video",
+        "1": "Rencanakan mingguku",
+        "2": "Gimana performa clip-ku?"
+      }
+    }
+  },
+  "suggest": {
+    "post": {
+      "title": "Posting clip terbaiknya",
+      "hint": "{count, plural, one {# clip} other {# clip}} · {ago}",
+      "prompt": "Lihat proyekku “{title}” dan jadwalkan clip terbaiknya minggu ini di waktu yang tepat."
+    },
+    "series": {
+      "title": "Jadikan serial",
+      "hint": "Bagian 1, 2, 3 darinya",
+      "prompt": "Buat serial beberapa bagian dari video di proyekku “{title}”."
+    },
+    "processing": {
+      "title": "Cek progresnya",
+      "prompt": "Bagaimana perkembangan proyekku “{title}”?"
+    },
+    "week": {
+      "title": "Lihat yang akan datang",
+      "hint": "{count, plural, one {# postingan terjadwal} other {# postingan terjadwal}}",
+      "prompt": "Tunjukkan apa yang terjadwal minggu ini dan isi kekosongan dengan clip terbaikku yang belum diposting."
+    },
+    "stats": {
+      "title": "Cek angkaku",
+      "hint": "Penayangan dan hook terbaik",
+      "prompt": "Gimana performa clip-ku belakangan ini? Apa yang berhasil dan apa yang sebaiknya lebih sering kuposting?"
+    },
+    "clip": {
+      "title": "Potong video baru",
+      "hint": "Tempel link atau lepas file",
+      "prompt": "Potong video ini: "
+    },
+    "viral": {
+      "title": "Hook yang ampuh",
+      "hint": "Apa yang bikin clip meledak",
+      "prompt": "Apa yang bikin clip pendek meledak? Beri tahu hal terpenting soal hook, durasi, dan waktu posting."
+    },
+    "rhythm": {
+      "title": "Rencanakan waktu posting",
+      "hint": "Seberapa sering dan jam berapa",
+      "prompt": "Bantu aku merencanakan ritme posting: seberapa sering dan kapan aku harus posting clip di tiap platform?"
+    },
+    "fill": {
+      "prompt": "Rencanakan postinganku untuk 7 hari ke depan dengan clip terbaikku yang belum diposting."
+    }
+  },
+  "trial": {
+    "left": "Sisa {count} pesan gratis",
+    "unlimited": "Tanpa batas dengan Creator",
+    "locked": "Chat termasuk dalam Creator.",
+    "used": "Pesan gratismu sudah habis.",
+    "cta": "Dapatkan Creator"
+  }
+}

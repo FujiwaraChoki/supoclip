@@ -65,6 +65,10 @@
   "signInBody": "登录后才能查看你的生成记录。",
   "signIn": "登录",
   "loadError": "无法加载任务",
+  "loadMore": "加载更多",
+  "loadingMore": "加载中…",
+  "showing": "已显示 {shown} / {total}",
+  "loadMoreError": "无法加载更多生成，请重试。",
   "refreshError": "批量操作已完成，但列表无法刷新。",
   "cancel": {
     "empty": "所选内容里没有可取消的进行中生成。",

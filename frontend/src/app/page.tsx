@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import { getTranslations } from "next-intl/server";
 
 import { HomeRouter } from "@/components/home-router";
+import { IntlScope } from "@/components/intl-scope";
+import { assignLanding, LANDING_COOKIE } from "@/lib/landing-experiment";
 import { getLandingFaqs } from "@/lib/landing-faq";
 import { APP_STORE_URL, COMPANY_NAME, COMPANY_PHONE, getSiteUrl } from "@/lib/site";
 
@@ -41,7 +44,12 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
-export default async function HomePage() {
+export default async function HomePage({ searchParams }: { searchParams: Promise<{ landing?: string | string[] }> }) {
+  const landing = assignLanding({
+    split: process.env.LANDING_EXPERIMENT,
+    cookie: (await cookies()).get(LANDING_COOKIE)?.value,
+    preview: (await searchParams).landing,
+  });
   const t = await getTranslations("marketing");
   const structuredData = [
     {
@@ -126,7 +134,9 @@ export default async function HomePage() {
           dangerouslySetInnerHTML={{ __html: JSON.stringify(entry) }}
         />
       ))}
-      <HomeRouter />
+      <IntlScope namespaces={["marketing", "editor", "agent"]}>
+        <HomeRouter landing={landing} />
+      </IntlScope>
     </>
   );
 }

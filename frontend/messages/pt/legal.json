@@ -12,7 +12,7 @@
     "privacyLink": "Política de Privacidade",
     "agreement": {
       "title": "Acordo",
-      "p1": "Estes Termos de Serviço (“Termos”) são celebrados entre você e a {company} (“nós”), operadora dos aplicativos e do serviço hospedado do SupoClip (o “Serviço”), que transformam vídeos longos em clipes curtos com legendas. Ao criar uma conta ou usar o Serviço, você concorda com estes Termos. Se não concordar, não use o Serviço.",
+      "p1": "Estes Termos de Serviço (“Termos”) são celebrados entre você e a {company} (anteriormente {formerCompany}) (“nós”), operadora dos aplicativos e do serviço hospedado do SupoClip (o “Serviço”), que transformam vídeos longos em clipes curtos com legendas. Ao criar uma conta ou usar o Serviço, você concorda com estes Termos. Se não concordar, não use o Serviço.",
       "p2": "O SupoClip também está disponível como software de código aberto que você pode hospedar por conta própria. Estes Termos se aplicam ao serviço hospedado operado pelo SupoClip; instâncias auto-hospedadas são regidas pela licença de software aplicável e pelos termos de quem as opera."
     },
     "account": {
@@ -74,7 +74,7 @@
     "title": "Política de Privacidade",
     "overview": {
       "title": "Visão geral",
-      "p1": "A {company} (“nós”) opera os aplicativos e o serviço hospedado do SupoClip (o “Serviço”) e é a controladora responsável pelos dados pessoais tratados para fornecê-los. Esta Política de Privacidade explica como coletamos, usamos, compartilhamos e protegemos informações quando você usa o Serviço, que transforma vídeos longos em clipes curtos com legendas.",
+      "p1": "A {company} (anteriormente {formerCompany}) (“nós”) opera os aplicativos e o serviço hospedado do SupoClip (o “Serviço”) e é a controladora responsável pelos dados pessoais tratados para fornecê-los. Esta Política de Privacidade explica como coletamos, usamos, compartilhamos e protegemos informações quando você usa o Serviço, que transforma vídeos longos em clipes curtos com legendas.",
       "p2": "O SupoClip também está disponível como software de código aberto que você pode hospedar por conta própria. Se você usa uma instância auto-hospedada operada por você ou por terceiros, quem opera—não o SupoClip—é responsável pelos dados processados por essa instância. Esta política descreve o serviço hospedado operado pelo SupoClip."
     },
     "collect": {
@@ -130,7 +130,8 @@
     },
     "retention": {
       "title": "Retenção de dados",
-      "p1": "Mantemos as informações da sua conta, inclusive campanha e indicação salvas no cadastro, enquanto a conta estiver ativa. Suas tarefas, vídeos enviados e clipes gerados ficam guardados até você excluí-los ou excluir a conta. Arquivos temporários de processamento são apagados automaticamente depois do processamento. Podemos manter registros limitados quando necessário por motivos legais, de segurança ou contábeis."
+      "p1": "Mantemos as informações da sua conta, inclusive campanha e indicação salvas no cadastro, enquanto a conta estiver ativa. Suas tarefas, vídeos enviados e clipes gerados ficam guardados até você excluí-los ou excluir a conta. Arquivos temporários de processamento são apagados automaticamente depois do processamento. Podemos manter registros limitados quando necessário por motivos legais, de segurança ou contábeis.",
+      "p2": "Se você fizer uma prévia grátis, guardamos uma versão codificada e irreversível (um hash com chave) do seu e-mail por até um ano, mesmo que você exclua sua conta. Usamos isso só para dar uma prévia grátis por pessoa e evitar abusos. Ela não contém seu endereço e, depois que você exclui sua conta, nada a liga a essa conta ou aos seus vídeos."
     },
     "rights": {
       "title": "Seus direitos e escolhas",
@@ -158,5 +159,5 @@
       "body": "Dúvidas sobre esta política ou seus dados? Escreva para <email>privacy@supoclip.com</email>."
     }
   },
-  "operatorDetails": "Operadora do serviço: {company}, uma sociedade de responsabilidade limitada de Delaware (número de registro {registration}). Sede registrada: {address}."
+  "operatorDetails": "Operadora do serviço: {company}, uma sociedade de responsabilidade limitada de Delaware (número de registro {registration}). Sede registrada: {address}. Notificações legais: <legal>{legalEmail}</legal>."
 }

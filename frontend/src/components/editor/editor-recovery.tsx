@@ -126,14 +126,20 @@ export function RebuildDialog({
 export function BrowserBackupsDialog({
   open,
   onOpenChange,
+  onCleared,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onCleared?: () => void;
 }) {
   const t = useTranslations("editor");
   const locale = useLocale();
   const [summary, setSummary] = useState<DraftCacheSummary | null>(null);
   const shown = open ? (summary ?? summarizeDrafts()) : null;
+  const close = () => {
+    setSummary(null);
+    onOpenChange(false);
+  };
   return (
     <Dialog
       open={open}
@@ -165,13 +171,14 @@ export function BrowserBackupsDialog({
           {t("recovery.backupsClearNote")} {t("recovery.backupsBrowserNote")}
         </p>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" onClick={close}>
             {t("recovery.done")}
           </Button>
           <Button
             disabled={!shown || shown.entries === shown.unsaved}
             onClick={() => {
               const freed = compactDrafts();
+              onCleared?.();
               setSummary(summarizeDrafts());
               toast.success(
                 freed > 0

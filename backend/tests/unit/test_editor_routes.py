@@ -96,7 +96,7 @@ async def test_export_snapshot_cancel_and_private_download(client, editor_store)
     job = response.json()["id"]
     # The job carries the document it will render; no file on this machine does.
     stored = editor_store.jobs_by_id[job]
-    assert stored["request"] == {"document": doc, "preset": "reels"}
+    assert stored["request"] == {"document": doc, "preset": "reels", "draft_revision": 0}
     assert not directory.exists() or not list(directory.glob("*.json"))
     queued = editor.JobQueue.enqueue_job.await_args
     assert queued.args == ("export_editor", "task", "clip", "clip.mp4", job)

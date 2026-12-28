@@ -115,7 +115,7 @@ def test_shift_segment_moves_every_time_onto_the_source():
     shifted = shift_segment(
         {
             "start_time": "01:05", "end_time": "01:40", "hook_start_time": "01:10", "hook_end_time": None,
-            "source_ranges": [[0.0, 45.0]], "text": "x",
+            "source_ranges": [[0.0, 45.0]], "text": "x", "edge_seconds": [65.125, 100.875],
         },
         3600,
     )
@@ -124,6 +124,7 @@ def test_shift_segment_moves_every_time_onto_the_source():
     assert shifted["hook_start_time"] == "61:10"
     assert shifted["hook_end_time"] is None
     assert shifted["source_ranges"] == [[3600.0, 3645.0]]
+    assert shifted["edge_seconds"] == [3665.125, 3700.875]
     assert shifted["text"] == "x"
 
 
@@ -452,7 +453,7 @@ def test_stream_part_downloads_audio_for_the_range_without_the_plan_cap(monkeypa
     )
     assert calls == [{
         "audio": True, "ranges": [(3600.0, 10800.0)], "expected_duration": EIGHT_HOURS,
-        "max_duration": None, "task_id": "task1", "operation": "job",
+        "max_duration": None, "task_id": "task1", "operation": "job", "live": False,
     }]
 
 
@@ -672,7 +673,8 @@ async def test_worker_reads_the_part_from_the_task_and_keeps_whole_video_keys(st
     await service.process_task(task_id="task-1", url=YOUTUBE_URL, source_type="youtube")
 
     kwargs = service.video_service.process_video_complete.await_args.kwargs
-    source_key = TaskService._build_cache_key(YOUTUBE_URL, "youtube", "fast", None, stored)
+    media_key = TaskService._build_cache_key(YOUTUBE_URL, "youtube", "fast", None, stored)
+    source_key = TaskService._build_transcript_cache_key(media_key, service.config, "fast")
     assert service.cache_repo.get_cache.await_args_list[0].args[1] == source_key
     write = service.cache_repo.upsert_cache.await_args_list[0].kwargs
     if stored is None:
@@ -697,7 +699,8 @@ async def test_range_transcript_for_editing_comes_from_the_checkpoint(tmp_path):
     stitched = tmp_path / "clean.mp4"
     save_time_map(stitched, build_time_map([(3660.0, 3670.0)]))
     assert module.transcript_on_media(original, stitched)["words"][0]["start"] == 1000
-    assert await module.range_transcript(db, "task-1", {}) is None
+    whole = await module.range_transcript(db, "task-1", {})
+    assert whole["words"][0]["start"] == 61000
 
 
 # ---------------------------------------------------------------- clip edits on a part's task
@@ -728,17 +731,22 @@ def test_part_words_go_on_a_private_link_never_beside_the_shared_file(tmp_path):
     assert not link.parent.exists() and stitched.exists()
 
 
-async def test_clip_edit_on_a_whole_video_task_is_unchanged(tmp_path):
+async def test_clip_edit_recovers_its_own_words_after_another_transcription(tmp_path):
     service = TaskService.__new__(TaskService)
     service.config = SimpleNamespace(temp_dir=str(tmp_path))
     service.db = _checkpoint_db([{"text": "hi", "start": 1000, "end": 1500}])
     service._load_task_source_settings = AsyncMock(return_value={"output_format": "vertical"})
     source = tmp_path / "source.mp4"
     source.write_bytes(b"v")
-    assert await service._with_part_words("task", source) == source
-    service.db.execute.assert_not_awaited()
+    sidecar = source.with_suffix(".transcript_cache.json")
+    sidecar.write_text(json.dumps({"transcription_profile": {"language": "de"}, "words": [{"text": "hallo"}]}))
+    private = await service._with_part_words("task", source)
+    assert json.loads(private.with_suffix(".transcript_cache.json").read_text())["words"][0]["text"] == "hi"
+    assert json.loads(sidecar.read_text())["words"][0]["text"] == "hallo"
+    service._release_part_words(private)
+    assert not private.exists()
 
-    # A file that already has word timings keeps them, part or not.
+    # A file that already has word timings from the same profile keeps them.
     source.with_suffix(".transcript_cache.json").write_text(json.dumps({"words": [{"text": "x", "start": 0, "end": 1}]}))
     service._load_task_source_settings = AsyncMock(
         return_value={"source_range": SourceRange(3600, 4200.0).to_metadata()}
