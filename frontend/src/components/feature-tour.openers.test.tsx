@@ -244,6 +244,13 @@ describe("FeatureTourHost: a feature an admin gave this account", () => {
     expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
   });
 
+  it("does not open over something they are writing", async () => {
+    render(<><textarea aria-label="Note" defaultValue="Half a sent" /><Library /></>);
+    screen.getByLabelText("Note").focus();
+    await wait();
+    expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+  });
+
   it("lets them look at what it does, one thing at a time", async () => {
     render(<Library />);
     await screen.findByText(TITLE, undefined, { timeout: 2500 });

@@ -247,7 +247,7 @@ export function AppShell({ children, tour }: { children: React.ReactNode; /** Se
           pathname={pathname}
           navigate={navigate}
           canStart={tour !== undefined && TOUR_PAGES.includes(pathname) && !toursWait}
-          canGreet={!showMoveNotice}
+          canGreet={!showMoveNotice && !pathname.startsWith("/admin")}
           busy={tour?.busy}
           onWorkflow={tour?.onWorkflow}
           onEnd={tour?.onEnd}
