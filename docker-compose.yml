@@ -1,5 +1,7 @@
 # Settings shared by the API and every worker. Keep service-specific values on each service.
 x-backend-environment: &backend-environment
+  # Queue of a canary video worker (docs/render-worker.md); empty: every job goes to the normal queue.
+  CANARY_QUEUE: "${CANARY_QUEUE:-}"
   PYTHONPATH: "/app"
   PYTHONUNBUFFERED: "1"
   POSTHOG_PROJECT_TOKEN: "${POSTHOG_PROJECT_TOKEN:-}"
@@ -79,6 +81,9 @@ x-backend-environment: &backend-environment
   AI_EDIT_MODEL: "${AI_EDIT_MODEL:-claude-sonnet-5-5}"
   OLLAMA_BASE_URL: "${OLLAMA_BASE_URL:-}"
   OLLAMA_API_KEY: "${OLLAMA_API_KEY:-}"
+  BROLL_PROVIDER: "${BROLL_PROVIDER:-pexels}"
+  PEXELS_API_KEY: "${PEXELS_API_KEY:-}"
+  PIXABAY_API_KEY: "${PIXABAY_API_KEY:-}"
   TRANSCRIPTION_PROVIDER: "${TRANSCRIPTION_PROVIDER:-assemblyai}"
   TRANSCRIPTION_LANGUAGE: "${TRANSCRIPTION_LANGUAGE:-}"
   SONIOX_API_KEY: "${SONIOX_API_KEY:-}"
@@ -182,7 +187,7 @@ services:
       # Repository root, so the image can include CHANGELOG.md from outside frontend/.
       context: .
       dockerfile: frontend/Dockerfile
-      target: ${FRONTEND_BUILD_TARGET:-development}
+      target: ${FRONTEND_BUILD_TARGET:-runner}
       args:
         - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL:-http://localhost:8000}
         - NEXT_PUBLIC_APP_URL=${NEXT_PUBLIC_APP_URL:-http://localhost:3107}
@@ -217,7 +222,6 @@ services:
       - ./frontend/prisma:/app/prisma
       - ./CHANGELOG.md:/app/CHANGELOG.md:ro
     environment:
-      - NODE_ENV=${NODE_ENV:-development}
       - NEXT_TELEMETRY_DISABLED=1
       - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL:-http://localhost:8000}
       - BACKEND_INTERNAL_URL=http://backend:8000
@@ -438,6 +442,8 @@ services:
       QUEUE_DELAY_ALERT_SECONDS: "${QUEUE_DELAY_ALERT_SECONDS:-600}"
       QUEUE_DELAY_ALERT_INTERVAL_SECONDS: "${QUEUE_DELAY_ALERT_INTERVAL_SECONDS:-900}"
       EMBED_CRON_WORKER: "${EMBED_CRON_WORKER:-1}"
+      # The queue this video worker reads; set it only on a canary worker.
+      VIDEO_QUEUE_NAME: "${VIDEO_QUEUE_NAME:-}"
     restart: unless-stopped
     extra_hosts:
       - "host.docker.internal:host-gateway"

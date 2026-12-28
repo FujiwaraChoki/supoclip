@@ -246,7 +246,11 @@ Current code and defaults emphasize a `fast` mode. If you expose additional mode
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `PEXELS_API_KEY` | unset | Enables AI B-roll sourcing from Pexels |
+| `BROLL_PROVIDER` | `pexels` | Stock video source for generation and editor search. Set to `pixabay` on self-hosted installations. Use the same value on the API and workers. |
+| `PEXELS_API_KEY` | unset | Enables B-roll when Pexels is selected |
+| `PIXABAY_API_KEY` | unset | [Pixabay key](https://pixabay.com/api/docs/) for `BROLL_PROVIDER=pixabay`. Searches and lookups are cached in Redis for 24 hours. Follow Pixabay’s limits on automated queries and bulk downloads. |
+
+When upgrading Docker Compose, check `PEXELS_API_KEY` in the root `.env`. Compose now passes it to the API and workers. A nonempty environment key overrides the key in Admin unless you select **Prefer saved**. Remove stale keys before recreating the services.
 
 Fonts and transitions are configured by mounted files rather than environment variables:
 
@@ -350,7 +354,7 @@ These determine whether the app behaves like an open self-hosted product or a mo
 | Variable | Default | Purpose |
 |---|---|---|
 | `SELF_HOST` | `true` | When `true`, monetization is disabled |
-| `BACKEND_AUTH_SECRET` | unset in practice | Shared secret for trusted frontend-to-backend requests in hosted mode |
+| `BACKEND_AUTH_SECRET` | unset in practice | Shared secret for trusted frontend-to-backend requests in hosted mode. Also needed to sign in to the [desktop app](../desktop/README.md), self-hosted too |
 | `AUTH_SIGNATURE_TTL_SECONDS` | `300` | Lifetime of backend request signatures |
 | `PRO_PLAN_MINUTE_LIMIT` | `600` | Hosted-mode Pro allowance, in minutes of source video per month (`0` = unlimited) |
 | `SCALE_PLAN_MINUTE_LIMIT` | `1500` | Hosted-mode Creator (`scale`) allowance, in minutes of source video per month |
@@ -730,17 +734,9 @@ docker-compose down
 docker-compose up -d
 ```
 
-## Recommended Minimal `.env`
+## Self-hosted configuration
 
-For basic self-hosted use:
-
-```env
-ASSEMBLY_AI_API_KEY=your_key
-LLM=google-gla:gemini-3-flash-preview
-GOOGLE_API_KEY=your_key
-BETTER_AUTH_SECRET=replace_me
-SELF_HOST=true
-```
+Start with [the complete template and setup instructions](setup.md#2-create-a-local-environment-file). Keep `SELF_HOST=true`, configure both authentication secrets and the settings encryption key, then choose your transcription provider and model. The template keeps `FRONTEND_PORT`, `NEXT_PUBLIC_APP_URL` and `BETTER_AUTH_URL` aligned.
 
 To enable DataFast on a deployed frontend, add:
 

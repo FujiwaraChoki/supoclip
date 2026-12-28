@@ -16,6 +16,7 @@ import { DynamicEditsSection } from "@/components/landing/dynamic-edits-section"
 import { EditorSection } from "@/components/landing/editor-section";
 import { FeatureBento } from "@/components/landing/feature-bento";
 import { HeroStage, SourceStickers } from "@/components/landing/hero-stage";
+import { DesktopSection } from "@/components/landing/desktop-section";
 import { LiveClippingSection } from "@/components/landing/live-clipping-section";
 import { ProductFilm } from "@/components/landing/product-film";
 import { PublishSection } from "@/components/landing/publish-section";
@@ -468,6 +469,8 @@ export default function LandingPage() {
       <LiveClippingSection />
 
       <PublishSection />
+
+      <DesktopSection />
 
       {/* ─── PRICING ─── */}
       <section id="pricing" className="scroll-mt-24 py-24 md:py-32">

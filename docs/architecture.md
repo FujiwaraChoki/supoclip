@@ -90,6 +90,18 @@ Technology:
 - ARQ
 - Redis
 
+### Desktop app and MCP server
+
+Location:
+
+- `desktop/`
+- `mcp/`
+
+Both are thin clients of the REST API and hold no business logic. The [desktop app](../desktop/README.md) is written in Rust. It talks
+to the backend directly and sends large files straight to the bucket when there is one. It signs in as its own OAuth client:
+`api/routes/desktop_oauth.py` answers the app, the web app's `/oauth/consent` page asks the person, and
+`services/desktop_session_service.py` keeps the sessions.
+
 ### PostgreSQL
 
 Primary responsibilities:
@@ -117,6 +129,8 @@ Current top-level layout:
 
 - `backend/`
 - `frontend/`
+- `desktop/`
+- `mcp/`
 - `docker-compose.yml`
 - `init.sql`
 - `.env.example`
@@ -197,7 +211,7 @@ Important backend modules:
 - `caption_templates.py`
   - Available subtitle template definitions
 - `broll.py`
-  - Optional Pexels integration
+  - Optional stock footage from Pexels or, on self-hosted installations, Pixabay
 - `font_registry.py`
   - Font discovery and registration
 - `observability.py`
@@ -386,6 +400,11 @@ Stores reusable processing artifacts to avoid repeating expensive work when poss
 - `session`
 - `account`
 - `verification`
+
+### `desktop_sessions`
+
+One row for each computer signed in to the desktop app: its kind (Mac, Windows or Linux), hashes of its tokens and when they expire.
+Pending requests and codes are in Redis, shared with the [MCP server's OAuth](./mcp-oauth.md).
 
 ### Billing support
 

@@ -260,7 +260,7 @@ class BillingService:
             result = await self.db.execute(
                 text(
                     """
-                    SELECT COUNT(*) AS total, COALESCE(SUM(minutes), 0) AS minutes
+                    SELECT COUNT(*) AS total, COALESCE(SUM(minutes - credited_minutes), 0) AS minutes
                     FROM minute_usage_events
                     WHERE team_id = :team_id
                       AND created_at >= :period_start
@@ -278,7 +278,7 @@ class BillingService:
             result = await self.db.execute(
                 text(
                     """
-                    SELECT COUNT(*) AS total, COALESCE(SUM(minutes), 0) AS minutes
+                    SELECT COUNT(*) AS total, COALESCE(SUM(minutes - credited_minutes), 0) AS minutes
                     FROM minute_usage_events
                     WHERE user_id = :user_id
                       AND team_id IS NULL
@@ -338,7 +338,7 @@ class BillingService:
         result = await self.db.execute(
             text(
                 """
-                SELECT COUNT(*) AS total, COALESCE(SUM(minutes), 0) AS minutes
+                SELECT COUNT(*) AS total, COALESCE(SUM(minutes - credited_minutes), 0) AS minutes
                 FROM minute_usage_events
                 WHERE team_id = :team_id
                   AND user_id = :user_id
@@ -387,7 +387,7 @@ class BillingService:
             await self.db.execute(
                 text(
                     f"""
-                    SELECT user_id, COALESCE(SUM(minutes), 0) AS minutes
+                    SELECT user_id, COALESCE(SUM(minutes - credited_minutes), 0) AS minutes
                     FROM minute_usage_events
                     WHERE team_id = :team_id
                       AND created_at >= :period_start

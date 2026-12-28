@@ -194,15 +194,20 @@
     "closing": "Explore our <openSource>open-source video clipper guide</openSource> or read the <comparison>SupoClip vs OpusClip comparison</comparison>."
   },
   "supoclip-vs-opusclip": {
-    "title": "SupoClip vs OpusClip: A Sourced Comparison",
-    "description": "SupoClip vs OpusClip compared on deployment, pricing model, watermarks, model choice, and workflow, with a source linked for every claim.",
+    "title": "How to Compare SupoClip and OpusClip on One Interview",
+    "description": "Compare SupoClip and OpusClip pricing, watermarks and workflows. Use one interview to check clip boundaries, captions and editing time.",
     "eyebrow": "OpusClip Comparison",
     "category": "Comparison",
     "readingTime": "7 min read",
-    "summary": "A side-by-side of what each product documents, where the two differ, and which one fits your workflow.",
+    "summary": "Inspect two SupoClip exports and use the same recording to test both tools.",
     "breadcrumb": "SupoClip vs OpusClip",
     "notCovered": "Not covered by the sources below",
+    "interview": {
+      "scope": "These two examples are edited SupoClip exports from one 11-minute, 41-second interview. We have no OpusClip results for this source. The examples show what to check in your own test.",
+      "method": "Open the original recording below and use the full interview in both tools with matching language, framing and length settings. Save the automatic cuts before editing. At 00:22 and 08:04, check whether the opening makes sense on its own. Record the words and cuts you change, hands-on minutes, processing time and number of approved clips for each tool."
+    },
     "toc": {
+      "same-interview": "How to compare the same interview",
       "verdict": "Short answer",
       "comparison": "Side by side",
       "pricing": "Pricing model",
@@ -223,19 +228,19 @@
       },
       "2": {
         "question": "Does hosted SupoClip have a free plan?",
-        "answer": "No. The hosted app requires a Pro or Creator subscription to process videos. For noncommercial use, and for individual creators posting to their own channels, the free route is self-hosting, where there are no plan limits; you pay only for your own infrastructure and any AI providers you configure."
+        "answer": "Your first hosted clip is free without a card. Continued use requires a subscription. Team includes three seats and 60 pooled hours for $69 per month."
       },
       "3": {
         "question": "Which one is faster or makes better clips?",
         "answer": "We haven't published a controlled test of speed or clip quality, so we don't make that claim. Results depend on your videos and settings; the fair-test steps on this page show how to compare them on your own content."
       }
     },
-    "intro": "OpusClip helped define AI clipping: upload a long video, get short vertical clips back. SupoClip does the same job as an open-source project you can use hosted or run yourself. This comparison sticks to what each product documents. SupoClip claims link to our source code. OpusClip claims link to OpusClip's own help center. Where a source doesn't cover something, the table says so rather than guessing.",
+    "intro": "A pricing table can tell you what an hour of footage costs. To find out how much work a finished Short takes, try both tools with the same recording and the same editorial brief.",
     "introNote": "This page doesn't rate clip quality, caption accuracy, or processing speed. To compare those, see <test>how to run your own test</test>.",
     "verdict": {
       "heading": "The short answer",
       "supoclip": "<strong>Choose SupoClip</strong> if you want to self-host, inspect or modify the code, pick your own AI models (including fully local ones), or export without a watermark.",
-      "opusclip": "<strong>Choose OpusClip</strong> if you want a managed product you never have to deploy, and want to start on a free plan."
+      "opusclip": "<strong>Choose OpusClip</strong> if you want a recurring free allowance and can accept watermarks on free exports."
     },
     "comparison": {
       "heading": "Side by side",
@@ -255,7 +260,7 @@
       },
       "pricing": {
         "label": "Pricing model",
-        "supoclip": "Hosted: monthly plans with a fixed number of videos. Self-hosted: no plan limits.",
+        "supoclip": "Hosted plans count source minutes. Self-hosting has no plan cap.",
         "opusclip": "Plans with credits for processing minutes, plus a free plan (<plans>help center</plans>)"
       },
       "watermark": {
@@ -279,7 +284,7 @@
     "pricing": {
       "heading": "Pricing model: credits vs. plans vs. your own infrastructure",
       "p1": "OpusClip's <plans>plans and credits article</plans> describes paid plans that use credits for processing minutes, plus a free plan. Its <watermark>watermark article</watermark> says free-plan exports can carry an OpusClip watermark. Plan prices and credit amounts change, so check OpusClip's current pricing page instead of relying on numbers copied into a blog post.",
-      "p2": "SupoClip offers two routes. The hosted app has <pro>{proName}</pro> at ${proPrice}/month for {proLimit} hours of video in 720p and <scale>{scaleName}</scale> at ${scalePrice}/month for {scaleLimit} hours in 1080p, with yearly billing at two months free. There is no free hosted plan; processing requires a subscription. The self-hosted route is free software with no plan limits. You pay for the server and any AI APIs you configure, and the <guide>self-hosting guide</guide> shows a fully local setup with no per-request AI fees."
+      "p2": "SupoClip offers two routes. The hosted app has <pro>{proName}</pro> at ${proPrice}/month for {proLimit} hours of video in 720p and <scale>{scaleName}</scale> at ${scalePrice}/month for {scaleLimit} hours in 1080p, with yearly billing at two months free. Your first hosted clip is free without a card. Continued use requires a subscription. Team includes three seats and 60 pooled hours for $69 per month. The self-hosted route is free software with no plan limits. You pay for the server and any AI APIs you configure, and the <guide>self-hosting guide</guide> shows a fully local setup with no per-request AI fees."
     },
     "chooseSupoclip": {
       "heading": "When SupoClip is the better fit",
@@ -389,7 +394,7 @@
     "requirements": {
       "heading": "Requirements",
       "li1": "<strong>Docker</strong> with Compose v2 (<code>docker compose</code>) or the standalone <code>docker-compose</code>, plus Git.",
-      "li2": "<strong>A transcription source</strong>, set with <code>TRANSCRIPTION_PROVIDER</code>: <code>assemblyai</code> (default, needs <code>ASSEMBLY_AI_API_KEY</code>), <code>whisper</code> (local, no key), or <code>youtube_captions</code> (YouTube links only).",
+      "li2": "<strong>A transcription source</strong>, set with <code>TRANSCRIPTION_PROVIDER</code>: <code>assemblyai</code> (default, needs <code>ASSEMBLY_AI_API_KEY</code>), <code>soniox</code> (<code>SONIOX_API_KEY</code>), <code>whisper</code> (local, no key), or <code>youtube_captions</code> (YouTube links only).",
       "li3": "<strong>An LLM for clip selection</strong>, set with <code>LLM=provider:model</code>: OpenAI, Google, Anthropic, OpenRouter (each needs its API key), or a local <code>ollama:</code> model.",
       "li4": "<strong>Optional:</strong> <code>PEXELS_API_KEY</code> for B-roll overlays.",
       "note": "The first image build downloads Python and Node dependencies. The <quickstart>quick start</quickstart> estimates 5–10 minutes; it varies with your connection and CPU."
@@ -431,7 +436,7 @@
     "production": {
       "heading": "Production checklist",
       "intro": "The Compose file is tuned for getting started. Before putting it on a public domain:",
-      "li1": "<strong>Build the production frontend.</strong> Compose defaults to the hot-reloading <code>development</code> target and mounts <code>frontend/src</code> into the container. Set <code>FRONTEND_BUILD_TARGET=runner</code> and <code>NODE_ENV=production</code> in <code>.env</code>, then drop the source mounts with the override below.",
+      "li1": "<strong>Build the production frontend.</strong> Compose builds the <code>runner</code> image by default. Remove the source mounts with the override below. Use <code>FRONTEND_BUILD_TARGET=development</code> only for hot reload.",
       "li2": "<strong>Terminate HTTPS at a reverse proxy</strong> (Caddy, nginx, Traefik) in front of the frontend port.",
       "li3": "<strong>Expose the backend for uploads.</strong> With <code>BACKEND_AUTH_SECRET</code> set, browsers upload video files directly to <code>NEXT_PUBLIC_API_URL</code>. Point that at a public HTTPS backend URL, and add your frontend origin to <code>CORS_ORIGINS</code>.",
       "li4": "<strong>Set your public origin everywhere:</strong> <code>NEXT_PUBLIC_APP_URL</code>, <code>BETTER_AUTH_URL</code>, and <code>CORS_ORIGINS</code>. <code>NEXT_PUBLIC_*</code> values are baked in at build time, so rebuild the frontend after changing them.",
@@ -448,10 +453,8 @@
     },
     "upgrade": {
       "heading": "Upgrades and backups",
-      "intro": "<code>init.sql</code> creates the schema only when the Postgres volume is first initialized. After that, nothing updates the schema automatically. If a new version adds files under <code>frontend/prisma/migrations</code> or <code>backend/migrations</code>, apply them yourself before you restart the app. New code running against the old schema fails on missing columns and tables. Back up first, and stop the app services so they don't pick up new code early. The development frontend hot-reloads mounted source.",
-      "apply": "Read each listed file, then apply it in a single transaction. Apply Prisma migrations in timestamp order and backend migrations in number order:",
-      "prisma": "A database created by <code>init.sql</code> has no Prisma migration history. Don't run <code>prisma migrate deploy</code> against it: Prisma would replay every migration from the first one and fail on tables that already exist. If you want Prisma to manage migrations from now on, first baseline it with",
-      "prismaAfter": ", but only for migrations whose changes are already in your schema. Prisma permanently skips any migration you mark as applied, even if its changes are missing.",
+      "intro": "Let active jobs finish, then run this from your SupoClip folder. The app goes offline while the updater backs up PostgreSQL, pulls the latest code, rebuilds and applies database changes. It keeps your <code>.env</code> and waits for services to become healthy.",
+      "details": "Preview incoming commits with <code>./update.sh --check</code>. Database backups are in <code>.supoclip-backups/</code>. If your clone predates the script or an update fails, follow the <guide>update and recovery guide</guide>.",
       "volumes": "Back up the <code>clips</code> and <code>uploads</code> volumes too if you need to keep rendered videos. Never run <code>docker compose down -v</code> on an instance you care about: it deletes every volume, including the database.",
       "customize": "Want to customize the output? Drop <code>.ttf</code> fonts into <code>backend/fonts/</code> and <code>.mp4</code> transitions into <code>backend/transitions/</code>. They appear in the app automatically. For automation, create an API key in Settings and use the <api>REST API</api> or the bundled MCP server."
     }

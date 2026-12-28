@@ -179,6 +179,24 @@
     "changelog": {
       "label": "Novedades"
     },
+    "blog_manage_short_form_content_for_five_clients": {
+      "eyebrow": "Agency workflow",
+      "title": "Manage short-form content for five clients",
+      "label": "Manage five clients",
+      "description": "Budget source minutes and organize a weekly review and delivery calendar for five shows."
+    },
+    "blog_automate_weekly_podcast_workflow": {
+      "eyebrow": "Automation workflow",
+      "title": "Automate a weekly podcast workflow",
+      "label": "Automate podcast workflow",
+      "description": "Queue highlights through the API or an assistant and review clips before scheduling."
+    },
+    "blog_how_much_time_does_ai_clipping_actually_save": {
+      "eyebrow": "Time breakdown",
+      "title": "How much time does AI clipping actually save?",
+      "label": "AI clipping time saved",
+      "description": "Separate unattended processing time from active editing minutes with a timed interview test and stage-by-stage breakdown."
+    },
     "blog_podcast_to_shorts": {
       "eyebrow": "Clips de pódcast",
       "title": "Convierte un videopódcast en Shorts y Reels",
@@ -229,15 +247,18 @@
     },
     "blog_open_source_video_clippers": {
       "eyebrow": "Open-source comparison",
-      "title": "Compare SupoClip, Clips AI, and Auto-Editor",
-      "label": "Open-source video clippers",
-      "description": "Choose an app, Python library, or command-line tool for the editing job you need."
+      "title": "Open-source OpusClip alternatives",
+      "label": "Open-source alternatives",
+      "description": "SupoClip, AutoClip, OpenShorts and others: setup, offline use and licenses."
     },
     "faq": {
       "label": "Preguntas frecuentes"
     },
     "examples": {
       "label": "Clips de ejemplo"
+    },
+    "downloads": {
+      "label": "App de escritorio"
     }
   },
   "nav": {
@@ -818,5 +839,13 @@
       "title": "Tu primer clip es gratis. Pega un video.",
       "selfHost": "O autoalójalo gratis"
     }
+  },
+  "desktop": {
+    "badge": "Alfa",
+    "title": "También como app en tu ordenador",
+    "body": "Pega un enlace o arrastra un video. Cuando tus clips estén listos, guárdalos todos o arrastra uno directamente a otra app.",
+    "cta": "Descargar la app",
+    "systems": "Para Mac, Windows y Linux",
+    "pictureAlt": "La app de escritorio de SupoClip con seis clips terminados y uno seleccionado"
   }
 }

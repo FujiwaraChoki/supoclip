@@ -180,6 +180,7 @@ async def test_feature_flags_route_evaluates_for_the_caller(client, db_session, 
         "platform": "web",
         "flags": {
             # Seeded on for web: the agent home is still limited to Creator plans in code.
+            "canary_worker": False,
             "creator_agent": True,
             "dynamic_edits": False,
             "instagram_publishing": False,
@@ -197,6 +198,7 @@ async def test_feature_flags_route_evaluates_for_the_caller(client, db_session, 
     assert ios == {
         "platform": "ios",
         "flags": {
+            "canary_worker": False,
             "creator_agent": False,
             "dynamic_edits": False,
             "instagram_publishing": False,

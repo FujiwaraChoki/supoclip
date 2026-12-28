@@ -76,7 +76,7 @@
   "captions": "Captions",
   "noCaptions": "No captions",
   "broll": "B-roll",
-  "brollHint": "Adds stock footage from Pexels where the speaker names something you can show",
+  "brollHint": "Adds stock footage from {provider} where the speaker names something you can show",
   "cleanup": "Cleanup",
   "composerSettings": {
     "chip": "Settings",

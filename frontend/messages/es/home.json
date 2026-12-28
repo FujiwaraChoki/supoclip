@@ -76,7 +76,7 @@
   "captions": "Subtítulos",
   "noCaptions": "Sin subtítulos",
   "broll": "B-roll",
-  "brollHint": "Añade metraje de archivo de Pexels cuando se menciona algo que se puede mostrar",
+  "brollHint": "Añade metraje de archivo de {provider} cuando se menciona algo que se puede mostrar",
   "cleanup": "Limpieza",
   "composerSettings": {
     "chip": "Ajustes",

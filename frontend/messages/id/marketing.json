@@ -179,6 +179,24 @@
     "changelog": {
       "label": "Catatan perubahan"
     },
+    "blog_manage_short_form_content_for_five_clients": {
+      "eyebrow": "Agency workflow",
+      "title": "Manage short-form content for five clients",
+      "label": "Manage five clients",
+      "description": "Budget source minutes and organize a weekly review and delivery calendar for five shows."
+    },
+    "blog_automate_weekly_podcast_workflow": {
+      "eyebrow": "Automation workflow",
+      "title": "Automate a weekly podcast workflow",
+      "label": "Automate podcast workflow",
+      "description": "Queue highlights through the API or an assistant and review clips before scheduling."
+    },
+    "blog_how_much_time_does_ai_clipping_actually_save": {
+      "eyebrow": "Time breakdown",
+      "title": "How much time does AI clipping actually save?",
+      "label": "AI clipping time saved",
+      "description": "Separate unattended processing time from active editing minutes with a timed interview test and stage-by-stage breakdown."
+    },
     "blog_podcast_to_shorts": {
       "eyebrow": "Klip podcast",
       "title": "Ubah video podcast menjadi Shorts dan Reels",
@@ -229,15 +247,18 @@
     },
     "blog_open_source_video_clippers": {
       "eyebrow": "Open-source comparison",
-      "title": "Compare SupoClip, Clips AI, and Auto-Editor",
-      "label": "Open-source video clippers",
-      "description": "Choose an app, Python library, or command-line tool for the editing job you need."
+      "title": "Open-source OpusClip alternatives",
+      "label": "Open-source alternatives",
+      "description": "SupoClip, AutoClip, OpenShorts and others: setup, offline use and licenses."
     },
     "faq": {
       "label": "FAQ"
     },
     "examples": {
       "label": "Contoh klip"
+    },
+    "downloads": {
+      "label": "Aplikasi desktop"
     }
   },
   "nav": {
@@ -818,5 +839,13 @@
       "title": "Klip pertama Anda gratis. Tempel satu video.",
       "selfHost": "Atau host sendiri gratis"
     }
+  },
+  "desktop": {
+    "badge": "Alfa",
+    "title": "Tersedia juga sebagai aplikasi di komputer",
+    "body": "Tempel tautan atau seret video ke jendela. Setelah klip siap, simpan semuanya atau seret satu klip langsung ke aplikasi lain.",
+    "cta": "Unduh aplikasi",
+    "systems": "Untuk Mac, Windows, dan Linux",
+    "pictureAlt": "Aplikasi desktop SupoClip dengan enam klip jadi dan satu klip terpilih"
   }
 }

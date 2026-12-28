@@ -24,6 +24,7 @@ This repository contains the web app, processing backend, and MCP client:
 - `backend/`: FastAPI + async worker code (`src/api`, `src/services`, `src/repositories`, `src/workers`).
 - `frontend/`: main Next.js app (`src/app`, `src/components`, `src/lib`, `prisma/`).
 - `mcp/`: Python MCP server that connects to the REST API.
+- `desktop/`: native desktop app in Rust (hayai) that connects to the REST API; see `desktop/README.md`.
 - `backend/src/media/`: transcription, captions, timeline, reframing, and ffmpeg helpers.
 
 Infra and bootstrap files live at the root: `docker-compose.yml`, `init.sql`, `.env.example`, and `start.sh`.
@@ -92,4 +93,4 @@ Every PR that changes something a person can see or do must show it working in t
 - Preserve the committed dependency lockfiles and patched base-image versions when deploying. Run the `Image security` checks against freshly built final images; do not bypass a failing critical-vulnerability check with a server-only tag or an unpinned package install.
 - For hosted frontend/API releases, follow [the serving rollout](deploy/serving/README.md) to stage an isolated candidate, switch nginx after readiness, and drain the previous release.
 - Before a production restart, check that no SupoClip tasks are queued or processing and the worker has no ongoing jobs; let active clips finish first.
-- Required runtime keys include `ASSEMBLY_AI_API_KEY` and either one hosted LLM provider key (`OPENAI_API_KEY`, `GOOGLE_API_KEY`, `ANTHROPIC_API_KEY`, or `OPENROUTER_API_KEY`) or an Ollama model configuration (`LLM=ollama:*`, optional `OLLAMA_BASE_URL`).
+- Set `BACKEND_AUTH_SECRET` and `BETTER_AUTH_SECRET`. For transcription use AssemblyAI (`ASSEMBLY_AI_API_KEY`), Soniox (`SONIOX_API_KEY`), local Whisper, or YouTube captions. For clip selection use either one hosted LLM provider key (`OPENAI_API_KEY`, `GOOGLE_API_KEY`, `ANTHROPIC_API_KEY`, or `OPENROUTER_API_KEY`) or an Ollama model configuration (`LLM=ollama:*`, optional `OLLAMA_BASE_URL`).

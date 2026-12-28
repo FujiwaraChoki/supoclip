@@ -1,0 +1,59 @@
+{
+  "meta": {
+    "title": "SupoClip für Mac, Windows und Linux herunterladen",
+    "description": "Lade die SupoClip-Desktop-App für Mac, Windows oder Linux herunter. Link einfügen oder Video hineinziehen, dann Clips speichern oder in eine andere App ziehen."
+  },
+  "badge": "Alpha {version}",
+  "title": "SupoClip auf deinem Computer",
+  "body": "Füge einen Link ein oder zieh ein Video ins Fenster. Spiel deine Clips ab, speichere alle auf einmal oder zieh einen direkt in eine andere App.",
+  "signUp": "Kostenlos testen",
+  "downloadFor": "Für {system} herunterladen",
+  "download": "Herunterladen",
+  "onComputer": "Öffne diese Seite auf deinem Computer, um die App herunterzuladen, oder wähle unten eine Datei.",
+  "filesTitle": "Alle Downloads",
+  "pictureAlt": "Die SupoClip-Desktop-App mit sechs fertigen Clips, einer davon ausgewählt",
+  "systems": {
+    "mac": {
+      "name": "Mac",
+      "needs": "macOS 14 oder neuer, Apple-Chip und Intel"
+    },
+    "windows": {
+      "name": "Windows",
+      "needs": "Windows 10 oder neuer, 64 Bit"
+    },
+    "linux": {
+      "name": "Linux",
+      "needs": "64 Bit mit Intel oder AMD, ab Ubuntu 22.04 oder vergleichbar"
+    }
+  },
+  "phone": {
+    "body": "Erstelle und prüfe Clips auf dem Handy.",
+    "cta": "Im App Store laden"
+  },
+  "firstStart": {
+    "title": "Beim ersten Öffnen",
+    "body": "Windows kennt die Alpha noch nicht und warnt dich einmal.",
+    "mac": {
+      "1": "Öffne die Datei und zieh SupoClip in den Ordner „Programme“.",
+      "2": "Öffne SupoClip und bestätige mit „Öffnen“.",
+      "3": "Klick auf „Sign in“. Der Rest passiert im Browser."
+    },
+    "windows": {
+      "1": "Öffne die Datei.",
+      "2": "Wenn Windows eine blaue Warnung zeigt, wähle „Weitere Informationen“.",
+      "3": "Wähle „Trotzdem ausführen“. Du musst nichts installieren."
+    },
+    "linux": {
+      "1": "Öffne ein Terminal im Ordner mit dem Download.",
+      "2": "Führe das aus:",
+      "3": "Starte SupoClip über deine Apps."
+    }
+  },
+  "alpha": {
+    "title": "Gut zu wissen",
+    "web": "Clip Studio, Veröffentlichen und der Kalender öffnen sich im Browser.",
+    "updates": "Die App aktualisiert sich selbst. Starte sie neu, wenn eine neue Version bereit ist.",
+    "server": "Sie funktioniert mit deinem Konto hier oder mit deinem eigenen SupoClip-Server. Du meldest dich über den Browser an.",
+    "source": "Den Quellcode der App findest du <link>auf GitHub</link>."
+  }
+}

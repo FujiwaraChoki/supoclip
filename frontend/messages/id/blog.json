@@ -202,7 +202,12 @@
     "summary": "Perbandingan berdampingan tentang apa yang didokumentasikan tiap produk, di mana keduanya berbeda, dan mana yang cocok dengan alur kerjamu.",
     "breadcrumb": "SupoClip vs OpusClip",
     "notCovered": "Tidak dibahas oleh sumber di bawah",
+    "interview": {
+      "scope": "Kedua contoh ini hasil suntingan SupoClip dari wawancara berdurasi 11 menit 41 detik. Kami belum memiliki hasil OpusClip untuk rekaman ini.",
+      "method": "Buka rekaman asli dan gunakan wawancara lengkap di kedua alat dengan bahasa, bingkai, dan durasi yang sama. Simpan potongan otomatis. Apakah bagian pada 00:22 dan 08:04 bisa dipahami tanpa konteks tambahan? Catat koreksi teks dan potongan, waktu penyuntingan dan pemrosesan, serta jumlah klip yang disetujui."
+    },
     "toc": {
+      "same-interview": "Cara membandingkan wawancara yang sama",
       "verdict": "Jawaban singkat",
       "comparison": "Berdampingan",
       "pricing": "Model harga",
@@ -223,7 +228,7 @@
       },
       "2": {
         "question": "Apakah SupoClip yang di-host punya paket gratis?",
-        "answer": "Tidak. Aplikasi yang di-host membutuhkan langganan Pro atau Creator untuk memproses video. Jalur gratisnya adalah host sendiri kode open source, yang tidak punya batas paket; kamu hanya membayar infrastruktur sendiri dan penyedia AI yang kamu konfigurasi."
+        "answer": "Klip pertama gratis tanpa kartu kredit. Untuk melanjutkan, kamu perlu berlangganan. Paket Team mencakup tiga pengguna dan 60 jam bersama seharga US$69 per bulan."
       },
       "3": {
         "question": "Yang mana lebih cepat atau membuat clip yang lebih baik?",
@@ -255,7 +260,7 @@
       },
       "pricing": {
         "label": "Model harga",
-        "supoclip": "Yang di-host: paket bulanan dengan jumlah video tetap. Yang di-host sendiri: tanpa batas paket.",
+        "supoclip": "Paket hosting menghitung menit video sumber. Hosting mandiri tidak memiliki batas paket.",
         "opusclip": "Paket dengan kredit untuk menit pemrosesan, plus paket gratis (<plans>pusat bantuan</plans>)"
       },
       "watermark": {
@@ -279,7 +284,7 @@
     "pricing": {
       "heading": "Model harga: kredit vs. paket vs. infrastrukturmu sendiri",
       "p1": "Artikel <plans>paket dan kredit</plans> OpusClip menjelaskan paket berbayar yang memakai kredit untuk menit pemrosesan, plus paket gratis. Artikel <watermark>watermark</watermark>-nya mengatakan ekspor paket gratis bisa membawa watermark OpusClip. Harga paket dan jumlah kredit berubah, jadi cek halaman harga OpusClip yang terkini alih-alih mengandalkan angka yang disalin ke postingan blog.",
-      "p2": "SupoClip menawarkan dua jalur. Aplikasi yang di-host punya <pro>{proName}</pro> seharga ${proPrice}/bulan untuk {proLimit} jam video dalam 720p dan <scale>{scaleName}</scale> seharga ${scalePrice}/bulan untuk {scaleLimit} jam dalam 1080p, dengan tagihan tahunan setara dua bulan gratis. Tidak ada paket yang di-host secara gratis; pemrosesan membutuhkan langganan. Jalur host sendiri adalah perangkat lunak gratis tanpa batas paket. Kamu membayar server dan API AI apa pun yang kamu konfigurasi, dan <guide>panduan host sendiri</guide> menunjukkan penyiapan yang sepenuhnya lokal tanpa biaya AI per permintaan."
+      "p2": "SupoClip menawarkan dua jalur. Aplikasi yang di-host punya <pro>{proName}</pro> seharga ${proPrice}/bulan untuk {proLimit} jam video dalam 720p dan <scale>{scaleName}</scale> seharga ${scalePrice}/bulan untuk {scaleLimit} jam dalam 1080p, dengan tagihan tahunan setara dua bulan gratis. Klip pertama gratis tanpa kartu kredit. Untuk melanjutkan, kamu perlu berlangganan. Paket Team mencakup tiga pengguna dan 60 jam bersama seharga US$69 per bulan. Jalur host sendiri adalah perangkat lunak gratis tanpa batas paket. Kamu membayar server dan API AI apa pun yang kamu konfigurasi, dan <guide>panduan host sendiri</guide> menunjukkan penyiapan yang sepenuhnya lokal tanpa biaya AI per permintaan."
     },
     "chooseSupoclip": {
       "heading": "Kapan SupoClip lebih cocok",
@@ -389,7 +394,7 @@
     "requirements": {
       "heading": "Kebutuhan",
       "li1": "<strong>Docker</strong> dengan Compose v2 (<code>docker compose</code>) atau <code>docker-compose</code> yang berdiri sendiri, plus Git.",
-      "li2": "<strong>Sumber transkripsi</strong>, diatur dengan <code>TRANSCRIPTION_PROVIDER</code>: <code>assemblyai</code> (default, butuh <code>ASSEMBLY_AI_API_KEY</code>), <code>whisper</code> (lokal, tanpa kunci), atau <code>youtube_captions</code> (hanya tautan YouTube).",
+      "li2": "<strong>Sumber transkripsi</strong>, diatur dengan <code>TRANSCRIPTION_PROVIDER</code>: <code>assemblyai</code> (default, butuh <code>ASSEMBLY_AI_API_KEY</code>), <code>soniox</code> (<code>SONIOX_API_KEY</code>), <code>whisper</code> (lokal, tanpa kunci), atau <code>youtube_captions</code> (hanya tautan YouTube).",
       "li3": "<strong>LLM untuk pemilihan clip</strong>, diatur dengan <code>LLM=provider:model</code>: OpenAI, Google, Anthropic, OpenRouter (masing-masing butuh kunci API-nya), atau model <code>ollama:</code> lokal.",
       "li4": "<strong>Opsional:</strong> <code>PEXELS_API_KEY</code> untuk overlay B-roll.",
       "note": "Build image pertama mengunduh dependensi Python dan Node. <quickstart>Mulai cepat</quickstart> memperkirakan 5–10 menit; itu bervariasi menurut koneksi dan CPU-mu."
@@ -431,7 +436,7 @@
     "production": {
       "heading": "Daftar periksa produksi",
       "intro": "File Compose disetel untuk mulai. Sebelum menaruhnya di domain publik:",
-      "li1": "<strong>Build frontend produksi.</strong> Compose secara default memakai target <code>development</code> yang hot-reload dan memasang <code>frontend/src</code> ke dalam kontainer. Atur <code>FRONTEND_BUILD_TARGET=runner</code> dan <code>NODE_ENV=production</code> di <code>.env</code>, lalu buang pemasangan sumber dengan override di bawah.",
+      "li1": "<strong>Build frontend produksi.</strong> Compose secara default membangun image <code>runner</code>. Hapus mount kode sumber dengan konfigurasi di bawah. Gunakan <code>FRONTEND_BUILD_TARGET=development</code> hanya untuk hot reload.",
       "li2": "<strong>Akhiri HTTPS di reverse proxy</strong> (Caddy, nginx, Traefik) di depan port frontend.",
       "li3": "<strong>Buka backend untuk unggahan.</strong> Dengan <code>BACKEND_AUTH_SECRET</code> yang diatur, browser mengunggah file video langsung ke <code>NEXT_PUBLIC_API_URL</code>. Arahkan itu ke URL backend HTTPS publik, dan tambahkan origin frontend-mu ke <code>CORS_ORIGINS</code>.",
       "li4": "<strong>Atur origin publikmu di mana-mana:</strong> <code>NEXT_PUBLIC_APP_URL</code>, <code>BETTER_AUTH_URL</code>, dan <code>CORS_ORIGINS</code>. Nilai <code>NEXT_PUBLIC_*</code> tertanam saat build, jadi build ulang frontend setelah mengubahnya.",
@@ -448,10 +453,8 @@
     },
     "upgrade": {
       "heading": "Pembaruan dan cadangan",
-      "intro": "<code>init.sql</code> membuat skema hanya saat volume Postgres pertama kali diinisialisasi. Setelah itu, tidak ada yang memperbarui skema secara otomatis. Kalau versi baru menambahkan file di bawah <code>frontend/prisma/migrations</code> atau <code>backend/migrations</code>, terapkan sendiri sebelum kamu memulai ulang aplikasi. Kode baru yang berjalan terhadap skema lama gagal karena kolom dan tabel yang hilang. Cadangkan dulu, dan hentikan layanan aplikasi agar mereka tidak mengambil kode baru terlalu cepat. Frontend pengembangan me-reload sumber yang dipasang.",
-      "apply": "Baca setiap file yang tercantum, lalu terapkan dalam satu transaksi. Terapkan migrasi Prisma sesuai urutan stempel waktu dan migrasi backend sesuai urutan nomor:",
-      "prisma": "Basis data yang dibuat oleh <code>init.sql</code> tidak punya riwayat migrasi Prisma. Jangan jalankan <code>prisma migrate deploy</code> terhadapnya: Prisma akan memutar ulang setiap migrasi dari yang pertama dan gagal pada tabel yang sudah ada. Kalau kamu ingin Prisma mengelola migrasi mulai sekarang, baseline dulu dengan",
-      "prismaAfter": ", tapi hanya untuk migrasi yang perubahannya sudah ada di skemamu. Prisma secara permanen melewati migrasi apa pun yang kamu tandai sebagai diterapkan, bahkan kalau perubahannya belum ada.",
+      "intro": "Tunggu hingga semua tugas aktif selesai, lalu jalankan perintah ini dari folder SupoClip. Aplikasi akan berhenti sementara saat skrip mencadangkan PostgreSQL, mengambil kode terbaru, membangun ulang image, dan memperbarui basis data. Skrip mempertahankan file <code>.env</code> dan menunggu hingga layanan siap.",
+      "details": "Lihat perubahan terlebih dahulu dengan <code>./update.sh --check</code>. Cadangan basis data ada di <code>.supoclip-backups/</code>. Jika salinan repositorimu belum memiliki skrip ini atau pembaruan gagal, ikuti <guide>panduan pembaruan dan pemulihan</guide>.",
       "volumes": "Cadangkan volume <code>clips</code> dan <code>uploads</code> juga kalau kamu perlu menyimpan video yang dirender. Jangan pernah menjalankan <code>docker compose down -v</code> pada instans yang kamu pedulikan: itu menghapus setiap volume, termasuk basis data.",
       "customize": "Ingin menyesuaikan keluaran? Taruh font <code>.ttf</code> di <code>backend/fonts/</code> dan transisi <code>.mp4</code> di <code>backend/transitions/</code>. Mereka muncul di aplikasi secara otomatis. Untuk otomatisasi, buat kunci API di Pengaturan dan pakai <api>REST API</api> atau server MCP yang disertakan."
     }

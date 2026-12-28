@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import type { Locale } from "@/i18n/config";
+import { pageAlternates } from "@/lib/seo";
 import { getSiteUrl } from "@/lib/site";
 import { creatorGuides } from "@/lib/creator-guides";
 import {
@@ -152,7 +153,7 @@ export const blogPosts: BlogPost[] = [
     eyebrow: "OpusClip alternatives",
     category: "Comparison",
     publishedAt: "2026-11-24",
-    updatedAt: "2026-11-24",
+    updatedAt: "2026-12-28",
     readingTime: "11 min read",
     author: "SupoClip",
     keywords: ["free OpusClip alternatives", "best free OpusClip alternative", "OpusClip alternative free", "free AI clip maker", "free AI video clipper no watermark", "open source OpusClip alternative"],
@@ -177,13 +178,13 @@ export const blogPosts: BlogPost[] = [
   },
   {
     slug: "supoclip-vs-opusclip",
-    title: "SupoClip vs OpusClip: A Sourced Comparison",
+    title: "How to Compare SupoClip and OpusClip on One Interview",
     description:
       "SupoClip vs OpusClip compared on deployment, pricing model, watermarks, model choice, and workflow, with a source linked for every claim.",
     eyebrow: "OpusClip Comparison",
     category: "Comparison",
     publishedAt: "2026-10-05",
-    updatedAt: "2026-10-05",
+    updatedAt: "2026-12-28",
     readingTime: "7 min read",
     author: "SupoClip",
     keywords: [
@@ -194,7 +195,7 @@ export const blogPosts: BlogPost[] = [
       "OpusClip watermark",
     ],
     summary:
-      "A side-by-side of what each product documents, where the two differ, and which one fits your workflow.",
+      "Inspect two SupoClip exports and use the same recording to test both tools.",
   },
   {
     slug: "self-host-supoclip-docker",
@@ -204,7 +205,7 @@ export const blogPosts: BlogPost[] = [
     eyebrow: "Self-Hosting Guide",
     category: "Guide",
     publishedAt: "2026-10-05",
-    updatedAt: "2026-10-05",
+    updatedAt: "2026-12-28",
     readingTime: "9 min read",
     author: "SupoClip",
     keywords: [
@@ -286,9 +287,7 @@ export function getBlogPostMetadata(post: BlogPost): Metadata {
     title: { absolute: `${post.title} | SupoClip` },
     description: post.description,
     keywords: post.keywords,
-    alternates: {
-      canonical: url,
-    },
+    alternates: pageAlternates(`/blog/${post.slug}`),
     openGraph: {
       title: post.title,
       description: post.description,

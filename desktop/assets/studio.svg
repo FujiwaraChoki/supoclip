@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900">
+  <!-- The long video on the sign-in screen, and by cropping it the clips. Drawn for SupoClip; nobody in particular. -->
+  <!-- The JPEGs next to it are made from this file: see desktop/README.md. -->
+  <defs>
+    <linearGradient id="wall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b3836"/><stop offset=".75" stop-color="#262321"/><stop offset="1" stop-color="#171513"/></linearGradient>
+    <radialGradient id="glow"><stop offset="0" stop-color="#fff" stop-opacity=".5"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+    <linearGradient id="skinA" x1="0" y1="0" x2="1" y2=".25"><stop offset="0" stop-color="#8f8a86"/><stop offset=".55" stop-color="#c9c4c0"/><stop offset="1" stop-color="#f3f0ed"/></linearGradient>
+    <linearGradient id="skinB" x1="1" y1="0" x2="0" y2=".25"><stop offset="0" stop-color="#4a4542"/><stop offset=".55" stop-color="#7d7772"/><stop offset="1" stop-color="#aaa39e"/></linearGradient>
+    <linearGradient id="topA" x1="0" y1="0" x2="1" y2=".6"><stop offset="0" stop-color="#0f0e0d"/><stop offset=".7" stop-color="#24211f"/><stop offset="1" stop-color="#4b4643"/></linearGradient>
+    <linearGradient id="topB" x1="1" y1="0" x2="0" y2=".6"><stop offset="0" stop-color="#a29c97"/><stop offset=".6" stop-color="#d9d5d1"/><stop offset="1" stop-color="#fafaf9"/></linearGradient>
+    <linearGradient id="hairA" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#0c0a09"/><stop offset="1" stop-color="#3a3633"/></linearGradient>
+    <linearGradient id="hairB" x1="1" y1="0" x2="0" y2="0"><stop offset="0" stop-color="#090808"/><stop offset="1" stop-color="#2b2826"/></linearGradient>
+    <linearGradient id="metal" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#0c0a09"/><stop offset=".45" stop-color="#5c5753"/><stop offset="1" stop-color="#141210"/></linearGradient>
+    <linearGradient id="desk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a5450"/><stop offset=".06" stop-color="#2c2826"/><stop offset="1" stop-color="#100e0d"/></linearGradient>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="5"/></filter>
+    <filter id="softer" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="26"/></filter>
+    <clipPath id="faceA"><path d="M398 300c0-84 50-134 118-134s116 50 116 132c0 92-46 176-116 176S398 392 398 300z"/></clipPath>
+    <clipPath id="faceB"><path d="M968 300c0-84 50-134 118-134s116 50 116 132c0 92-46 176-116 176S968 392 968 300z"/></clipPath>
+  </defs>
+
+  <rect width="1600" height="900" fill="url(#wall)"/>
+  <!-- The room, out of focus. -->
+  <g filter="url(#soft)">
+    <g fill="#1d1a18"><rect x="70" y="120" width="250" height="14"/><rect x="70" y="290" width="250" height="14"/><rect x="70" y="460" width="250" height="14"/></g>
+    <g><rect x="90" y="36" width="26" height="84" fill="#8a847f"/><rect x="120" y="50" width="20" height="70" fill="#5b5652"/><rect x="144" y="28" width="30" height="92" fill="#b9b3ae"/><rect x="180" y="58" width="18" height="62" fill="#6d6762"/><circle cx="262" cy="92" r="28" fill="#514c48"/></g>
+    <g><circle cx="126" cy="256" r="34" fill="#75706b"/><rect x="190" y="206" width="24" height="84" fill="#a39d98"/><rect x="218" y="222" width="20" height="68" fill="#5b5652"/><rect x="242" y="200" width="28" height="90" fill="#7c7671"/></g>
+    <g><rect x="96" y="392" width="92" height="68" fill="#57524e"/><rect x="214" y="376" width="22" height="84" fill="#9c9691"/><rect x="240" y="386" width="26" height="74" fill="#6d6762"/></g>
+    <rect x="690" y="96" width="220" height="150" rx="6" fill="#191614"/><rect x="704" y="110" width="192" height="122" rx="3" fill="#4c4743"/><path d="M704 232l62-62 40 34 34-44 56 72z" fill="#77716c"/>
+    <path d="M1392 620c-6-120-10-190-6-300" stroke="#1b1816" stroke-width="12" fill="none"/>
+    <g fill="#2f2b29"><path d="M1388 330c-80-20-110-80-96-140 60 20 96 70 96 140z"/><path d="M1386 380c90-10 130-70 126-140-70 12-122 60-126 140z"/><path d="M1386 460c-70 0-110-40-116-96 60 0 106 36 116 96z"/><path d="M1386 250c-20-70 6-130 60-160 24 60 0 120-60 160z"/></g>
+  </g>
+  <ellipse cx="800" cy="250" rx="560" ry="360" fill="url(#glow)" opacity=".5"/>
+  <circle cx="800" cy="26" r="60" fill="#fff" opacity=".45" filter="url(#softer)"/>
+
+  <!-- The guest, on the left, looks to the right. -->
+  <g>
+    <path d="M160 900c4-190 60-290 170-330 60-22 120-36 186-36s128 14 186 38c106 42 158 140 164 328z" fill="url(#topA)"/>
+    <path d="M452 430h132v96c0 40-30 66-66 66s-66-26-66-66z" fill="#8d8782"/>
+    <path d="M452 462c30 36 98 40 132 6v32c-40 34-100 30-132-6z" fill="#5f5a56" opacity=".7"/>
+    <path d="M430 540c24 44 150 48 176 2l18 14c-30 62-182 60-212-4z" fill="#0c0a09"/>
+    <path d="M398 300c0-84 50-134 118-134s116 50 116 132c0 92-46 176-116 176S398 392 398 300z" fill="url(#skinA)"/>
+    <ellipse cx="400" cy="318" rx="16" ry="30" fill="#8a8581"/>
+    <g clip-path="url(#faceA)">
+      <path d="M398 372c30 20 44 30 64 26 26-14 92-16 116 2 22 4 36-8 56-30v120H398z" fill="#2a2624"/>
+      <path d="M506 430c18 9 42 9 58-2-10 20-46 22-58 2z" fill="#d8d3cf"/>
+    </g>
+    <path d="M388 306c-22-104 38-174 134-174 88 0 132 60 116 146-14-36-34-56-60-66-46 16-108 12-142 2-20 20-26 52-28 92z" fill="url(#hairA)"/>
+    <g fill="#1c1917"><ellipse cx="504" cy="316" rx="10" ry="12"/><ellipse cx="590" cy="316" rx="9" ry="12"/></g>
+    <g stroke="#1c1917" stroke-width="10" stroke-linecap="round" fill="none"><path d="M480 286c14-10 30-10 44-3"/><path d="M572 283c12-8 26-7 36 1"/></g>
+    <path d="M552 322c8 22 14 34 8 42-4 6-14 6-22 3" stroke="#8b8580" stroke-width="7" stroke-linecap="round" fill="none"/>
+  </g>
+  <!-- The host, on the right, looks to the left. -->
+  <g>
+    <path d="M736 900c6-186 58-286 164-328 58-24 120-38 186-38s126 14 186 36c110 40 166 140 170 330z" fill="url(#topB)"/>
+    <path d="M1024 200c-90 20-104 130-96 220 6 70-8 110-22 140 60 30 120 10 140-20h90c30 30 80 50 134 18-22-40-24-80-20-140 6-110-20-208-120-222z" fill="url(#hairB)"/>
+    <path d="M1020 430h132v96c0 40-30 66-66 66s-66-26-66-66z" fill="#5d5753"/>
+    <path d="M1020 466c30 34 98 38 132 4v30c-40 34-100 30-132-6z" fill="#3b3734" opacity=".7"/>
+    <path d="M968 300c0-84 50-134 118-134s116 50 116 132c0 92-46 176-116 176S968 392 968 300z" fill="url(#skinB)"/>
+    <path d="M960 312c-14-116 44-176 128-176 92 0 138 70 122 180-16-40-40-82-84-104-46 40-110 50-166 100z" fill="url(#hairB)"/>
+    <g fill="#0c0a09"><ellipse cx="1014" cy="318" rx="9" ry="12"/><ellipse cx="1100" cy="318" rx="10" ry="12"/></g>
+    <g stroke="#0c0a09" stroke-width="8" stroke-linecap="round" fill="none"><path d="M996 290c12-9 26-9 36-3"/><path d="M1082 287c14-8 30-7 42 3"/></g>
+    <path d="M1050 324c-8 22-14 34-8 42 4 6 14 6 22 3" stroke="#514b47" stroke-width="7" stroke-linecap="round" fill="none"/>
+    <path d="M1028 404c22 18 58 18 80-4-10 40-66 46-80 4z" fill="#f5f3f1"/>
+  </g>
+
+  <!-- The table and what stands on it. -->
+  <path d="M0 800c300-24 1300-24 1600 0v100H0z" fill="url(#desk)"/>
+  <g>
+    <path d="M250 820l150-190 226-70" stroke="#0c0a09" stroke-width="15" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <path d="M250 814l150-190 226-70" stroke="#6b645f" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <g transform="rotate(-20 650 530)"><rect x="612" y="470" width="78" height="128" rx="36" fill="url(#metal)"/><path d="M612 540h78" stroke="#8a837d" stroke-width="5"/></g>
+    <path d="M1350 820l-150-190-226-70" stroke="#0c0a09" stroke-width="15" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <path d="M1350 814l-150-190-226-70" stroke="#8a837d" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <g transform="rotate(20 950 530)"><rect x="910" y="470" width="78" height="128" rx="36" fill="url(#metal)"/><path d="M910 540h78" stroke="#8a837d" stroke-width="5"/></g>
+    <path d="M764 752h72l-8 78h-56z" fill="#e7e5e4"/><path d="M836 768c34-4 34 42-4 40" stroke="#c9c4c0" stroke-width="9" fill="none"/>
+  </g>
+</svg>

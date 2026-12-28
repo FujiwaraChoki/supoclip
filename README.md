@@ -29,7 +29,7 @@
 
 ---
 
-SupoClip is an open-source, AI-powered video clipping tool. Give it a long video — a podcast, a talk, a stream VOD — and it finds the most viral-worthy moments, scores them, and renders them as vertical 9:16 clips with face-centered cropping, word-synced subtitles, hook titles, and optional B-roll. Inspect the code, self-host it, or use the hosted version. Self-hosting is free for noncommercial use and for individual creators, including on monetized channels.
+SupoClip is a self-hostable alternative to OpusClip: an open-source, AI-powered video clipping tool. Give it a long video — a podcast, a talk, a stream VOD — and it finds the most viral-worthy moments, scores them, and renders them as vertical 9:16 clips with face-centered cropping, word-synced subtitles, hook titles, and optional B-roll. Inspect the code, self-host it, or use the hosted version. Self-hosting is free for noncommercial use and for individual creators, including on monetized channels.
 
 <sub>Companies, agencies, team use, and paid hosting require <a href="LICENSE">written permission from Yves Computer Company LLC</a>.</sub>
 
@@ -41,6 +41,7 @@ SupoClip is an open-source, AI-powered video clipping tool. Give it a long video
 |---|---|
 | **Hosted web app** | [www.supoclip.com](https://www.supoclip.com) — no infrastructure to run |
 | **iOS app** | [SupoClip on the App Store](https://apps.apple.com/us/app/supoclip/id6784760040) — the same hosted pipeline, from your iPhone |
+| **Desktop app (alpha)** | [`desktop/`](desktop/) — a native app for Mac, Windows and Linux that works with the hosted service or your own server. [Download it](https://www.supoclip.com/downloads) or [build it from source](desktop/README.md#build) |
 | **Self-host** | Docker Compose setup below, or the step-by-step [self-hosting tutorial](https://www.supoclip.com/blog/self-host-supoclip-docker) — free for noncommercial use and for individual creators on their own hardware |
 | **MCP server** | [`mcp/`](mcp/) — use SupoClip from Claude, Cursor, and other MCP clients |
 | **REST API** | API keys from `/settings/api-keys` authenticate the backend directly — see the [API reference](docs/api-reference.md) |
@@ -58,47 +59,69 @@ SupoClip gives you the same core pipeline without the leash:
 
 ## Features
 
-- **YouTube, Twitch, Kick & uploads** — paste a YouTube video, a Twitch VOD or clip, or a Kick VOD or clip, or upload your own file. Streams that are still live can be clipped too (Creator and Team on the hosted app; self-hosters turn on the `live_clipping` feature flag, see [docs/live-clipping.md](docs/live-clipping.md)). Twitch and Kick download providers and the optional Apify fallbacks are set in [docs/configuration.md](docs/configuration.md#twitch-and-kick-imports)
-
-- **AI clip selection** — an LLM (Gemini, GPT, Claude, or a local Ollama model) picks the 3–7 most clip-worthy segments from the transcript
+- **Video sources** — upload a file or paste a YouTube, [Twitch or Kick](docs/configuration.md#twitch-and-kick-imports) link. [Live clipping](docs/live-clipping.md) requires the `live_clipping` flag and, on the hosted app, a Creator or Team plan.
+- **AI highlights** — a local or hosted model picks highlights from the transcript. The limit scales with video length, up to `MAX_CLIPS` (default 10).
+- **[Optional workflows](docs/workflows.md)** — create a numbered series, recap, trailer or clips on a specific topic.
 - **Virality scoring** — every clip gets hook, engagement, value, and shareability scores
-- **Smart vertical cropping** — face detection keeps the speaker centered in the 9:16 frame
-- **Word-synced subtitles** — AssemblyAI word-level timestamps, custom fonts, caption templates with animation styles
+- **[Automatic framing](docs/automatic-framing.md)** — follow speakers in a vertical crop or fit the full frame to keep slides visible
+- **Word-synced subtitles** — word-level timestamps from AssemblyAI, Soniox or Whisper, custom fonts, caption templates with animation styles
 - **Hook titles** — an AI-written headline burned into the top of each clip's opening seconds
-- **B-roll & transitions** — optional Pexels stock footage overlays and transition effects
-- **Built-in editor** — trim, split, and merge clips, then export with platform presets (TikTok, Reels, Shorts)
+- **Optional effects** — add transitions, [dynamic edits](docs/dynamic-edits.md) or B-roll from Pexels. Self-hosted installs can also use Pixabay.
+- **[Clip studio](docs/editor.md)** — trim, split and merge clips, edit captions on the timeline, then export for TikTok, Reels or Shorts
 - **Direct publishing** — connect your own YouTube, TikTok and Instagram accounts, then post or schedule clips from the task page
 - **Performance loop** — views, likes, comments and shares flow back from each platform and steer future clip selection toward what works for your audience
 - **Real-time progress** — live pipeline updates streamed to the browser while your video processes
 
+## Desktop App (alpha)
+
+<p align="center">
+  <img src="docs/images/desktop/sign-in.jpg" alt="Sign-in screen of the SupoClip desktop app, next to a long video that becomes three short clips" width="100%" />
+</p>
+
+Paste a link or drop in a video, follow the progress, then play your clips, save them or drag them into another app. It is a native app written in Rust, not a website in a window.
+
+Sign in through your browser, with no API key to copy. If SupoClip already runs on your computer, the app finds it and offers it on the sign-in screen. The clip studio, publishing and the calendar still open on the web.
+
+There are no ready-made downloads yet. See [`desktop/README.md`](desktop/README.md) to build it.
+
 ## Quick Start
 
-You need Docker, an [AssemblyAI](https://www.assemblyai.com/) API key for transcription, and one LLM provider key (Google, OpenAI, Anthropic, or a local Ollama).
+Install Git and Docker with Compose. For a new install, copy the complete template so the frontend port and sign-in URLs agree.
 
-```bash
+```sh
 git clone https://github.com/FujiwaraChoki/supoclip.git
 cd supoclip
+cp .env.example .env
 ```
 
-Create a `.env` in the root with your keys:
+Edit the root `.env`. Replace `BETTER_AUTH_SECRET`, `BACKEND_AUTH_SECRET` and `APP_SETTINGS_ENCRYPTION_KEY` with three different random values. Run `openssl rand -hex 32` once per value. Keep these values across upgrades.
 
-```env
-ASSEMBLY_AI_API_KEY=your_assemblyai_api_key
-LLM=google-gla:gemini-3-flash-preview
-GOOGLE_API_KEY=your_google_api_key
+Choose one transcription provider and one clip selection model. For a local setup with [Ollama](https://ollama.com/), pull a model on the host (for example, `ollama pull llama3.2`) and set these values in `.env`.
+
+```dotenv
+TRANSCRIPTION_PROVIDER=whisper
+LLM=ollama:llama3.2
 ```
 
-Then start everything:
+Leave `OLLAMA_BASE_URL` empty for the Docker host default. Check [Ollama networking](https://www.supoclip.com/blog/self-host-supoclip-docker#local) if the worker cannot reach it. For cloud transcription, use `assemblyai` with `ASSEMBLY_AI_API_KEY` or `soniox` with `SONIOX_API_KEY`. The [setup guide](docs/setup.md) also covers YouTube captions and hosted models.
+
+```sh
+docker compose up -d --build --wait
+```
+
+Open [SupoClip](http://localhost:3107), create an account and upload a short video with speech. Check `docker compose ps` if startup fails. Existing configurations without `FRONTEND_PORT` keep port 3001. See [custom ports](docs/setup.md#5-open-the-application) and [troubleshooting](docs/troubleshooting.md).
+
+## Update a self-hosted installation
+
+Let active jobs finish, then run this from the same Git clone you used to start SupoClip.
 
 ```bash
-docker-compose up -d
+./update.sh
 ```
 
-First startup takes a few minutes; watch it with `docker-compose logs -f`. Once healthy, open [http://localhost:3107](http://localhost:3107), create an account, and start clipping. The backend API lives at [http://localhost:8000](http://localhost:8000) with interactive docs at `/docs`.
+The app goes offline while the updater backs up PostgreSQL, rebuilds, applies database changes and waits for healthy services. It keeps your `.env` and Docker volumes. Preview incoming commits with `./update.sh --check`.
 
-The template sets `FRONTEND_PORT=3107`. Existing deployments without this setting keep port `3001`; preserve that port if your production reverse proxy uses it. See the [setup guide](docs/setup.md) for custom ports and public URLs.
-
-To run fully local with Whisper and Ollama (including the Docker networking Ollama needs), see the [self-hosting tutorial](https://www.supoclip.com/blog/self-host-supoclip-docker#local). To use a different LLM provider or configure the optional pieces (B-roll, analytics, emails, YouTube metadata), see the [configuration guide](docs/configuration.md). If something misbehaves, the [troubleshooting guide](docs/troubleshooting.md) covers the common failure modes.
+**Missing the script?** See [updating an older clone and recovering from a failed update](docs/setup.md#update-supoclip).
 
 ## Documentation
 
@@ -108,6 +131,7 @@ Everything beyond this page lives in [`docs/`](docs/README.md):
 |---|---|
 | [Setup](docs/setup.md) | Docker-first install, local development, first-run checklist |
 | [Configuration](docs/configuration.md) | Every environment variable, operating modes, provider options |
+| [Desktop app](desktop/README.md) | Signing in, connecting your own server, building it |
 | [App Guide](docs/app-guide.md) | Screens, workflows, admin features, hosted vs self-host |
 | [Architecture](docs/architecture.md) | How the frontend, API, worker, queue, and pipeline fit together |
 | [API Reference](docs/api-reference.md) | Backend endpoints, API keys, admin and billing routes |
@@ -120,10 +144,12 @@ Join the [SupoClip Discord](https://discord.gg/Sz9ZD5REXg) to share your clips, 
 
 ## Development & Testing
 
-The stack runs locally without Docker too — see [development](docs/development.md) for the backend (`uv` + FastAPI + ARQ worker) and frontend (Next.js + pnpm) commands. The test suite spans pytest, Vitest, and Playwright, all reachable from the repo root:
+Run from the repository root after [local setup](docs/development.md). Integration and browser tests need Redis and a dedicated PostgreSQL database (`TEST_DATABASE_URL`).
 
-```bash
-make test
+```sh
+make check      # Frontend lint and type checks
+make test       # Backend and frontend tests
+make test-e2e   # Playwright browser tests
 ```
 
 ## License

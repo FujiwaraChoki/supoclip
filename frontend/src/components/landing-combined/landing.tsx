@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
 import { ExternalIcon, GithubIcon, LiveIcon, PhoneIcon, PlugIcon, PlusIcon, SparklesIcon } from "@/components/icons";
 
+import { DesktopSection } from "@/components/landing/desktop-section";
 import { StudioMock } from "@/components/landing/editor-section";
 import { WeekCalendar } from "@/components/landing/publish-section";
 import { CreatorOfferBanner } from "@/components/marketing/creator-offer-banner";
@@ -113,6 +114,8 @@ export default function CombinedLanding() {
             ))}
           </dl>
         </section>
+
+        <DesktopSection />
 
         <PricingSection authEnabled={authEnabled} />
         <SaleNote />

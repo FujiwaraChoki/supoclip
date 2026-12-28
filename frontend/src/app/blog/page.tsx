@@ -9,6 +9,7 @@ import { SiteFooter } from "@/components/marketing/site-footer";
 import { applyBlogCopy, HOSTED_APP_URL, blogPosts, getSiteUrl } from "@/lib/blog-posts";
 import { contentLangAttr } from "@/lib/localized-guides";
 import { getMarketingLinks } from "@/lib/marketing-links";
+import { pageAlternates } from "@/lib/seo";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations("blog");
@@ -17,7 +18,7 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     title: { absolute: t("index.metaTitle") },
     description: t("index.metaDescription"),
-    alternates: { canonical: url },
+    alternates: pageAlternates("/blog"),
     openGraph: {
       title: t("index.ogTitle"),
       description: t("index.ogDescription"),

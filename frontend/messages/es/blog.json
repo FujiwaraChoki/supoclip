@@ -202,7 +202,12 @@
     "summary": "Un lado a lado de lo que documenta cada producto, en qué se diferencian y cuál encaja con tu flujo.",
     "breadcrumb": "SupoClip frente a OpusClip",
     "notCovered": "No lo cubren las fuentes de abajo",
+    "interview": {
+      "scope": "Los dos ejemplos son clips editados en SupoClip a partir de una entrevista de 11 min 41 s. No tenemos resultados de OpusClip para esta grabación.",
+      "method": "Abre el original y usa la entrevista completa en ambas herramientas con el mismo idioma, encuadre y duración. Guarda los cortes automáticos. ¿Se entienden los fragmentos de 00:22 y 08:04 por sí solos? Anota las correcciones de texto y de corte, el tiempo de edición y de procesamiento y los clips aprobados."
+    },
     "toc": {
+      "same-interview": "Cómo comparar la misma entrevista",
       "verdict": "Respuesta corta",
       "comparison": "Lado a lado",
       "pricing": "Modelo de precios",
@@ -223,7 +228,7 @@
       },
       "2": {
         "question": "¿SupoClip alojado tiene un plan gratis?",
-        "answer": "No. La app alojada exige una suscripción Pro o Creator para procesar videos. La ruta gratis es autoalojar el código abierto, donde no hay límites de plan; solo pagas tu propia infraestructura y los proveedores de IA que configures."
+        "answer": "El primer clip alojado es gratis sin tarjeta. Para continuar necesitas una suscripción. Team incluye tres puestos y 60 horas compartidas por 69 USD al mes."
       },
       "3": {
         "question": "¿Cuál es más rápido o hace mejores clips?",
@@ -255,7 +260,7 @@
       },
       "pricing": {
         "label": "Modelo de precios",
-        "supoclip": "Alojado: planes mensuales con un número fijo de videos. Autoalojado: sin límites de plan.",
+        "supoclip": "Los planes alojados cuentan minutos de vídeo original. El autoalojamiento no tiene límite de plan.",
         "opusclip": "Planes con créditos por minutos de procesamiento, más un plan gratis (<plans>centro de ayuda</plans>)"
       },
       "watermark": {
@@ -279,7 +284,7 @@
     "pricing": {
       "heading": "Modelo de precios: créditos frente a planes frente a tu propia infraestructura",
       "p1": "El <plans>artículo de planes y créditos</plans> de OpusClip describe planes de pago que usan créditos por minutos de procesamiento, más un plan gratis. Su <watermark>artículo de marca de agua</watermark> dice que las exportaciones del plan gratis pueden llevar una marca de agua de OpusClip. Los precios y las cantidades de créditos cambian, así que revisa la página de precios actual de OpusClip en lugar de confiar en números copiados en una entrada de blog.",
-      "p2": "SupoClip ofrece dos caminos. La app alojada tiene <pro>{proName}</pro> a ${proPrice}/mes por {proLimit} horas de vídeo en 720p y <scale>{scaleName}</scale> a ${scalePrice}/mes por {scaleLimit} horas en 1080p, con facturación anual y dos meses gratis. No hay un plan alojado gratis; procesar exige una suscripción. El camino autoalojado es software gratis sin límites de plan. Pagas el servidor y las API de IA que configures, y la <guide>guía de autoalojamiento</guide> muestra una instalación totalmente local sin tarifas de IA por solicitud."
+      "p2": "SupoClip ofrece dos caminos. La app alojada tiene <pro>{proName}</pro> a ${proPrice}/mes por {proLimit} horas de vídeo en 720p y <scale>{scaleName}</scale> a ${scalePrice}/mes por {scaleLimit} horas en 1080p, con facturación anual y dos meses gratis. El primer clip alojado es gratis sin tarjeta. Para continuar necesitas una suscripción. Team incluye tres puestos y 60 horas compartidas por 69 USD al mes. El camino autoalojado es software gratis sin límites de plan. Pagas el servidor y las API de IA que configures, y la <guide>guía de autoalojamiento</guide> muestra una instalación totalmente local sin tarifas de IA por solicitud."
     },
     "chooseSupoclip": {
       "heading": "Cuándo SupoClip encaja mejor",
@@ -389,7 +394,7 @@
     "requirements": {
       "heading": "Requisitos",
       "li1": "<strong>Docker</strong> con Compose v2 (<code>docker compose</code>) o el <code>docker-compose</code> independiente, más Git.",
-      "li2": "<strong>Una fuente de transcripción</strong>, definida con <code>TRANSCRIPTION_PROVIDER</code>: <code>assemblyai</code> (predeterminado, necesita <code>ASSEMBLY_AI_API_KEY</code>), <code>whisper</code> (local, sin clave) o <code>youtube_captions</code> (solo enlaces de YouTube).",
+      "li2": "<strong>Una fuente de transcripción</strong>, definida con <code>TRANSCRIPTION_PROVIDER</code>: <code>assemblyai</code> (predeterminado, necesita <code>ASSEMBLY_AI_API_KEY</code>), <code>soniox</code> (<code>SONIOX_API_KEY</code>), <code>whisper</code> (local, sin clave) o <code>youtube_captions</code> (solo enlaces de YouTube).",
       "li3": "<strong>Un LLM para elegir clips</strong>, definido con <code>LLM=provider:model</code>: OpenAI, Google, Anthropic, OpenRouter (cada uno necesita su clave de API) o un modelo local <code>ollama:</code>.",
       "li4": "<strong>Opcional:</strong> <code>PEXELS_API_KEY</code> para superposiciones de B-roll.",
       "note": "La primera construcción de imágenes descarga dependencias de Python y Node. La <quickstart>guía rápida</quickstart> estima 5–10 minutos; varía según tu conexión y tu CPU."
@@ -431,7 +436,7 @@
     "production": {
       "heading": "Lista para producción",
       "intro": "El archivo de Compose está afinado para empezar. Antes de ponerlo en un dominio público:",
-      "li1": "<strong>Construye el frontend de producción.</strong> Compose usa de forma predeterminada el target <code>development</code> con recarga en caliente y monta <code>frontend/src</code> en el contenedor. Define <code>FRONTEND_BUILD_TARGET=runner</code> y <code>NODE_ENV=production</code> en <code>.env</code>, y luego quita los montajes del código con el override de abajo.",
+      "li1": "<strong>Construye el frontend de producción.</strong> Compose compila la imagen <code>runner</code> de forma predeterminada. Quita los montajes del código con la configuración de abajo. Usa <code>FRONTEND_BUILD_TARGET=development</code> solo para la recarga en caliente.",
       "li2": "<strong>Termina HTTPS en un proxy inverso</strong> (Caddy, nginx, Traefik) delante del puerto del frontend.",
       "li3": "<strong>Expón el backend para las subidas.</strong> Con <code>BACKEND_AUTH_SECRET</code> definido, los navegadores suben archivos de video directo a <code>NEXT_PUBLIC_API_URL</code>. Apunta eso a una URL HTTPS pública del backend y agrega el origen de tu frontend a <code>CORS_ORIGINS</code>.",
       "li4": "<strong>Define tu origen público en todas partes:</strong> <code>NEXT_PUBLIC_APP_URL</code>, <code>BETTER_AUTH_URL</code> y <code>CORS_ORIGINS</code>. Los valores <code>NEXT_PUBLIC_*</code> se hornean en el momento de la construcción, así que vuelve a construir el frontend después de cambiarlos.",
@@ -448,10 +453,8 @@
     },
     "upgrade": {
       "heading": "Actualizaciones y copias de seguridad",
-      "intro": "<code>init.sql</code> crea el esquema solo cuando el volumen de Postgres se inicializa por primera vez. Después, nada actualiza el esquema automáticamente. Si una versión nueva agrega archivos bajo <code>frontend/prisma/migrations</code> o <code>backend/migrations</code>, aplícalos tú antes de reiniciar la app. El código nuevo contra el esquema viejo falla por columnas y tablas que faltan. Haz una copia primero y detén los servicios de la app para que no tomen el código nuevo antes de tiempo. El frontend de desarrollo recarga en caliente el código montado.",
-      "apply": "Lee cada archivo listado y luego aplícalo en una sola transacción. Aplica las migraciones de Prisma en orden de marca de tiempo y las del backend en orden numérico:",
-      "prisma": "Una base creada por <code>init.sql</code> no tiene historial de migraciones de Prisma. No ejecutes <code>prisma migrate deploy</code> contra ella: Prisma volvería a correr cada migración desde la primera y fallaría en tablas que ya existen. Si quieres que Prisma administre las migraciones de ahora en adelante, primero establece la línea base con",
-      "prismaAfter": ", pero solo para las migraciones cuyos cambios ya están en tu esquema. Prisma omite de forma permanente cualquier migración que marques como aplicada, aunque falten sus cambios.",
+      "intro": "Espera a que terminen los trabajos activos y ejecuta este comando en la carpeta de SupoClip. La aplicación queda fuera de servicio mientras el script crea una copia de PostgreSQL, descarga el código más reciente, recompila las imágenes y actualiza la base de datos. Conserva tu archivo <code>.env</code> y espera a que los servicios estén listos.",
+      "details": "Consulta los cambios con <code>./update.sh --check</code>. Las copias de la base de datos se guardan en <code>.supoclip-backups/</code>. Si tu copia del repositorio aún no incluye el script o falla una actualización, consulta la <guide>guía de actualización y recuperación</guide>.",
       "volumes": "Haz copia también de los volúmenes <code>clips</code> y <code>uploads</code> si necesitas conservar los videos renderizados. Nunca ejecutes <code>docker compose down -v</code> en una instancia que te importe: borra cada volumen, incluida la base de datos.",
       "customize": "¿Quieres personalizar la salida? Deja fuentes <code>.ttf</code> en <code>backend/fonts/</code> y transiciones <code>.mp4</code> en <code>backend/transitions/</code>. Aparecen en la app automáticamente. Para automatizar, crea una clave de API en Configuración y usa la <api>API REST</api> o el servidor MCP incluido."
     }

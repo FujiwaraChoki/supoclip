@@ -23,3 +23,6 @@ assets
 **/.DS_Store
 **/dist
 **/*.tsbuildinfo
+.supoclip-backups
+.cron
+cron_update.log

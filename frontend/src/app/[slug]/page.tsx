@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { intlLocale } from "@/i18n/config";
 import { GITHUB_URL, getSiteUrl } from "@/lib/site";
 import { getSeoPage, seoPages } from "@/lib/seo-pages";
+import { pageAlternates } from "@/lib/seo";
 
 interface SeoLandingPageProps {
   params: Promise<{ slug: string }>;
@@ -40,7 +41,7 @@ export async function generateMetadata({ params }: SeoLandingPageProps): Promise
     title,
     description,
     keywords: page.keywords,
-    alternates: { canonical: url },
+    alternates: pageAlternates(`/${page.slug}`),
     openGraph: {
       title: `${title} | SupoClip`,
       description,

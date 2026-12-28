@@ -24,6 +24,8 @@ SIGNATURE_HEADER = "x-supoclip-signature"
 # key instead of the frontend's HMAC-signed session headers.
 API_KEY_HEADER = "x-api-key"
 API_KEY_PREFIX = "sk_"
+# Access tokens of the desktop app, which has an OAuth client of its own (services/desktop_session_service.py).
+DESKTOP_ACCESS_PREFIX = "sda_"
 
 ACCOUNT_SUSPENDED_MESSAGE = "This account is suspended. Contact support@supoclip.com if you think that's a mistake."
 
@@ -35,6 +37,7 @@ class AuthContext:
     user_id: str
     team_id: Optional[str] = None
     team_role: Optional[str] = None
+    # An API key or the desktop app's access token, not a session of the website.
     via_api_key: bool = False
 
     @property
@@ -163,11 +166,33 @@ def get_authenticated_user_id(request: Request, config: Config) -> str:
     return user_id
 
 
+async def _resolve_desktop_context(
+    request: Request, db: "AsyncSession", access_token: str
+) -> AuthContext:
+    """The account the desktop app is signed in to, always its personal workspace."""
+    from .services.desktop_session_service import DesktopSessionService
+
+    session = await DesktopSessionService(db).resolve(access_token)
+    if session is None:
+        raise HTTPException(status_code=401, detail="Sign-in expired")
+    if session["suspended"]:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "ACCOUNT_SUSPENDED", "message": ACCOUNT_SUSPENDED_MESSAGE},
+        )
+    user_id = str(session["user_id"])
+    bind_request_user(request, user_id)
+    return AuthContext(user_id=user_id, via_api_key=True)
+
+
 async def _resolve_api_key_context(
     request: Request, db: "AsyncSession", raw_key: str
 ) -> AuthContext:
     """The key's owner and workspace. A team key stops working when its
     creator leaves the team, on every route."""
+    if raw_key.startswith(DESKTOP_ACCESS_PREFIX):
+        return await _resolve_desktop_context(request, db, raw_key)
+
     from .repositories.api_key_repository import ApiKeyRepository
     from .repositories.team_repository import TeamRepository
 

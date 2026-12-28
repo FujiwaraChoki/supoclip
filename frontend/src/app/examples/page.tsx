@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { exampleClips, examplesMediaOrigin, getExamplesCatalog } from "@/lib/examples";
 import { getSiteUrl } from "@/lib/site";
+import { pageAlternates } from "@/lib/seo";
 
 export const revalidate = 3600;
 
@@ -24,7 +25,7 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     title: { absolute: title },
     description,
-    alternates: { canonical: url },
+    alternates: pageAlternates("/examples"),
     openGraph: {
       title,
       description,

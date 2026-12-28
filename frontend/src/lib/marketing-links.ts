@@ -122,9 +122,9 @@ export const marketingLinks: MarketingLink[] = [
     href: OPUSCLIP_COMPARISON_HREF,
     group: "comparison",
     eyebrow: "Comparison",
-    title: "SupoClip vs OpusClip: a sourced comparison",
+    title: "Compare SupoClip and OpusClip on one interview",
     label: "SupoClip vs OpusClip",
-    description: "Pricing model, deployment, watermarks, and workflow, with every claim linked to a source.",
+    description: "Check source minutes, watermarks and editing effort using two example clips.",
     related: ["/blog/supoclip-vs-opusclip-klap-vizard", SELF_HOSTING_GUIDE_HREF, "/blog/best-free-opusclip-alternative"],
   },
   {
@@ -147,9 +147,27 @@ export const marketingLinks: MarketingLink[] = [
   },
   {
     href: "/blog/podcast-to-shorts", languages: GUIDE_LOCALES, group: "guide", eyebrow: "Podcast clips",
-    title: "Turn a video podcast into Shorts and Reels", label: "Podcast to Shorts",
+    title: "How to turn a podcast into 10 Shorts", label: "Podcast to Shorts",
     description: "Choose complete ideas, correct captions, and follow real clips back to the source.",
-    related: ["/blog/tiktok-publishing-is-live", "/blog/word-by-word-video-captions", "/youtube-shorts-clipper"],
+    related: ["/blog/automate-weekly-podcast-workflow", "/blog/how-much-time-does-ai-clipping-actually-save", "/blog/manage-short-form-content-for-five-clients"],
+  },
+  {
+    href: "/blog/manage-short-form-content-for-five-clients", languages: ["en"], group: "guide", eyebrow: "Agency workflow",
+    title: "Manage short-form content for five clients", label: "Manage five clients",
+    description: "Budget source minutes and organize a weekly review and delivery calendar for five shows.",
+    related: ["/blog/tiktok-publishing-is-live", "/blog/automate-weekly-podcast-workflow", "/blog/how-much-time-does-ai-clipping-actually-save"],
+  },
+  {
+    href: "/blog/automate-weekly-podcast-workflow", languages: ["en"], group: "guide", eyebrow: "Automation workflow",
+    title: "Automate a weekly podcast workflow", label: "Automate podcast workflow",
+    description: "Queue highlights through the API or an assistant and review clips before scheduling.",
+    related: ["/blog/podcast-to-shorts", "/blog/manage-short-form-content-for-five-clients", "/blog/schedule-week-of-youtube-shorts"],
+  },
+  {
+    href: "/blog/how-much-time-does-ai-clipping-actually-save", languages: ["en"], group: "guide", eyebrow: "Time breakdown",
+    title: "How much time does AI clipping actually save?", label: "AI clipping time saved",
+    description: "Separate unattended processing time from active editing minutes with a timed interview test and stage-by-stage breakdown.",
+    related: [OPUSCLIP_COMPARISON_HREF, "/blog/podcast-to-shorts", "/blog/manage-short-form-content-for-five-clients"],
   },
   {
     href: "/blog/find-best-moments-in-video", languages: GUIDE_LOCALES, group: "guide", eyebrow: "Highlight selection",
@@ -183,8 +201,8 @@ export const marketingLinks: MarketingLink[] = [
   },
   {
     href: "/blog/open-source-video-clippers", languages: ["en"], group: "comparison", eyebrow: "Open-source comparison",
-    title: "Compare SupoClip, Clips AI, and Auto-Editor", label: "Open-source video clippers",
-    description: "Choose an app, Python library, or command-line tool for the editing job you need.",
+    title: "Open-source OpusClip alternatives", label: "Open-source alternatives",
+    description: "SupoClip, AutoClip, OpenShorts and others: setup, offline use and licenses.",
     related: ["/open-source-video-clipper", SELF_HOSTING_GUIDE_HREF, OPUSCLIP_COMPARISON_HREF],
   },
 ];

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-async function mockHome(page: Page, configured: boolean) {
+async function mockHome(page: Page, configured: boolean, provider = "pexels") {
   await page.route("**/api/auth/get-session**", (route) => route.fulfill({ json: { session: { id: "session", userId: "user", expiresAt: "2099-01-01T00:00:00Z" }, user: { id: "user", name: "Alex", email: "alex@example.com", emailVerified: true } } }));
   await page.route("**/api/fonts", (route) => route.fulfill({ json: { fonts: [] } }));
   await page.route("**/api/caption-templates", (route) => route.fulfill({ json: { templates: [{ id: "default", name: "Default", description: "Word captions" }] } }));
@@ -11,14 +11,15 @@ async function mockHome(page: Page, configured: boolean) {
   await page.route("**/api/tasks/one", route => route.fulfill({ json: { id: "one", user_id: "user", source_title: "B-roll test generation", status: "queued", source_type: "youtube", clips_count: 0 } }));
   await page.route("**/api/tasks/one/clips", route => route.fulfill({ json: { clips: [] } }));
   await page.route("**/api/preferences", (route) => route.fulfill({ json: {} }));
-  await page.route("**/api/broll/status", (route) => route.fulfill({ json: { configured, provider: configured ? "pexels" : null } }));
+  await page.route("**/api/broll/status", (route) => route.fulfill({ json: { configured, provider: configured ? provider : null } }));
 }
 
 for (const width of [390, 1280]) {
   test(`B-roll can be switched on and is sent with generation at ${width}px`, async ({ page }) => {
     test.setTimeout(60_000); // first destination compiles on demand in next dev
     await page.setViewportSize({ width, height: 900 });
-    await mockHome(page, true);
+    const provider = width === 390 ? "Pexels" : "Pixabay";
+    await mockHome(page, true, provider.toLowerCase());
     let submitted: Record<string, unknown> | undefined;
     await page.route("**/api/tasks/create", async (route) => {
       submitted = route.request().postDataJSON();
@@ -27,6 +28,7 @@ for (const width of [390, 1280]) {
     await page.goto("/");
     await page.getByRole("button", { name: /^Settings:/ }).click();
     await page.getByRole("dialog", { name: "Settings", exact: true }).getByRole("button", { name: /^B-roll/ }).click();
+    await expect(page.getByText(new RegExp("stock footage from " + provider))).toBeVisible();
     const toggle = page.getByRole("switch", { name: "B-roll" });
     await expect(toggle).not.toBeChecked();
     await toggle.click();

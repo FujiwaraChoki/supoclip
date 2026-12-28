@@ -1,0 +1,59 @@
+{
+  "meta": {
+    "title": "Download SupoClip for Mac, Windows, and Linux",
+    "description": "Download the SupoClip desktop app for Mac, Windows, or Linux. Paste a link or drop in a video, then save your clips or drag them into another app."
+  },
+  "badge": "Alpha {version}",
+  "title": "SupoClip on your computer",
+  "body": "Paste a link or drop in a video. Play your clips, save them all, or drag one straight into another app.",
+  "signUp": "Try free",
+  "downloadFor": "Download for {system}",
+  "download": "Download",
+  "onComputer": "Open this page on your computer to download the app, or pick a file below.",
+  "filesTitle": "All downloads",
+  "pictureAlt": "The SupoClip desktop app with six finished clips and one selected",
+  "systems": {
+    "mac": {
+      "name": "Mac",
+      "needs": "macOS 14 or newer, Apple silicon and Intel"
+    },
+    "windows": {
+      "name": "Windows",
+      "needs": "Windows 10 or newer, 64-bit"
+    },
+    "linux": {
+      "name": "Linux",
+      "needs": "64-bit Intel or AMD, Ubuntu 22.04 or similar and newer"
+    }
+  },
+  "phone": {
+    "body": "Make and review clips on your phone.",
+    "cta": "Get it on the App Store"
+  },
+  "firstStart": {
+    "title": "Opening it the first time",
+    "body": "Windows doesn't know the alpha yet and warns you once.",
+    "mac": {
+      "1": "Open the file and drag SupoClip into Applications.",
+      "2": "Open SupoClip and confirm with Open.",
+      "3": "Press Sign in. The rest happens in your browser."
+    },
+    "windows": {
+      "1": "Open the file.",
+      "2": "When Windows shows a blue warning, choose More info.",
+      "3": "Choose Run anyway. There is nothing to install."
+    },
+    "linux": {
+      "1": "Open a terminal in the folder with the download.",
+      "2": "Run:",
+      "3": "Start SupoClip from your apps."
+    }
+  },
+  "alpha": {
+    "title": "What to know about the alpha",
+    "web": "Clip Studio, publishing, and the calendar open in your browser.",
+    "updates": "The app updates itself. Restart it when a new version is ready.",
+    "server": "It works with your account here or with your own SupoClip server. You sign in through your browser.",
+    "source": "The app's source code is <link>on GitHub</link>."
+  }
+}

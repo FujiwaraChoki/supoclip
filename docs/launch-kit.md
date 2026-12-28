@@ -10,6 +10,7 @@ activated users (people who export a clip), not just visits.
 - [Demo video script](#demo-video-script)
 - [Launch checklist](#launch-checklist)
 - [Measuring results](#measuring-results)
+- [AI assistants](#ai-assistants)
 
 ## Pages to link
 
@@ -288,3 +289,32 @@ Hosted processing requires a paid plan, so the hosted funnel is
 **sign-up → subscribe → first export**. `paying_now` shows how many attributed
 sign-ups currently pay. A low export rate alongside high `paying_now` points
 to onboarding friction, not channel quality.
+
+## AI assistants
+
+What ChatGPT, Claude, Perplexity and similar tools can read about SupoClip, and how to be named more often.
+
+**On the site**
+
+- Every public page has a Markdown copy: add `.md` to its URL (`/index.md` for home), or send `Accept: text/markdown`.
+- `/llms.txt` lists them with the key facts. `/llms-full.txt` holds all of them in one file.
+- The copies are made from the live HTML (`src/server/agent-markdown.ts`), so edit the page, not the copy. A new static page
+  needs its path in `src/lib/markdown-paths.ts`; a test fails until it is there.
+- Don't add a `loading.tsx` above public pages. Next.js then sends "Loading…" first with the text in a hidden element
+  that needs JavaScript, and missing pages answer 200 instead of 404. App sections have their own.
+
+**Off the site**
+
+Assistants lean on other people's lists, so a listing often counts for more than another page of ours. State the license as it
+is: several of these sites only accept OSI-approved licenses.
+
+- GitHub: description and topics on the repository.
+- Directories: AlternativeTo (OpusClip alternatives), openalternative.co, awesome-selfhosted.
+- MCP: the official MCP registry and mcpservers.org.
+- Search: submit the sitemap in Bing Webmaster Tools and Google Search Console.
+
+**Measuring**
+
+Once a month, ask each assistant the same questions in a signed-out chat and note whether SupoClip is named, its position and
+which pages are cited: "best open-source OpusClip alternatives", "self-hosted OpusClip alternative", "OpusClip alternative
+without a watermark". Ask each one a few times, because answers vary. Visits from ChatGPT carry `utm_source=chatgpt.com`.

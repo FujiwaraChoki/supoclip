@@ -1,7 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 
-import { ArticleShell } from "@/components/articles/article-shell";
+import { ArticleShell, CodeBlock } from "@/components/articles/article-shell";
 import { ArticleClipExamples } from "@/components/articles/article-clip-examples";
 import type { Locale } from "@/i18n/config";
 import { getArticleClipGallery, getArticleVideoObjects } from "@/lib/article-clips";
@@ -22,6 +22,7 @@ export function CreatorGuideArticle({ guide, locale = "en" }: { guide: CreatorGu
         <section key={section.id} aria-labelledby={section.id} className="space-y-5">
           <h2 id={section.id}>{section.heading}</h2>
           {section.paragraphs.map((paragraph) => <p key={paragraph}>{paragraph}</p>)}
+          {section.code ? <CodeBlock label={section.code.label}>{section.code.body}</CodeBlock> : null}
           {section.steps ? <ol>{section.steps.map((step) => <li key={step}>{step}</li>)}</ol> : null}
           {section.bullets ? <ul>{section.bullets.map((bullet) => <li key={bullet}>{bullet}</li>)}</ul> : null}
           {section.table ? (

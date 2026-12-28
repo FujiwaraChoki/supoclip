@@ -14,6 +14,8 @@ import { authClient, useSession } from "@/lib/auth-client";
 import { signInPath } from "@/lib/auth-redirect";
 
 interface ConsentRequest {
+  /** The desktop app signs in; a connector gets an API key. */
+  kind?: "desktop" | "connector";
   client_name: string;
   redirect_host: string;
   email_verified: boolean;
@@ -201,7 +203,7 @@ function Consent() {
       </div>
 
       <p className="mt-4 text-xs text-muted-foreground">
-        {t.rich("keyNote", {
+        {t.rich(request.kind === "desktop" ? "desktopNote" : "keyNote", {
           key: t("keyName", { name }),
           strong: (chunks) => <span className="font-medium text-foreground">{chunks}</span>,
           settings: (chunks) => <Link href="/settings/api-keys" className="underline underline-offset-4">{chunks}</Link>,
@@ -209,7 +211,8 @@ function Consent() {
       </p>
       <p className="mt-2 text-xs text-muted-foreground">
         {t.rich("redirectNote", {
-          host: request.redirect_host,
+          // The app listens on 127.0.0.1, which says nothing to the person.
+          host: request.kind === "desktop" ? name : request.redirect_host,
           strong: (chunks) => <span className="font-medium text-foreground">{chunks}</span>,
         })}
       </p>

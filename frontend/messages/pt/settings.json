@@ -178,6 +178,14 @@
     "loadFailed": "Não foi possível carregar as chaves de API",
     "createFailed": "Não foi possível criar a chave de API",
     "revokeFailed": "Não foi possível revogar a chave de API",
+    "desktop": {
+      "title": "App para computador",
+      "intro": "Computadores conectados ao app do SupoClip.",
+      "computer": "Computador",
+      "meta": "Conectado {created} · Último uso {used}",
+      "signOut": "Desconectar",
+      "signOutFailed": "Não foi possível desconectar este computador"
+    },
     "mcp": {
       "copy": "Copiar {label}",
       "tabs": {

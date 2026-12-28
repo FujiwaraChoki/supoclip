@@ -215,23 +215,13 @@ docker compose up -d
       <h2 id="upgrade">{t(`${slug}.upgrade.heading`)}</h2>
       <p>{t.rich(`${slug}.upgrade.intro`, { code })}</p>
       <CodeBlock label={t(`${slug}.install.labelTerminal`)}>{`
-docker compose exec -T postgres pg_dump -U supoclip supoclip > supoclip-$(date +%F).sql
-docker compose stop frontend backend worker
-old=$(git rev-parse HEAD)
-git pull
-git diff --name-only --diff-filter=A "$old" HEAD -- \\
-  'backend/migrations/*.sql' 'frontend/prisma/migrations/*/migration.sql'
-`}</CodeBlock>
-      <p>{t(`${slug}.upgrade.apply`)}</p>
-      <CodeBlock label={t(`${slug}.install.labelTerminal`)}>{`
-docker compose exec -T postgres psql -U supoclip -d supoclip -v ON_ERROR_STOP=1 -1 \\
-  < frontend/prisma/migrations/<new_migration>/migration.sql
-docker compose up -d --build
+./update.sh
 `}</CodeBlock>
       <p>
-        {t.rich(`${slug}.upgrade.prisma`, { code })}{" "}
-        <code>prisma migrate resolve --applied &lt;migration&gt;</code>
-        {t(`${slug}.upgrade.prismaAfter`)}
+        {t.rich(`${slug}.upgrade.details`, {
+          code,
+          guide: (chunks) => <a href={docs("docs/setup.md#update-supoclip")}>{chunks}</a>,
+        })}
       </p>
       <p>{t.rich(`${slug}.upgrade.volumes`, { code })}</p>
       <p>

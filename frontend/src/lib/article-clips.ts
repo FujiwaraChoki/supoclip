@@ -41,6 +41,15 @@ export function getArticleClip(id: string) {
 }
 
 export const articleClipGalleries: Record<string, ArticleClipGallery> = {
+  "how-much-time-does-ai-clipping-actually-save": {
+    afterSection: "editing",
+    heading: "Review two earlier edits of the same interview",
+    intro: "Use the source links to compare the finished cuts with the original.",
+    examples: [
+      { clipId: "ton-1", note: "Check whether the opening gives enough context for a new viewer." },
+      { clipId: "ton-2", note: "Listen for the opening idea and compare the caption spellings with the audio." },
+    ],
+  },
   "podcast-to-shorts": {
     afterSection: "example",
     heading: "From a recorded conversation to a complete answer",
@@ -98,7 +107,7 @@ export const articleClipGalleries: Record<string, ArticleClipGallery> = {
   "open-source-video-clippers": {
     afterSection: "supoclip",
     heading: "Actual output from the local SupoClip pipeline",
-    intro: "We generated these clips with the repository's processing service, local Whisper transcription, and an Ollama model for selection. They demonstrate SupoClip on two recordings; they are not a Clips AI or Auto-Editor benchmark.",
+    intro: "We generated these clips with the repository's processing service, local Whisper transcription, and an Ollama model for selection. They demonstrate SupoClip on two recordings; they are not a benchmark against the other projects.",
     examples: [
       { clipId: "price-1", note: "Use this longer talk to inspect the final selection, captions, and composition. The attribution file records the source and the processing configuration." },
       { clipId: "ton-1", note: "Compare the same workflow on an interview. Different source footage is useful for evaluating output; it does not establish that one tool is faster or better than another." },

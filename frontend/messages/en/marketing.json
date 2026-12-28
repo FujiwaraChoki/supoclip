@@ -140,8 +140,8 @@
     "blog_supoclip_vs_opusclip": {
       "label": "SupoClip vs OpusClip",
       "eyebrow": "Comparison",
-      "title": "SupoClip vs OpusClip: a sourced comparison",
-      "description": "Pricing model, deployment, watermarks, and workflow, with every claim linked to a source."
+      "title": "Compare SupoClip and OpusClip on one interview",
+      "description": "Check source minutes, watermarks and editing effort using two example clips."
     },
     "blog_best_free_opusclip_alternative": {
       "label": "Self-hosted OpusClip alternative",
@@ -179,9 +179,27 @@
     "changelog": {
       "label": "Changelog"
     },
+    "blog_manage_short_form_content_for_five_clients": {
+      "eyebrow": "Agency workflow",
+      "title": "Manage short-form content for five clients",
+      "label": "Manage five clients",
+      "description": "Budget source minutes and organize a weekly review and delivery calendar for five shows."
+    },
+    "blog_automate_weekly_podcast_workflow": {
+      "eyebrow": "Automation workflow",
+      "title": "Automate a weekly podcast workflow",
+      "label": "Automate podcast workflow",
+      "description": "Queue highlights through the API or an assistant and review clips before scheduling."
+    },
+    "blog_how_much_time_does_ai_clipping_actually_save": {
+      "eyebrow": "Time breakdown",
+      "title": "How much time does AI clipping actually save?",
+      "label": "AI clipping time saved",
+      "description": "Separate unattended processing time from active editing minutes with a timed interview test and stage-by-stage breakdown."
+    },
     "blog_podcast_to_shorts": {
       "eyebrow": "Podcast clips",
-      "title": "Turn a video podcast into Shorts and Reels",
+      "title": "How to turn a podcast into 10 Shorts",
       "label": "Podcast to Shorts",
       "description": "Choose complete ideas, correct captions, and follow real clips back to the source."
     },
@@ -229,15 +247,18 @@
     },
     "blog_open_source_video_clippers": {
       "eyebrow": "Open-source comparison",
-      "title": "Compare SupoClip, Clips AI, and Auto-Editor",
-      "label": "Open-source video clippers",
-      "description": "Choose an app, Python library, or command-line tool for the editing job you need."
+      "title": "Open-source OpusClip alternatives",
+      "label": "Open-source alternatives",
+      "description": "SupoClip, AutoClip, OpenShorts and others: setup, offline use and licenses."
     },
     "faq": {
       "label": "FAQ"
     },
     "examples": {
       "label": "Example clips"
+    },
+    "downloads": {
+      "label": "Desktop app"
     }
   },
   "nav": {
@@ -818,5 +839,13 @@
       "title": "Your first clip is free. Paste a video.",
       "selfHost": "Or self-host free"
     }
+  },
+  "desktop": {
+    "badge": "Alpha",
+    "title": "Also an app on your computer",
+    "body": "Paste a link or drop in a video. When your clips are ready, save them all or drag one straight into another app.",
+    "cta": "Download the app",
+    "systems": "For Mac, Windows, and Linux",
+    "pictureAlt": "The SupoClip desktop app with six finished clips and one selected"
   }
 }

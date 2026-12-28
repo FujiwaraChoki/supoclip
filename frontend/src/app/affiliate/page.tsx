@@ -18,6 +18,7 @@ import {
   firstYearCommission,
 } from "@/lib/creator-commission";
 import { getSiteUrl } from "@/lib/site";
+import { pageAlternates } from "@/lib/seo";
 
 const APPLY_HREF = "/settings/creator-program";
 const TERMS = {
@@ -41,7 +42,7 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     title: { absolute: title },
     description,
-    alternates: { canonical: `${siteUrl}/affiliate` },
+    alternates: pageAlternates("/affiliate"),
     openGraph: {
       title,
       description,

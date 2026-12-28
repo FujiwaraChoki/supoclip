@@ -1,0 +1,60 @@
+[package]
+name = "supoclip-desktop"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93"
+description = "Turn long videos into short clips"
+license-file = "LICENSE"
+repository = "https://github.com/FujiwaraChoki/supoclip"
+publish = false
+
+[lib]
+name = "supoclip_desktop"
+path = "src/lib.rs"
+[[bin]]
+name = "supoclip-desktop"
+path = "src/main.rs"
+
+[dependencies]
+# Checks the signature of updates. `ureq` brings it along anyway.
+aws-lc-rs = { version = "1", default-features = false }
+# Not on crates.io yet and its interface still changes, so it is pinned to one commit.
+hayai = { git = "https://github.com/yvescomputer/hayai", rev = "2c809a7", default-features = false, features = ["a11y", "images", "x11"] }
+base64 = "0.22"
+getrandom = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+ureq = { version = "3", features = ["json"] }
+url = "2"
+
+# The system's own place for secrets.
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6", default-features = false, features = ["apple-native"] }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSResponder", "NSView", "objc2-quartz-core"] }
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVPlayer", "AVPlayerItem"] }
+objc2-av-kit = { version = "0.3", default-features = false, features = ["std", "AVPlayerView", "objc2-app-kit", "objc2-av-foundation"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSURL"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer"] }
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3.6", default-features = false, features = ["windows-native"] }
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6", default-features = false, features = ["async-secret-service", "async-io", "crypto-rust"] }
+
+# What `hayai build` packs. The id is the window's app_id.
+[package.metadata.hayai]
+name = "SupoClip"
+id = "com.supoclip.desktop"
+icon = "assets/icon"
+categories = "AudioVideo;Video"
+
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 3
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

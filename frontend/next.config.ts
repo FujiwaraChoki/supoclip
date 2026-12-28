@@ -2,6 +2,8 @@ import type { NextConfig } from "next";
 import createNextIntlPlugin from "next-intl/plugin";
 import { withPostHogConfig } from "@posthog/nextjs-config";
 
+import { markdownRewrites } from "./src/lib/markdown-paths";
+
 const withNextIntl = createNextIntlPlugin("./src/i18n/request.ts");
 
 const isPostHogEnabled = Boolean(process.env.NEXT_PUBLIC_POSTHOG_KEY?.trim());
@@ -58,14 +60,19 @@ const nextConfig: NextConfig = {
       "/tours/:path*",
       "/billing/:path*",
       "/brand/:path*",
-      "/blog/:path*",
+      // Only the pictures: articles depend on the reader's language.
+      "/blog/:file.webp",
+      "/desktop/:path*",
     ].map((source) => ({
       source,
       headers: [{ key: "Cache-Control", value: STATIC_MEDIA_CACHE_CONTROL }],
     }));
   },
+  async redirects() {
+    return [{ source: "/download", destination: "/downloads", permanent: false }];
+  },
   async rewrites() {
-    return [
+    const afterFiles = [
       {
         source: "/js/script.js",
         destination: "https://datafa.st/js/script.js",
@@ -76,6 +83,8 @@ const nextConfig: NextConfig = {
       },
       ...posthogRewrites,
     ];
+    // Before the pages: `/faq` answers Markdown when a client asks for it.
+    return { beforeFiles: markdownRewrites, afterFiles, fallback: [] };
   },
 };
 

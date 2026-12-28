@@ -4,6 +4,24 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-28
+
+- **New:** The desktop app updates itself. It downloads a new version in the background, and **Restart** at the bottom left installs it. If you have 0.1.0, download the app once more from [/downloads](https://www.supoclip.com/downloads). ([#783](https://github.com/FujiwaraChoki/supoclip/pull/783))
+- **New:** AI assistants can read SupoClip's public pages as plain text. Add `.md` to a page's address, or start at [/llms.txt](https://www.supoclip.com/llms.txt). ([#784](https://github.com/FujiwaraChoki/supoclip/pull/784))
+- **Improved:** The guide to open-source OpusClip alternatives now compares SupoClip with AutoClip, OpenShorts, Clipsmith, FunClip and Clips AI, including what each license allows. ([#784](https://github.com/FujiwaraChoki/supoclip/pull/784))
+- **Fixed:** Addresses that don't exist now show "Page not found" to search engines too. ([#784](https://github.com/FujiwaraChoki/supoclip/pull/784))
+- **New:** Download the desktop app for Mac, Windows or Linux at [/downloads](https://www.supoclip.com/downloads). It is still an early alpha. When the app changes, a new version is there the next day. ([#781](https://github.com/FujiwaraChoki/supoclip/pull/781))
+- **Fixed:** Dynamic edits no longer put a song over a video that already has music or an audience laughing and clapping. They also add none when nothing in the clip says what mood it is in, so a quiet scene no longer gets an upbeat track. You can still pick a mood yourself. ([#779](https://github.com/FujiwaraChoki/supoclip/pull/779))
+- **New:** SupoClip has a desktop app for Mac, Windows and Linux, as an early alpha. Paste a link or drop in a video, then play your clips, save them or drag them into another app. You sign in through your browser, and Agents & API lists every signed-in computer so you can sign it out. It works with your own server too. For now you [build it from source](https://github.com/FujiwaraChoki/supoclip/blob/main/desktop/README.md). ([#775](https://github.com/FujiwaraChoki/supoclip/pull/775))
+- **Improved:** When you generate Highlights from more than an hour of recorded video and the clips total less than 10% of the time processed, only 75% of that time counts toward your allowance, rounded up to the minute. ([#772](https://github.com/FujiwaraChoki/supoclip/pull/772))
+- **Fixed:** Docker Compose now passes the Pexels key from the root .env file to the API and workers. Select “Prefer saved” in Admin to keep using a saved key. ([#771](https://github.com/FujiwaraChoki/supoclip/pull/771))
+- **New:** Self-hosted installations can choose Pixabay or Pexels for automatic B-roll and editor searches. ([#771](https://github.com/FujiwaraChoki/supoclip/pull/771))
+- **Improved:** Self-hosted installs now use the production frontend by default. The startup script waits for services to be healthy before showing the app link. ([#770](https://github.com/FujiwaraChoki/supoclip/pull/770))
+- **Fixed:** Sign-in works on self-hosted ARM64 installations using the production frontend image. ([#549](https://github.com/FujiwaraChoki/supoclip/pull/549))
+- **New:** Plan podcast Shorts, organize work for five clients, automate weekly submissions and measure editing time per approved clip. ([#766](https://github.com/FujiwaraChoki/supoclip/pull/766))
+- **Improved:** Compare SupoClip and OpusClip with a single interview, two example clips and a checklist for recording edits and processing time. ([#767](https://github.com/FujiwaraChoki/supoclip/pull/767))
+- **New:** Self-hosters can run `./update.sh` to back up PostgreSQL, update SupoClip and check that services are healthy. Run `./update.sh --check` to preview changes. ([#774](https://github.com/FujiwaraChoki/supoclip/pull/774))
+
 ## 2026-12-27
 
 - **Fixed:** The Creator Program application form now appears for eligible creators even when their device clock is slow. ([#765](https://github.com/FujiwaraChoki/supoclip/pull/765))

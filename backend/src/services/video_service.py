@@ -94,6 +94,7 @@ from ..edit_fx.rng import plan_seed
 from ..edit_fx.settings import read_edit_style
 from ..media.common import hook_title_window
 from ..media.fx_chain import FxRenderInput
+from ..media.source_music import needs_no_song
 from ..broll import BRollSession, broll_configured, broll_overlays_for, plan_clip_broll
 from ..clip_source_map import (
     save_clip_vertical_layout,
@@ -449,6 +450,19 @@ async def _attach_reaction_files(plan: FxPlan, scratch: Path) -> tuple[FxPlan, D
     return plan, files
 
 
+async def _without_second_song(plan: FxPlan, video_path: Path, keep_ranges: List[tuple]) -> FxPlan:
+    """``plan`` without its own music when the video plays some under the clip, or an audience is heard. A mood picked by hand stays:
+    somebody asked for that song. Unreadable sound counts as music, the smaller mistake of the two."""
+    if plan.music is None or plan.style.music_mood != "auto":
+        return plan
+    try:
+        found = await run_in_thread(needs_no_song, video_path, keep_ranges)
+    except Exception as exc:  # noqa: BLE001 - never costs the clip its other effects
+        logger.warning("source_music_failed error=%s; adding no music", type(exc).__name__)
+        found = True
+    return plan.model_copy(update={"music": None}) if found else plan
+
+
 async def plan_clip_fx(
     *,
     video_path: Path,
@@ -549,9 +563,11 @@ async def plan_clip_fx(
             output_offsets=output_offsets, group_output_starts=group_output_starts, broll_placements=placements,
             hook_title=hook_title, max_clip_seconds=max_clip_seconds,
         )
+    plan = await _without_second_song(plan, video_path, keep_ranges)
     logger.info(
-        "fx_plan clip=%s rule=%s timing=%s beats=%d cues=%d intensity=%s template=%s",
-        clip_index + 1, rule, timing, len(beats.beats) if beats else 0, len(plan.cues), style.intensity, template,
+        "fx_plan clip=%s rule=%s timing=%s beats=%d cues=%d music=%s intensity=%s template=%s",
+        clip_index + 1, rule, timing, len(beats.beats) if beats else 0, len(plan.cues),
+        plan.music.bed if plan.music else None, style.intensity, template,
     )
     return _FxPlanned(plan=plan, beats=beats, words=words, timing=timing, rule=rule, face_track=face_track), placements
 

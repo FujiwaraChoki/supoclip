@@ -42,10 +42,11 @@ const post = (
 export const creatorGuides: CreatorGuide[] = [
   {
     post: {
-      ...post("podcast-to-shorts", "How to Turn a Video Podcast into Shorts and Reels", "Turn a video podcast into captioned Shorts and Reels: choose standalone moments, fix speaker framing, review subtitles, and export clips with SupoClip.", ["podcast to shorts", "podcast clips", "podcast to reels", "video podcast clipper"], "7 min read"),
+      ...post("podcast-to-shorts", "How to Turn a Podcast into 10 Shorts", "Plan ten distinct cuts from one podcast, find stories the first pass missed and check each captioned Short against the original.", ["podcast to shorts", "podcast clips", "podcast to reels", "video podcast clipper"], "7 min read"),
+      updatedAt: "2026-12-28",
       image: { src: "/clips/articles/ton-source.jpg", alt: "Ton Roosendaal in the source interview used for the SupoClip conversation clipping example", width: 960, height: 540 },
     },
-    intro: "A useful podcast clip gives a new viewer a complete idea without asking them to watch the episode first. Start with a question, surprising observation, or specific lesson; keep the explanation that earns the payoff. Here is a repeatable way to do that with a video podcast, from the original recording to the final vertical export.",
+    intro: "Ten Shorts is an editorial target. A strong episode might give you four lessons, three mistakes, two stories and one surprising answer. Give each a working title before editing. If two titles promise the same thing, keep the better answer and leave the slot empty.",
     sections: [
       {
         id: "prepare", heading: "1. Start with a recording you can repurpose",
@@ -53,8 +54,8 @@ export const creatorGuides: CreatorGuide[] = [
         bullets: ["Keep an episode title, guest name, and source link with your project notes.", "Check source duration against your hosted plan before submitting a long episode.", "If a source link cannot be imported, upload your own original video file."],
       },
       {
-        id: "select", heading: "2. Generate candidates, then choose complete ideas",
-        paragraphs: ["Paste the episode link into SupoClip or upload the file. The app transcribes speech and proposes short segments. Treat the scores as a review order: a high score tells you which candidate to inspect first, not how many views it will receive.", "Play each candidate without the rest of the conversation. Can you identify the subject in the opening sentence? Does the answer deliver something specific? A clip that starts with ‘that was the problem’ needs an earlier sentence or a different starting point. Trim greetings and repeated setup, but keep any qualification that changes the speaker's meaning."],
+        id: "select", heading: "2. Make a first cut, then look for missing stories",
+        paragraphs: ["Paste the episode link into SupoClip or upload the file. The app transcribes speech and proposes short segments. Start with Highlights. Write down a title and timestamp for each keeper. Suppose six survive. Check the show notes for the other four, then review those passages in the source recording. Use Topic for a specific missing story, such as the first failed launch. Check the extra processing allowance before starting another run.", "Play each candidate without the rest of the conversation. Can you identify the subject in the opening sentence? Does the answer deliver something specific? A clip that starts with ‘that was the problem’ needs an earlier sentence or a different starting point. Trim greetings and repeated setup, but keep any qualification that changes the speaker's meaning."],
         links: [{ href: "/blog/find-best-moments-in-video", label: "Use the highlight-selection checklist" }],
       },
       {
@@ -68,7 +69,7 @@ export const creatorGuides: CreatorGuide[] = [
       },
       {
         id: "publish", heading: "4. Export each clip with a clear reason to watch",
-        paragraphs: ["Export using the preset for your destination. Give each clip a title that describes the actual takeaway. Avoid a dramatic hook that the guest never supports: people should find the promised answer inside the clip.", "Publish the exported file to Reels, or post to YouTube through SupoClip where publishing is enabled for your account. Scheduling depends on your plan and the deployment's publishing access. Keep the episode link in the appropriate description or profile destination so interested viewers can continue watching."],
+        paragraphs: ["Export using the preset for your destination. Give each clip a title that describes the actual takeaway. Avoid a dramatic hook that the guest never supports: people should find the promised answer inside the clip.", "Try a two-week calendar with one clip each weekday. Alternate practical lessons with stories. On Creator or Team, schedule approved clips to connected YouTube or TikTok accounts. For Reels, export the file and upload it to Instagram. Keep the episode link in the appropriate description or profile destination so interested viewers can continue watching."],
         bullets: ["Watch the exported file, including the first and last seconds.", "Check that important text survives the destination app's overlays.", "Record which episode and source moment each clip came from.", "Review actual viewing and response data before deciding which topics to clip next."],
         links: [{ href: "/blog/schedule-week-of-youtube-shorts", label: "Build a week of Shorts from one recording" }],
       },
@@ -79,7 +80,7 @@ export const creatorGuides: CreatorGuide[] = [
       { question: "Can a short clip omit the interviewer's question?", answer: "Yes, when the answer names its subject and makes sense on its own. Otherwise keep a short version of the question or choose an earlier starting point that preserves the context." },
     ],
     cta: { title: "Turn your next podcast episode into clips", body: "Bring one video episode. Review the suggested moments, correct the captions, and export the clips you would actually publish. Hosted SupoClip is paid; self-hosting is another option.", label: "Clip my podcast" },
-    related: ["/blog/find-best-moments-in-video", "/blog/word-by-word-video-captions", "/youtube-shorts-clipper"],
+    related: ["/blog/automate-weekly-podcast-workflow", "/blog/how-much-time-does-ai-clipping-actually-save", "/blog/manage-short-form-content-for-five-clients"],
   },
   {
     post: post("find-best-moments-in-video", "How to Find the Best Moments in a Long Video", "Choose stronger video highlights with a practical checklist for hooks, context, payoff, and clean cuts. Use AI suggestions without relying on a virality score.", ["find best moments in video", "find video highlights", "AI highlight detection", "choose podcast clips"], "6 min read"),
@@ -299,46 +300,243 @@ export const creatorGuides: CreatorGuide[] = [
     related: ["/blog/podcast-to-shorts", "/youtube-shorts-clipper", "/blog/repurpose-webinar-clips"],
   },
   {
-    post: { ...post("open-source-video-clippers", "Open-Source Video Clippers: SupoClip, Clips AI, and Auto-Editor", "Compare an open-source clipping app, a Python clipping library, and a command-line editor. Understand their workflows, setup tradeoffs, and how to test your own footage.", ["open source video clippers", "open source clipping tool", "Clips AI vs SupoClip", "self hosted video clipper"], "6 min read"), eyebrow: "Open-source comparison", category: "Comparison" },
-    intro: "Open-source video tools solve different parts of the editing job. A complete clipping app, a Python library, and an editor that removes quiet sections are not interchangeable. Choose based on the workflow you need to finish, then test the same recording before committing your archive to it.",
+    post: {
+      ...post("open-source-video-clippers", "Open-Source OpusClip Alternatives You Can Self-Host", "SupoClip, AutoClip, OpenShorts, Clipsmith, FunClip and Clips AI compared: what each one does, how you install it, whether it runs offline, and what its license allows.", ["open source OpusClip alternative", "self hosted OpusClip alternative", "open source video clippers", "SupoClip vs OpenShorts", "SupoClip vs AutoClip"], "6 min read"),
+      eyebrow: "Open-source comparison", category: "Comparison", updatedAt: "2026-12-28",
+    },
+    intro: "The main self-hosted alternatives to OpusClip are SupoClip, AutoClip, OpenShorts and Clipsmith. All four take a long video and return captioned vertical clips. SupoClip is a browser app with a timeline editor and an optional hosted version. AutoClip is a desktop app. OpenShorts is a web dashboard you run with Docker. Clipsmith is a small local tool for ordinary laptops.",
     sections: [
       {
-        id: "scope", heading: "What this comparison establishes",
-        paragraphs: ["This is a documentation-based comparison reviewed on October 26, 2026. We build SupoClip, so our product is included with that relationship disclosed. We inspected the projects' official documentation; we did not run Clips AI or Auto-Editor on a shared test recording and make no speed, quality, or engagement ranking.", "The practical distinction is the starting point. SupoClip is an application with a browser workflow. Clips AI provides Python building blocks. Auto-Editor automates editing decisions such as which sections to retain based on signals like audio loudness. Those are useful choices for different jobs."],
-      },
-      {
-        id: "compare", heading: "Compare the kind of tool before comparing features",
-        paragraphs: ["Use the table to choose what to evaluate, not as a benchmark. A library may be the right choice inside your own application even when a creator would prefer an interface. An automatic cleanup tool may solve your problem without selecting social highlights at all."],
-        table: { caption: "Documented workflow differences; no comparative runtime testing", headers: ["Project", "Documented starting point", "Who should evaluate it"], rows: [
-          ["SupoClip", "Browser app with clip discovery, captions, framing, editing, and export", "Creators wanting a complete workflow; teams wanting to self-host an app"],
-          ["Clips AI", "Python library for transcript-based clip discovery and aspect-ratio resizing", "Developers assembling a video-processing pipeline"],
-          ["Auto-Editor", "Command-line editing based on signals including audio loudness", "Editors automating cleanup or rule-based timeline work"],
+        id: "compare", heading: "The options side by side",
+        paragraphs: ["We build SupoClip, so read this knowing that. The facts come from each project's own README and license, read on December 28, 2026. We did not run the tools against each other, so nothing here ranks speed or clip quality."],
+        table: { caption: "Self-hosted AI video clippers, from their own documentation on December 28, 2026", headers: ["Project", "What you get", "How you run it", "Works without cloud AI", "License"], rows: [
+          ["SupoClip", "Browser app: scored clip picks, 9:16 face framing, word-synced captions, timeline editor, publishing and an API", "Docker Compose, or the paid hosted and iOS apps", "Yes, with Whisper and Ollama", "SupoClip Noncommercial 1.1: free for noncommercial use and for individual creators, including monetized channels"],
+          ["AutoClip (zhouxiaoka)", "Desktop app: clip picks, reframing, captions, covers, scheduling and an MCP server", "Installer for Apple Silicon Macs and Windows, or Docker", "Yes, with Whisper and Ollama or LM Studio", "MIT"],
+          ["OpenShorts", "Web dashboard: 3 to 15 clips per video, face tracking, split screen, captions, a clip editor, AI-actor videos, an API and an MCP server", "Docker, or its hosted version", "Yes, for picking clips, with a local model", "MIT"],
+          ["Clipsmith", "Local web page: ranked 30 to 60 second clips, face framing, word-by-word captions and YouTube posting", "Python, ffmpeg and Ollama, or Docker", "Yes, by default", "MIT"],
+          ["FunClip", "Local web page: transcribe, then cut by text or speaker. No vertical reframing", "Python", "Yes, for cutting by text or speaker", "MIT"],
+          ["Clips AI", "Python library for finding clips and resizing to follow speakers. No captions", "Python code you write", "Yes, but resizing needs a Hugging Face token", "MIT"],
         ] },
       },
       {
-        id: "supoclip", heading: "SupoClip: a clipping workflow with an interface",
-        paragraphs: ["SupoClip accepts supported source links and uploaded video, proposes segments from speech, and gives you an editor for cuts, captions, framing, and exports. You can use the paid hosted service, or self-host for noncommercial use or as an individual creator posting to your own monetized channels. Other commercial use of the self-hosted software, such as by companies, agencies, or for client work, requires prior written permission from Yves Computer Company LLC. The public demo shows actual generated clips with linked source moments.", "Self-hosting means operating the application, worker, database, media storage, and your chosen transcription and model providers. A local Whisper and Ollama configuration is available; using external providers changes where data is processed and what usage costs you incur. Choose the hosted service if your main goal is publishing rather than maintaining that stack."],
-        links: [{ href: "/demo", label: "Inspect real SupoClip output" }, { href: "/blog/self-host-supoclip-docker", label: "Read the setup requirements" }],
+        id: "choose", heading: "Which one to pick",
+        paragraphs: ["Start from how you want to work and what you will do with the clips."],
+        bullets: [
+          "You want an editor, publishing and clipping in one browser app: SupoClip.",
+          "You may stop running a server one day and want the same app hosted: SupoClip or OpenShorts.",
+          "You want an installer and no Docker: AutoClip.",
+          "You clip for clients or a company and need a license that allows it without asking: AutoClip, OpenShorts or Clipsmith, all MIT.",
+          "You have a laptop with no GPU and want everything offline: Clipsmith.",
+          "You are writing your own pipeline: Clips AI.",
+        ],
       },
       {
-        id: "alternatives", heading: "Clips AI and Auto-Editor: building blocks for different jobs",
-        paragraphs: ["Clips AI's official repository describes a Python library for spoken, narrative video. Its workflow transcribes with WhisperX, finds candidate clips from the transcript, and offers resizing that follows speakers. The documented installation includes Python dependencies, FFmpeg, and libmagic; its resizing example also requires a Hugging Face token for Pyannote. The project lists an MIT license. It is a candidate when you want programmatic control inside your own pipeline.", "Auto-Editor's official documentation describes automatic editing using methods including loudness, motion, and subtitles. Its repository presents a command-line application and lists the Unlicense. Evaluate it for repeatable cleanup or rule-based edits. Detecting a quiet section is a different problem from deciding whether an explanation will make a useful standalone social clip; test the operation you actually need."],
-        links: [{ href: "https://github.com/ClipsAI/clipsai", label: "Clips AI official repository and setup" }, { href: "https://auto-editor.com/", label: "Auto-Editor official documentation" }, { href: "https://github.com/WyattBlue/auto-editor", label: "Auto-Editor repository and license" }],
+        id: "supoclip", heading: "SupoClip",
+        paragraphs: ["SupoClip takes a YouTube, Twitch or Kick link or an uploaded file. It transcribes the video, scores the strongest moments for hook, engagement, value and shareability, and renders them as 9:16 clips with word-synced captions. Each clip opens in an editor where you can trim, split, merge, fix captions and change the framing. It can also make a numbered series, a recap, a trailer, or clips about one topic.", "A self-hosted copy adds no watermark and has no plan limits. You choose the AI: OpenAI, Google, Anthropic, OpenRouter or a local Ollama model for picking clips, and AssemblyAI, Soniox or local Whisper for transcription. You run the web app, API, worker, PostgreSQL and Redis, which Docker Compose starts together.", "The license is the main reason to choose something else. The source is public, and individual creators can earn from their clips without asking. Companies, agencies and client work need written permission, so it does not meet the Open Source Initiative's definition of open source."],
+        links: [{ href: "https://github.com/FujiwaraChoki/supoclip", label: "SupoClip source code" }, { href: "/blog/self-host-supoclip-docker", label: "Install SupoClip with Docker" }, { href: "/demo", label: "See real SupoClip clips" }],
       },
       {
-        id: "test", heading: "Run a fair test on your own footage",
-        paragraphs: ["Use one recording you know well and have permission to process. Mark a few moments you consider useful before running any tool. Include a speaker change, a difficult proper noun, and a visual event that the transcript does not explain. Those expose different strengths and limitations.", "Keep setup time separate from processing time. Record hardware, model choices, source duration, paid API usage, and how much manual editing was required. Compare only the tasks each tool is designed to perform; do not count missing social-highlight selection as a failed cleanup test."],
-        steps: ["Define the job: highlight discovery, captioned social exports, or recording cleanup.", "Record installation steps and the dependencies you actually need.", "Process the same source with documented settings and save the outputs.", "Check complete thoughts, crop stability, subtitle accuracy where applicable, and export usability.", "Add human review time and operating costs before choosing a workflow."],
-        links: [{ href: "/open-source-video-clipper", label: "Choose between hosted and self-hosted SupoClip" }],
+        id: "alternatives", heading: "AutoClip, OpenShorts and Clipsmith",
+        paragraphs: ["AutoClip from zhouxiaoka had the most GitHub stars of these projects when we checked, about 25,500. It ships installers for Apple Silicon Macs and 64-bit Windows, takes links, files and stream replays, and also targets Douyin and Xiaohongshu. A separate, smaller project by artbyjazi is also called AutoClip, so check which one a guide means.", "OpenShorts had about 10,900 stars. Besides clipping, it makes marketing videos with AI actors and writes YouTube titles and thumbnails. Its README estimates 5 to 8 minutes of CPU time for an 8-minute video. Its hosted version has a watermarked free plan.", "Clipsmith is much newer and smaller. It uses a local Qwen model through Ollama by default, so it needs no API key. Its README reports about 10 minutes for a 12-minute video on a 4-core laptop."],
+        links: [{ href: "https://github.com/zhouxiaoka/autoclip", label: "AutoClip repository" }, { href: "https://github.com/mutonby/openshorts", label: "OpenShorts repository" }, { href: "https://github.com/AbdulSamad94/clipsmith", label: "Clipsmith repository" }],
+      },
+      {
+        id: "building-blocks", heading: "FunClip, Clips AI and Auto-Editor",
+        paragraphs: ["These solve part of the job. FunClip is good for cutting an exact passage out of a transcript, but you reframe the result elsewhere. Clips AI is a library for developers, and its repository has not changed since January 2024. Auto-Editor removes silence and dead time from a recording; it does not look for highlights."],
+        links: [{ href: "https://github.com/modelscope/FunClip", label: "FunClip repository" }, { href: "https://github.com/ClipsAI/clipsai", label: "Clips AI repository" }, { href: "https://github.com/WyattBlue/auto-editor", label: "Auto-Editor repository" }],
+      },
+      {
+        id: "test", heading: "Test two of them on your own video",
+        paragraphs: ["Use one recording you know well and have permission to process. It takes an afternoon and tells you more than any feature table."],
+        steps: ["Write down three moments you would clip yourself.", "Run the same video through both tools with their documented settings.", "Check whether each one found your moments, and whether clips start and end on complete thoughts.", "Watch the crop when speakers change, and look for caption errors on names.", "Count the minutes you spend fixing each clip before you would post it."],
+        links: [{ href: "/blog/free-opusclip-alternatives", label: "Compare hosted free plans too" }],
       },
     ],
     faqs: [
-      { question: "Which open-source video clipper is best?", answer: "The answer depends on the job. Evaluate SupoClip for a complete clipping interface, Clips AI for Python integration, and Auto-Editor for automated editing rules. This article does not establish a comparative quality or speed winner." },
-      { question: "Does open source mean processing has no cost?", answer: "No. You still provide hardware, storage, operating time, and any external services you choose. Check the project's license and the dependencies required for your particular workflow." },
-      { question: "Were all three tools tested on the same video?", answer: "No. This comparison uses official documentation and SupoClip's own implementation and demo. Use the test checklist to evaluate output on your recording; no cross-tool benchmark results are claimed here." },
+      { question: "What is the best open-source alternative to OpusClip?", answer: "It depends on how you want to work. SupoClip is a full browser app with a timeline editor, publishing and an optional hosted version. AutoClip is a desktop app you install. OpenShorts is a Docker dashboard that also makes AI-actor videos. If you need a license that allows company or client work without asking, choose AutoClip or OpenShorts, which are MIT-licensed." },
+      { question: "Is SupoClip open source?", answer: "SupoClip's source code is public on GitHub, and you can self-host and modify it. Its license is free for noncommercial use and for individual creators, including on monetized channels. Companies and client work need written permission, so it is not open source by the Open Source Initiative's definition." },
+      { question: "Can I run an OpusClip alternative completely offline?", answer: "Yes, for uploaded files. SupoClip, AutoClip and Clipsmith can transcribe with a local Whisper model and pick clips with a local language model. You need internet access to install them and to download videos from links." },
+      { question: "Do self-hosted clippers add a watermark?", answer: "SupoClip, OpenShorts and Clipsmith say they add none when you run them yourself. OpenShorts' hosted free plan does add one." },
+      { question: "Is self-hosting free?", answer: "The software costs nothing within its license. You still supply the computer, and cloud AI providers charge for what you use. Local models avoid that cost but run slower on a weak machine." },
     ],
-    cta: { title: "Try the complete SupoClip workflow", body: "Use the paid hosted app to start with a recording, or follow the self-hosting guide if you want to operate the application yourself.", label: "Start with SupoClip" },
+    cta: { title: "Try SupoClip", body: "Install it with Docker on your own computer, or use the paid hosted app.", label: "Start with SupoClip" },
     related: ["/open-source-video-clipper", "/blog/self-host-supoclip-docker", "/blog/supoclip-vs-opusclip"],
+  },
+  {
+    post: {
+      ...post(
+        "manage-short-form-content-for-five-clients",
+        "How to Manage Short-Form Content for Five Clients",
+        "Run a repeatable weekly short-form workflow for five podcast or video clients: plan source-minute budgets, organize show briefs, share clean approval links, and ship without cross-client mistakes.",
+        ["manage short-form content for multiple clients", "agency short form video workflow", "podcast clipping agency workflow", "manage 5 clients shorts reels tiktok", "client approval workflow video clips"],
+        "3 min read",
+      ),
+      eyebrow: "Agency workflow",
+      publishedAt: "2026-12-28",
+      updatedAt: "2026-12-28",
+    },
+    intro: "Five weekly shows can fit in one editing calendar. The difficult part is keeping each brand, approval and destination straight when a producer sends a last-minute change. Here is a four-week example with 22 short videos due each week.",
+    sections: [
+      {
+        id: "capacity", heading: "1. Count the minutes you receive",
+        paragraphs: ["Add the length of each source recording before quoting the job. These five shows total 260 minutes each week. That becomes 1,040 minutes over four weeks or 1,300 over five. With a 1,500-minute Creator allowance, a fifth week leaves 200 minutes for extra recordings and repeat runs."],
+        table: {
+          caption: "One editor, five shows and four weekly deliveries",
+          headers: ["Show", "Weekly input", "Four weeks", "Weekly output", "Delivery"],
+          rows: [
+            ["Founder podcast", "60 min", "240 min", "5 Shorts", "YouTube"],
+            ["Customer interviews", "45 min", "180 min", "4 clips", "Approved files"],
+            ["Coaching show", "50 min", "200 min", "5 clips", "TikTok"],
+            ["Design roundtable", "60 min", "240 min", "4 Reels", "Instagram exports"],
+            ["Engineering vlog", "45 min", "180 min", "4 Shorts", "YouTube"],
+          ],
+        },
+      },
+      {
+        id: "brand-system", heading: "2. Keep a one-page brief per show",
+        paragraphs: ["For every show, save the approved font, caption size and position, brand colors, recurring spellings and one reference export. Give the brief a review date. When the brief changes, check a single new export on a phone before restyling the rest."],
+        bullets: ["Name folders by show, episode and delivery date.", "Keep working files separate from approved exports.", "Record who can approve the cut and which account should publish it."],
+      },
+      {
+        id: "cadence", heading: "3. Leave room for revisions",
+        paragraphs: ["Start with the shows that need the longest review. While the next source processes, watch the previous cuts with sound on and then muted."],
+        table: {
+          caption: "A sample week with a one-day client review window",
+          headers: ["Day", "Production", "Review and delivery"],
+          rows: [
+            ["Monday", "Process the podcast and interviews", "Send both shortlists"],
+            ["Tuesday", "Cut coaching and design clips", "Collect Monday feedback"],
+            ["Wednesday", "Prepare the vlog", "Deliver the first two shows"],
+            ["Thursday", "Correct captions and crops", "Confirm remaining approvals"],
+            ["Friday", "Check all 22 exports", "Confirm destinations and record next dates"],
+          ],
+        },
+      },
+      {
+        id: "approval", heading: "4. Send each client the right version",
+        paragraphs: ["A read-only task link can expose the whole set of results. Open it in a signed-out browser and check every clip before sending. If only a few clips are approved for review, send those exported files separately.", "Ask for one reply per version with the clip title, timestamp and requested change. After an edit, confirm the new version with the approver before scheduling."],
+        links: [{ href: "/blog/word-by-word-video-captions", label: "Review caption timing and spelling" }],
+      },
+      {
+        id: "isolation", heading: "5. Separate access from publishing",
+        paragraphs: ["A solo editor can use Creator. Team includes three seats, a shared clip library and 60 pooled hours for $69 a month. Give each client a separate account if they require isolated access or billing.", "Before publishing, read the show name and destination back against the brief. For Instagram, export the Reel for upload. For scheduled YouTube or TikTok posts, confirm the channel, time zone and final status."],
+      },
+    ],
+    faqs: [
+      { question: "What if two clients deliver extra episodes?", answer: "Two more hour-long recordings add 120 minutes. In the five-week example that leaves 80 minutes on Creator. Check current usage before promising another batch." },
+      { question: "Can an agency self-host for free?", answer: "The individual creator exception covers your own channels. For client work, use a hosted subscription or obtain written permission for commercial self-hosting." },
+    ],
+    cta: { title: "Start with one show", body: "Test a complete review cycle with one episode before adding the other four.", label: "Try a first clip" },
+    related: ["/blog/tiktok-publishing-is-live", "/blog/automate-weekly-podcast-workflow", "/blog/how-much-time-does-ai-clipping-actually-save"],
+  },
+  {
+    post: {
+      ...post(
+        "automate-weekly-podcast-workflow",
+        "How to Automate a Weekly Podcast Workflow",
+        "Queue podcast highlights with the SupoClip REST API or an MCP assistant, avoid duplicate submissions and keep an editor in charge of publishing.",
+        ["automate weekly podcast workflow", "podcast clipping automation", "supoclip api", "supoclip mcp server", "automate podcast to shorts", "ai podcast workflow"],
+        "3 min read",
+      ),
+      eyebrow: "Automation workflow",
+      publishedAt: "2026-12-28",
+      updatedAt: "2026-12-28",
+    },
+    intro: "A weekly show needs one trigger and one person who can stop a bad cut. Automate the handoff from a finished recording to a shortlist, then ask an editor to approve the files and publishing schedule.",
+    sections: [
+      {
+        id: "no-code", heading: "1. Run the first episode by hand",
+        paragraphs: ["Paste an episode link or upload your recording. Choose Highlights and add a repeatable instruction such as ‘Look for concrete lessons and mistakes. Skip sponsor reads.’ Save that instruction with your show notes.", "Check each clip for a complete opening, accurate names and a usable crop. On Creator or Team, schedule approved clips for YouTube or TikTok. Confirm the result on the destination before repeating the workflow."],
+        links: [{ href: "/blog/schedule-week-of-youtube-shorts", label: "Plan a week of Shorts" }],
+      },
+      {
+        id: "api", heading: "2. Queue new episodes with the REST API",
+        paragraphs: ["Have your scheduler check the show feed for a new, approved video. Store the episode identifier alongside the returned task identifier. Skip episodes already queued. After an interrupted request, check the task list before trying again to avoid processing a recording twice.", "Create a key in Settings and load it from your scheduler’s secret store as SUPOCLIP_API_KEY. Set EPISODE_URL to a supported video link. This example needs curl and jq. Submitting an episode uses your processing allowance."],
+        code: {
+          label: "Queue highlights for one episode",
+          body: `set -eu
+: "$SUPOCLIP_API_KEY" "$EPISODE_URL"
+jq -n --arg url "$EPISODE_URL" '{
+  source: {url: $url},
+  workflow: "highlights",
+  clip_length: "medium",
+  instructions: "Choose concrete lessons. Skip sponsor reads."
+}' | curl --fail-with-body -sS https://api.supoclip.com/tasks/ \\
+  -H "Authorization: Bearer $SUPOCLIP_API_KEY" \\
+  -H "Content-Type: application/json" --data-binary @-`,
+        },
+        bullets: ["Use the returned identifier to check GET /tasks/{task_id} until the job completes or fails.", "Send the results to the editor. Pause on errors and check the source, permissions and remaining minutes before retrying."],
+      },
+      {
+        id: "mcp", heading: "3. Use an assistant as an alternative",
+        paragraphs: ["If your assistant supports MCP, connect https://mcp.supoclip.com/mcp and sign in. Use this route instead of submitting the same recording again through the API.", "Try this instruction with your episode link. “Check my remaining minutes and recent tasks. If this episode is new and fits, make highlights, wait for completion and list each clip with its timestamp. Leave all clips unpublished.”"],
+      },
+      {
+        id: "review", heading: "4. Give the editor a deadline",
+        paragraphs: ["For a Tuesday episode, queue the recording on Monday once the producer signs off. On Tuesday morning, review the shortlist against the original. Reserve Wednesday for corrections. Schedule the approved clips only after a final check of the destination account."],
+      },
+    ],
+    faqs: [
+      { question: "Does the API check my feed automatically?", answer: "Your scheduler detects a new episode and sends the request. SupoClip processes the supplied video." },
+      { question: "What if the episode arrives late?", answer: "Move the review date with it. Skip a publishing slot when no approved clip is available." },
+    ],
+    cta: { title: "Try a weekly workflow", body: "Start with one recording and check the shortlist before connecting your scheduler.", label: "Create a shortlist" },
+    related: ["/blog/podcast-to-shorts", "/blog/manage-short-form-content-for-five-clients", "/blog/schedule-week-of-youtube-shorts"],
+  },
+  {
+    post: {
+      ...post(
+        "how-much-time-does-ai-clipping-actually-save",
+        "How Much Time Does AI Clipping Actually Save?",
+        "Learn how to separate unattended processing time from active editing minutes, inspect a timed Creative Commons interview run, and test your own episodes with a stopwatch.",
+        ["how much time does ai clipping save", "ai video clipping time saved", "manual video editing vs ai clipping", "podcast clipping workflow time", "is ai video clipping worth it"],
+        "4 min read",
+      ),
+      eyebrow: "Time breakdown",
+      publishedAt: "2026-12-28",
+      updatedAt: "2026-12-28",
+      image: { src: "/clips/articles/ton-source.jpg", alt: "A speaker in the interview used for the local timing test", width: 960, height: 540 },
+    },
+    intro: "A fast render tells you little about how long an editor spent on a clip. To estimate the savings on a weekly show, time the work you do yourself and count only the videos you would publish.",
+    sections: [
+      {
+        id: "measured-run", heading: "What we measured on an 11-minute interview",
+        paragraphs: ["We timed two parts of a local run on an 11 minute, 41 second Creative Commons interview. The request for ten highlights timed out during analysis after ten minutes. We timed rendering separately using three selected passages. These measurements cannot establish an end-to-end speed or a saving over manual editing."],
+        table: {
+          caption: "Local processing on one recording, December 2026",
+          headers: ["Stage", "Wall time", "Result"],
+          rows: [
+            ["Audio preparation and transcription", "164.9 seconds", "1,764 timed words with Whisper small on CPU"],
+            ["Ten-clip selection", "600 seconds", "Timed out using a local 27B model"],
+            ["Concurrent rendering", "12.9 seconds", "Three captioned vertical 1080p files totaling 118.7 seconds"],
+          ],
+        },
+      },
+      {
+        id: "editing", heading: "Count the work after rendering",
+        paragraphs: ["The examples below are earlier reviewed exports from the same interview. Compare the cut starting at 08:04 with the original. Try starting eleven seconds later and listen for the context that disappears. An editor still needs to choose that boundary, check the captions and review the crop.", "Keep machine wait separate from hands-on work. A producer can review another show during transcription, but the wait still matters when the client expects delivery in an hour."],
+      },
+      {
+        id: "stopwatch", heading: "Measure active minutes per approved clip",
+        paragraphs: ["Set the same brief for both methods. For example, ask for five captioned vertical clips with complete answers, accurate names and no sponsor reads. Give two editors the same recording independently, or alternate methods across comparable episodes so knowing the timestamps does not favor the second attempt."],
+        steps: ["Time selection, trimming, framing, caption correction, review and delivery. Pause the active timer during unattended processing.", "Record elapsed time separately. Include retries, rejected cuts and the time spent learning a new setup.", "Apply the same acceptance criteria. Divide total active minutes by the number of approved clips. If none pass, record a failed run.", "Subtract assisted minutes per approved clip from manual minutes per approved clip. Repeat on several episodes."],
+        table: {
+          caption: "Worked example using hypothetical times",
+          headers: ["Method", "Active minutes", "Approved clips", "Minutes per clip"],
+          rows: [["Manual", "100", "5", "20"], ["Assisted", "60", "4", "15"]],
+        },
+      },
+      {
+        id: "interpret", heading: "Decide whether the result is useful",
+        paragraphs: ["The example saves five minutes per approved clip but falls one clip short of the brief. Include the cost of finishing that fifth cut before promising a delivery time. Compare interviews separately from visual demonstrations, where a transcript can miss the most important action."],
+      },
+    ],
+    faqs: [
+      { question: "How much time did the local test save?", answer: "We did not time a manual edit or a hosted run. The local timings cover specific processing stages only." },
+      { question: "Should I include caption corrections?", answer: "Yes. Count every correction and replay required to meet the publishing standard, even on clips you eventually discard." },
+    ],
+    cta: { title: "Time one episode", body: "Use your own footage and record how long it takes to approve the first clip.", label: "Try a first clip" },
+    related: ["/blog/supoclip-vs-opusclip", "/blog/podcast-to-shorts", "/blog/manage-short-form-content-for-five-clients"],
   },
 ];
 

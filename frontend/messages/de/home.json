@@ -76,7 +76,7 @@
   "captions": "Untertitel",
   "noCaptions": "Keine Untertitel",
   "broll": "B-Roll",
-  "brollHint": "Fügt Stock-Footage von Pexels ein, wo der Sprecher etwas Zeigbares nennt",
+  "brollHint": "Fügt Stock-Footage von {provider} ein, wo der Sprecher etwas Zeigbares nennt",
   "cleanup": "Bereinigung",
   "composerSettings": {
     "chip": "Einstellungen",

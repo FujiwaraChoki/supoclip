@@ -1,0 +1,53 @@
+name: Desktop
+
+# Apart from the other tests: production waits for every check of a commit, and a Mac to run on can take very long
+# to come. The app's tests bring their own server, so only a change to the app itself can break them.
+on:
+  push:
+    branches: [main]
+    paths:
+      - desktop/**
+      - "!desktop/**.md"
+      - "!desktop/*.sh"
+  pull_request:
+    paths:
+      - desktop/**
+      - "!desktop/**.md"
+      - "!desktop/*.sh"
+      - .github/workflows/desktop.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Our own Mac tests main and what the owner of the repository opens. It takes nothing from anybody else, whose code runs on GitHub's.
+        os:
+          - ${{ (github.event_name == 'push' || github.event.pull_request.user.login == github.repository_owner && github.event.pull_request.head.repo.full_name == github.repository) && 'supoclip-mac' || 'macos-26-intel' }}
+          - windows-latest
+          - ubuntu-24.04
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libwayland-dev fontconfig fonts-dejavu-core libxkbcommon0
+      - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      # Our own Mac keeps its things by itself.
+      - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
+        with:
+          workspaces: desktop
+          cache-on-failure: true
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked --no-fail-fast

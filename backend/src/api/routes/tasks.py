@@ -46,7 +46,7 @@ from ...repositories.upload_repository import get_stored_upload
 from ...services.billing_service import BillingService, BillingLimitExceeded, grants_paid_access, reduced_media_limits
 from ...auth_headers import AuthContext, resolve_auth_context, resolve_authenticated_user_id
 from ...repositories.team_repository import TeamRepository
-from ...analytics import capture_clip_export, capture_event, request_client, source_kind
+from ...analytics import capture_clip_export, capture_event, client_properties, source_kind
 from ...feature_flags import DYNAMIC_EDITS, client_platform, is_enabled as feature_enabled
 from ...edit_fx.contracts import EditStyle, GRADES, INTENSITIES, LISTED_FX_CAPTION_TEMPLATES, MOODS, is_fx_template
 from ...edit_fx.jobs import fx_active
@@ -1244,7 +1244,7 @@ async def _create_whole_video(
     }
     response = await _create_task(
         _BodyRequest(request, {**body, "source": first_source}, f"{idempotency_key}:part-1" if idempotency_key else None),
-        db, attempt, auth_ctx=auth_ctx,
+        db, attempt, auth_ctx=auth_ctx, whole_video_part=first.number,
     )
     session_id = await start_recording_session(
         db, user_id=user_id, team_id=team_id, platform=source_type, url=url, recording_id=recording_id,
@@ -1257,7 +1257,7 @@ async def _create_whole_video(
         "duration_minutes": int(math.ceil(duration / 60.0)),
         "parts": len(planned),
         "plan": summary.get("plan"),
-        "client": request_client(request),
+        **client_properties(request),
     })
     return {**response, "parts": _whole_video_parts_info(session_id, planned, part_seconds, duration)}
 
@@ -1281,13 +1281,16 @@ async def create_task(request: Request, db: AsyncSession = Depends(get_db)):
 async def _create_task(
     request: Request, db: AsyncSession, attempt: SourceAttempt, *,
     auth_ctx: Optional[AuthContext] = None, live_part: Optional[LivePart] = None,
-    recording_part: Optional[RecordingPart] = None,
+    recording_part: Optional[RecordingPart] = None, whole_video_part: Optional[int] = None,
 ):
-    """``auth_ctx``, ``live_part`` and ``recording_part`` are only passed internally.
+    """The keyword arguments are only passed internally.
 
     The live-session cron (live_sessions.py) passes them for the parts it adds;
-    ``_create_whole_video`` passes ``auth_ctx`` for a whole video's first part.
+    ``_create_whole_video`` passes ``auth_ctx`` and ``whole_video_part`` for a whole
+    video's first part, whose session doesn't exist yet.
     """
+    if recording_part is not None:
+        whole_video_part = recording_part.part.number
     data = await _read_json_object(request)
 
     raw_source = data.get("source")
@@ -1669,6 +1672,8 @@ async def _create_task(
                             **_stream_resolution_metadata(stream_metadata),
                             **({SOURCE_RANGE_KEY: source_range.to_metadata()} if source_range else {}),
                             **({"live": live_capture.metadata()} if live_capture is not None else {}),
+                            # Its minutes are credited with the whole video's, never on its own.
+                            **({"whole_video_part": whole_video_part} if whole_video_part is not None else {}),
                         },
                         source_url=raw_source["url"],
                         source_type=source_type,
@@ -1723,7 +1728,7 @@ async def _create_task(
                         "live_platform": live_capture.stream.platform} if live_capture is not None else {}),
                     "has_instructions": bool(workflow_spec.options.instructions),
                     "plan": billing.get("plan") if isinstance(billing, dict) else None,
-                    "client": request_client(request),
+                    **client_properties(request),
                     "processing_mode": processing_mode,
                     "output_format": output_format,
                     "clip_length": clip_length,
@@ -3218,6 +3223,8 @@ async def _unlock_preview_state(db: AsyncSession, task_service: TaskService, tas
         # Full HD: the 720p preview clip is rendered again with the rest.
         await task_service.clip_repo.delete_clips_by_task(db, task_id)
         await task_service.checkpoint_repo.forget_completed_positions(db, task_id)
+    else:
+        await task_service.checkpoint_repo.seed_preview_output(db, task_id)
     await task_service.task_repo.save_preview(
         db, task_id, {**(preview_state(task) or {}), "unlocked_at": datetime.now(timezone.utc).isoformat()}
     )

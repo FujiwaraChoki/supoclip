@@ -433,6 +433,26 @@ async def test_a_freed_slot_wakes_the_next_task_in_line(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_a_freed_slot_wakes_a_task_that_waits_on_the_canary_queue(monkeypatch):
+    account = await _account(monkeypatch, "wake-canary", 2)
+    t1, t2 = account.order
+    client, canary_queue = account.client, account.queue + "_canary"
+    monkeypatch.setenv("CANARY_QUEUE", canary_queue)
+    try:
+        assert await account.admit(t1) == "run"
+        due = await client.zscore(account.queue, account.job[t2])
+        await client.zrem(account.queue, account.job[t2])
+        await client.zadd(canary_queue, {account.job[t2]: due})
+        await account.finish(t1)
+        assert await wake_next_video_jobs(object(), client, account.user) == [t2]
+        assert await client.zscore(canary_queue, account.job[t2]) <= time.time() * 1000 < due
+        assert await client.zscore(account.queue, account.job[t2]) is None
+    finally:
+        await client.delete(canary_queue)
+        await account.cleanup()
+
+
+@pytest.mark.asyncio
 async def test_an_upload_hold_hands_its_slot_to_the_next_task(monkeypatch):
     account = await _account(monkeypatch, "upload-wake", 2)
     t1, t2 = account.order

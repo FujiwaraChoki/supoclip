@@ -537,8 +537,12 @@ def _apply_fx_setting(doc: dict, setting: str, value: str, seed: int) -> Optiona
     else:
         new = text
     fx = _fx(doc, seed)
+    chosen = {key: new}
+    if key == "music" and new and fx.get("music") is None and fx["style"].get("music_mood", "auto") == "auto":
+        # Asked for: "auto" may leave the draft without a song (the video has its own, or its mood is not known).
+        chosen["music_mood"] = fx.get("mood") or "chill"
     try:
-        fx["style"] = EditStyle.model_validate({**fx["style"], key: new}).model_dump()
+        fx["style"] = EditStyle.model_validate({**fx["style"], **chosen}).model_dump()
     except ValidationError:
         return f"{setting}: {value!r} isn't one of the choices"
     return None
@@ -833,6 +837,7 @@ async def apply_plan(
     fx_allowed: bool = False,
     fx_seed: int = 0,
     layout_has_zoompan: bool = False,
+    has_music: bool = False,
     fx_flag: bool = True,
     fx_baseline: Optional[dict] = None,
 ) -> tuple[EditDocument, list[str]]:
@@ -847,7 +852,7 @@ async def apply_plan(
     than ``fx_baseline`` (the saved draft; the given draft when omitted) is
     skipped with a note.
     """
-    from ..broll import broll_configured, choose_video, footage_from_video, search_pexels_videos
+    from ..broll import broll_configured, broll_provider, choose_video, footage_from_video, search_videos
 
     doc = document.model_dump()
     if not isinstance(fx_baseline, dict):
@@ -974,8 +979,9 @@ async def apply_plan(
                 notes.append(f"B-roll {op.query!r}: no free space at {start:.1f}s")
                 continue
             orientation, short_side = _broll_target(doc["framing"]["aspect"], width, height)
-            used = {b["footage"]["id"] for b in doc["broll"]}
-            videos = await search_pexels_videos(op.query, orientation)
+            provider = broll_provider()
+            used = {b["footage"]["id"] for b in doc["broll"] if b["footage"].get("provider", "pexels") == provider}
+            videos = await search_videos(op.query, orientation)
             video = choose_video(videos, end - start, orientation, used)
             footage = footage_from_video(video, short_side, orientation) if video else None
             if not footage:
@@ -1022,7 +1028,8 @@ async def apply_plan(
         style = result.fx.style if result.fx else EditStyle()
         try:
             result = resolve_document_fx(
-                result, style, seed=result.fx.seed if result.fx else fx_seed, layout_has_zoompan=layout_has_zoompan
+                result, style, seed=result.fx.seed if result.fx else fx_seed, layout_has_zoompan=layout_has_zoompan,
+                has_music=has_music,
             ).validate_duration(duration)
         except NeedsPlan:
             notes.append("Press Plan edits to tag beats first")
@@ -1206,7 +1213,7 @@ async def ai_edit_job(ctx: dict, job_id: str) -> None:
     await publish({"status": "running"})
     try:
         request = json.loads(raw)
-        # Admin-set keys (the Anthropic key, Pexels) live in the database.
+        # Admin-set keys (the Anthropic key, stock footage) live in the database.
         from ..database import AsyncSessionLocal
         from ..runtime_settings import load_runtime_settings_cache
 
@@ -1223,6 +1230,7 @@ async def ai_edit_job(ctx: dict, job_id: str) -> None:
                 document, plan, duration, width, height, fx_allowed=True,
                 fx_seed=int(request.get("fx_seed") or 0),
                 layout_has_zoompan=bool(request.get("layout_has_zoompan")),
+                has_music=bool(request.get("has_music")),
                 fx_flag=bool(request.get("fx_flag", True)),
                 fx_baseline=request.get("fx_baseline"),
             )

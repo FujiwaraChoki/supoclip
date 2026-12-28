@@ -1,0 +1,62 @@
+name: Self-hosted smoke test
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/selfhost.yml'
+      - 'scripts/selfhost-smoke/**'
+      - '.env.example'
+      - 'docker-compose.yml'
+      - 'start.sh'
+      - 'update.sh'
+      - 'scripts/selfhost-schema-repair.sql'
+      - 'init.sql'
+      - '**/Dockerfile*'
+      - '**/.dockerignore'
+      - 'frontend/prisma/**'
+      - 'frontend/src/app/api/**'
+      - 'frontend/src/lib/auth.ts'
+      - 'backend/src/**'
+      - 'backend/uv.lock'
+      - 'frontend/pnpm-lock.yaml'
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: selfhost-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fresh-install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      COMPOSE_FILE: docker-compose.yml:scripts/selfhost-smoke/compose.yml
+      TRANSCRIPTION_PROVIDER: whisper
+      LLM: ollama:smoke
+      FRONTEND_BUILD_TARGET: runner
+      NODE_ENV: production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure a fresh install
+        run: |
+          cp .env.example .env
+          for key in BETTER_AUTH_SECRET BACKEND_AUTH_SECRET APP_SETTINGS_ENCRYPTION_KEY; do
+            echo "$key=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          done
+      - name: Build the stack and wait for health checks
+        run: |
+          docker compose build frontend backend mcp
+          docker compose up -d --no-build --wait --wait-timeout 300
+      - name: Sign up, update, upload, render and probe the downloaded clip
+        run: bash scripts/selfhost-smoke/run.sh
+      - name: Show service health on failure
+        if: failure()
+        run: docker compose ps --all --format 'table {{.Service}}\t{{.State}}\t{{.Health}}'
+      - name: Remove the disposable stack
+        if: always()
+        run: docker compose down --volumes

@@ -1,0 +1,15 @@
+//! SupoClip on the desktop: a native client of the SupoClip API, made with Hayai.
+
+pub mod api;
+pub mod auth;
+pub mod cache;
+pub mod desktop;
+pub mod player;
+pub mod store;
+pub mod ui;
+pub mod update;
+pub mod upload;
+pub mod words;
+
+/// Names the window, the bundle, the folders and the entry in the keychain.
+pub const APP_ID: &str = "com.supoclip.desktop";

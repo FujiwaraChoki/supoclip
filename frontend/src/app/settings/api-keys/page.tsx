@@ -19,6 +19,7 @@ import { GITHUB_URL } from "@/lib/site";
 import { KeyClientSetup } from "@/components/mcp-setup";
 import { PAGE_NARROW, PageHeader, PageSection } from "@/components/app/page";
 import { AssistantConnect } from "@/components/assistant-connect";
+import { DesktopSessions } from "@/components/settings/desktop-sessions";
 import { apiKeyKeys, useApiKeys, type ApiKey } from "@/lib/queries/settings-api-keys";
 
 const DOCS = [
@@ -255,6 +256,8 @@ export default function ApiKeysPage() {
             </ul>
           )}
       </PageSection>
+
+      <DesktopSessions userId={session.user.id} />
       </div>
 
       <Dialog open={createOpen} onOpenChange={handleCreateOpenChange}>

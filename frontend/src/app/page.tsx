@@ -7,6 +7,7 @@ import { IntlScope } from "@/components/intl-scope";
 import { assignLanding, LANDING_COOKIE } from "@/lib/landing-experiment";
 import { getLandingFaqs } from "@/lib/landing-faq";
 import { APP_STORE_URL, COMPANY_NAME, COMPANY_PHONE, getSiteUrl } from "@/lib/site";
+import { pageAlternates } from "@/lib/seo";
 
 const siteUrl = getSiteUrl();
 
@@ -19,9 +20,7 @@ export async function generateMetadata(): Promise<Metadata> {
       absolute: title,
     },
     description: t("metadata.description"),
-    alternates: {
-      canonical: siteUrl,
-    },
+    alternates: pageAlternates("/"),
     keywords: [
       t("metadata.keywords.clipper"),
       t("metadata.keywords.openSource"),
@@ -75,7 +74,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
       "@type": "SoftwareApplication",
       name: "SupoClip",
       applicationCategory: "MultimediaApplication",
-      operatingSystem: "Web, Docker",
+      operatingSystem: "Web, macOS, Windows, Linux, iOS, Docker",
       url: siteUrl,
       description: t("metadata.structured.software"),
       featureList: [

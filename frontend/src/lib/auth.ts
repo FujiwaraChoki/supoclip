@@ -118,6 +118,10 @@ export const auth = betterAuth({
     // This also makes sign-up answer the same for a taken address.
     autoSignIn: verificationRequiredSince === null,
     revokeSessionsOnPasswordReset: true,
+    // The desktop app's sessions are the backend's own (desktop_sessions).
+    onPasswordReset: async ({ user }) => {
+      await prisma.$executeRaw`DELETE FROM desktop_sessions WHERE user_id = ${user.id}`;
+    },
     sendResetPassword: async ({ user, url }) => {
       // Not awaited so response timing doesn't reveal whether an account exists.
       void sendPasswordResetEmail(user.id, url).catch((error) => {

@@ -49,6 +49,7 @@ export const CLIPPER_SOURCES = {
   clipchamp: {
     compare: "https://support.microsoft.com/en-us/clipchamp/feature-comparison-between-clipchamp-for-work-and-personal-versions",
   },
+  autoclip: { repo: "https://github.com/zhouxiaoka/autoclip" },
   openshorts: { repo: "https://github.com/mutonby/openshorts" },
   funclip: { repo: "https://github.com/modelscope/FunClip" },
   aiShorts: { repo: "https://github.com/Anil-matcha/AI-Youtube-Shorts-Generator" },

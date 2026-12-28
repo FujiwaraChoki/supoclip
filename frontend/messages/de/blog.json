@@ -202,7 +202,12 @@
     "summary": "Ein Direktvergleich: was jedes Produkt dokumentiert, wo sie sich unterscheiden und welches zu deinem Ablauf passt.",
     "breadcrumb": "SupoClip gegen OpusClip",
     "notCovered": "Von den Quellen unten nicht abgedeckt",
+    "interview": {
+      "scope": "Beide Beispiele sind bearbeitete SupoClip-Exporte aus einem 11 Minuten und 41 Sekunden langen Interview. Für diese Aufnahme liegen uns keine Ergebnisse von OpusClip vor.",
+      "method": "Öffne das Original und verwende in beiden Tools das ganze Interview mit derselben Sprache, demselben Bildformat und derselben Ziellänge. Sichere die automatischen Schnitte. Sind die Passagen bei 00:22 und 08:04 für sich verständlich? Erfasse Textkorrekturen, Schnittänderungen, Arbeitszeit, Rechenzeit und die Zahl der freigegebenen Clips."
+    },
     "toc": {
+      "same-interview": "Dasselbe Interview vergleichen",
       "verdict": "Kurze Antwort",
       "comparison": "Direktvergleich",
       "pricing": "Preismodell",
@@ -223,7 +228,7 @@
       },
       "2": {
         "question": "Hat gehostetes SupoClip einen Gratisplan?",
-        "answer": "Nein. Die gehostete App braucht ein Pro- oder Creator-Abo, um Videos zu verarbeiten. Der kostenlose Weg ist, den Open-Source-Code selbst zu hosten, ohne Planlimits; du zahlst nur deine Infrastruktur und die KI-Anbieter, die du einrichtest."
+        "answer": "Der erste Clip ist ohne Kreditkarte kostenlos. Danach brauchst du ein Abo. Team bietet drei Plätze und 60 gemeinsame Stunden für 69 US-Dollar pro Monat."
       },
       "3": {
         "question": "Welches ist schneller oder macht bessere Clips?",
@@ -255,7 +260,7 @@
       },
       "pricing": {
         "label": "Preismodell",
-        "supoclip": "Gehostet: monatliche Pläne mit einer festen Videozahl. Selbst gehostet: keine Planlimits.",
+        "supoclip": "Die gehosteten Tarife zählen Minuten des Quellvideos. Beim Selbsthosting gibt es kein Tariflimit.",
         "opusclip": "Pläne mit Credits für Verarbeitungsminuten, plus ein Gratisplan (<plans>Hilfe-Center</plans>)"
       },
       "watermark": {
@@ -279,7 +284,7 @@
     "pricing": {
       "heading": "Preismodell: Credits, Pläne oder deine eigene Infrastruktur",
       "p1": "Der <plans>Artikel zu Plänen und Credits</plans> von OpusClip beschreibt bezahlte Pläne, die Credits für Verarbeitungsminuten nutzen, plus einen Gratisplan. Der <watermark>Wasserzeichen-Artikel</watermark> sagt, dass Exporte im Gratisplan ein OpusClip-Wasserzeichen tragen können. Planpreise und Credit-Mengen ändern sich, also schau auf die aktuelle Preisseite von OpusClip, statt Zahlen aus einem Blogpost zu übernehmen.",
-      "p2": "SupoClip hat zwei Wege. Die gehostete App hat <pro>{proName}</pro> für ${proPrice}/Monat und {proLimit} Stunden Video in 720p sowie <scale>{scaleName}</scale> für ${scalePrice}/Monat und {scaleLimit} Stunden in 1080p, jährlich mit zwei Gratismonaten. Es gibt keinen gehosteten Gratisplan; Verarbeitung braucht ein Abo. Der selbst gehostete Weg ist kostenlose Software ohne Planlimits. Du zahlst den Server und die KI-APIs, die du einrichtest, und die <guide>Self-Hosting-Anleitung</guide> zeigt ein vollständig lokales Setup ohne KI-Gebühren pro Anfrage."
+      "p2": "SupoClip hat zwei Wege. Die gehostete App hat <pro>{proName}</pro> für ${proPrice}/Monat und {proLimit} Stunden Video in 720p sowie <scale>{scaleName}</scale> für ${scalePrice}/Monat und {scaleLimit} Stunden in 1080p, jährlich mit zwei Gratismonaten. Der erste Clip ist ohne Kreditkarte kostenlos. Danach brauchst du ein Abo. Team bietet drei Plätze und 60 gemeinsame Stunden für 69 US-Dollar pro Monat. Der selbst gehostete Weg ist kostenlose Software ohne Planlimits. Du zahlst den Server und die KI-APIs, die du einrichtest, und die <guide>Self-Hosting-Anleitung</guide> zeigt ein vollständig lokales Setup ohne KI-Gebühren pro Anfrage."
     },
     "chooseSupoclip": {
       "heading": "Wann SupoClip besser passt",
@@ -389,7 +394,7 @@
     "requirements": {
       "heading": "Voraussetzungen",
       "li1": "<strong>Docker</strong> mit Compose v2 (<code>docker compose</code>) oder dem eigenständigen <code>docker-compose</code>, plus Git.",
-      "li2": "<strong>Eine Transkriptionsquelle</strong>, gesetzt mit <code>TRANSCRIPTION_PROVIDER</code>: <code>assemblyai</code> (Standard, braucht <code>ASSEMBLY_AI_API_KEY</code>), <code>whisper</code> (lokal, kein Schlüssel) oder <code>youtube_captions</code> (nur YouTube-Links).",
+      "li2": "<strong>Eine Transkriptionsquelle</strong>, gesetzt mit <code>TRANSCRIPTION_PROVIDER</code>: <code>assemblyai</code> (Standard, braucht <code>ASSEMBLY_AI_API_KEY</code>), <code>soniox</code> (<code>SONIOX_API_KEY</code>), <code>whisper</code> (lokal, kein Schlüssel) oder <code>youtube_captions</code> (nur YouTube-Links).",
       "li3": "<strong>Ein LLM für die Clip-Auswahl</strong>, gesetzt mit <code>LLM=provider:model</code>: OpenAI, Google, Anthropic, OpenRouter (jeder braucht seinen API-Schlüssel) oder ein lokales <code>ollama:</code>-Modell.",
       "li4": "<strong>Optional:</strong> <code>PEXELS_API_KEY</code> für B-Roll-Einblendungen.",
       "note": "Der erste Image-Build lädt Python- und Node-Abhängigkeiten. Der <quickstart>Schnellstart</quickstart> schätzt 5–10 Minuten; es hängt von Verbindung und CPU ab."
@@ -431,7 +436,7 @@
     "production": {
       "heading": "Produktions-Checkliste",
       "intro": "Die Compose-Datei ist auf den Einstieg ausgelegt. Bevor du sie auf eine öffentliche Domain stellst:",
-      "li1": "<strong>Bau das Produktions-Frontend.</strong> Compose nimmt standardmäßig das Hot-Reload-Target <code>development</code> und mountet <code>frontend/src</code> in den Container. Setze <code>FRONTEND_BUILD_TARGET=runner</code> und <code>NODE_ENV=production</code> in <code>.env</code> und entferne die Quell-Mounts mit dem Override unten.",
+      "li1": "<strong>Bau das Produktions-Frontend.</strong> Compose baut standardmäßig das Image <code>runner</code>. Entferne die Quellcode-Mounts mit dem folgenden Override. Verwende <code>FRONTEND_BUILD_TARGET=development</code> nur für Hot Reload.",
       "li2": "<strong>Beende HTTPS an einem Reverse-Proxy</strong> (Caddy, nginx, Traefik) vor dem Frontend-Port.",
       "li3": "<strong>Gib das Backend für Uploads frei.</strong> Wenn <code>BACKEND_AUTH_SECRET</code> gesetzt ist, laden Browser Videodateien direkt zu <code>NEXT_PUBLIC_API_URL</code> hoch. Zeig das auf eine öffentliche HTTPS-URL des Backends und nimm den Frontend-Origin in <code>CORS_ORIGINS</code> auf.",
       "li4": "<strong>Setze deinen öffentlichen Origin überall:</strong> <code>NEXT_PUBLIC_APP_URL</code>, <code>BETTER_AUTH_URL</code> und <code>CORS_ORIGINS</code>. Werte von <code>NEXT_PUBLIC_*</code> werden beim Build eingebacken, also bau das Frontend nach einer Änderung neu.",
@@ -448,10 +453,8 @@
     },
     "upgrade": {
       "heading": "Updates und Backups",
-      "intro": "<code>init.sql</code> legt das Schema nur an, wenn das Postgres-Volume zum ersten Mal initialisiert wird. Danach aktualisiert nichts das Schema automatisch. Wenn eine neue Version Dateien unter <code>frontend/prisma/migrations</code> oder <code>backend/migrations</code> ergänzt, spiel sie selbst ein, bevor du die App neu startest. Neuer Code auf dem alten Schema scheitert an fehlenden Spalten und Tabellen. Sichere zuerst und stoppe die App-Dienste, damit sie den neuen Code nicht zu früh laden. Das Entwicklungs-Frontend lädt gemounteten Quellcode per Hot Reload.",
-      "apply": "Lies jede aufgelistete Datei und spiel sie in einer einzigen Transaktion ein. Prisma-Migrationen in Zeitstempelreihenfolge, Backend-Migrationen in Nummernreihenfolge:",
-      "prisma": "Eine von <code>init.sql</code> angelegte Datenbank hat keine Prisma-Migrationshistorie. Führ <code>prisma migrate deploy</code> nicht dagegen aus: Prisma würde jede Migration von der ersten an wiederholen und an Tabellen scheitern, die schon da sind. Wenn Prisma die Migrationen ab jetzt verwalten soll, setze zuerst die Basis mit",
-      "prismaAfter": ", aber nur für Migrationen, deren Änderungen schon in deinem Schema sind. Prisma überspringt jede Migration dauerhaft, die du als angewendet markierst, auch wenn ihre Änderungen fehlen.",
+      "intro": "Warte, bis alle Aufträge abgeschlossen sind, und führe diesen Befehl im SupoClip-Ordner aus. Die App ist offline, während das Skript PostgreSQL sichert, den aktuellen Code abruft, die Images neu baut und die Datenbank aktualisiert. Es behält deine <code>.env</code> bei und wartet, bis die Dienste bereit sind.",
+      "details": "Mit <code>./update.sh --check</code> siehst du vorab die neuen Commits. Datenbanksicherungen liegen in <code>.supoclip-backups/</code>. Falls das Skript in deinem Klon fehlt oder ein Update fehlschlägt, hilft die <guide>Anleitung für Updates und Wiederherstellung</guide>.",
       "volumes": "Sichere auch die Volumes <code>clips</code> und <code>uploads</code>, wenn du gerenderte Videos behalten musst. Führ nie <code>docker compose down -v</code> auf einer Instanz aus, die dir wichtig ist: Das löscht jedes Volume, einschließlich der Datenbank.",
       "customize": "Du willst die Ausgabe anpassen? Leg <code>.ttf</code>-Schriften nach <code>backend/fonts/</code> und <code>.mp4</code>-Übergänge nach <code>backend/transitions/</code>. Sie erscheinen automatisch in der App. Für Automatisierung erstell einen API-Schlüssel in den Einstellungen und nutze die <api>REST-API</api> oder den mitgelieferten MCP-Server."
     }

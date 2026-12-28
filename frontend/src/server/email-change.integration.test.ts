@@ -37,7 +37,9 @@ describe("email change (real Postgres)", () => {
     db = new PGlite({ extensions: { uuid_ossp } });
     await db.exec(read("../../../init.sql"));
     // Exercise both migration runners before using the tables for real requests.
-    await db.exec("DROP TABLE email_change_log; DROP TABLE email_change_events; DROP TABLE email_change_requests;");
+    await db.exec("DROP TABLE email_change_log; DROP TABLE email_change_events; DROP TABLE email_change_requests; DROP TABLE desktop_sessions;");
+    await db.exec(read("../../prisma/migrations/20261228120000_desktop_sessions/migration.sql"));
+    await db.exec(read("../../../backend/src/migrations/sql/20261228_0003_desktop_sessions.sql"));
     await db.exec(read("../../prisma/migrations/20261119120000_email_change_requests/migration.sql"));
     await db.exec(read("../../../backend/src/migrations/sql/20261119_0001_email_change_requests.sql"));
   });
@@ -61,6 +63,9 @@ describe("email change (real Postgres)", () => {
       INSERT INTO verification (id, identifier, value, "expiresAt") VALUES
         ('v1', 'reset-password:old-link', 'u1', now() + interval '1 hour'),
         ('v2', 'reset-password:other', 'u2', now() + interval '1 hour');
+      INSERT INTO desktop_sessions (id, user_id, device, access_hash, access_expires_at, refresh_hash, expires_at) VALUES
+        ('d1', 'u1', 'Mac', 'a1', now() + interval '1 hour', 'r1', now() + interval '90 days'),
+        ('d2', 'u2', 'Mac', 'a2', now() + interval '1 hour', 'r2', now() + interval '90 days');
     `);
     clock = new Date("2026-11-19T10:00:00Z");
     codes = ["111111", "222222", "333333", "444444", "555555", "666666", "777777", "888888"];
@@ -120,6 +125,7 @@ describe("email change (real Postgres)", () => {
 
     const sessions = (await db.query<{ id: string }>("SELECT id FROM session ORDER BY id")).rows.map((r) => r.id);
     expect(sessions).toEqual(["s1", "s3"]);
+    expect((await db.query("SELECT id FROM desktop_sessions")).rows).toEqual([{ id: "d2" }]);
     const resets = (await db.query<{ id: string }>("SELECT id FROM verification")).rows.map((r) => r.id);
     expect(resets).toEqual(["v2"]);
     expect((await getEmailChangeState(deps, actor)).request).toBeNull();

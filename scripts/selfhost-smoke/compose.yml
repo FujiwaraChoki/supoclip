@@ -1,0 +1,20 @@
+# Paths are relative to the repository's docker-compose.yml.
+services:
+  # Only the backend should build the shared image, including during updates.
+  backend:
+    image: supoclip-smoke-backend
+    build:
+      args:
+        EDGE_LISTEN_MODEL: ""
+  ai-worker:
+    build: !reset null
+    image: supoclip-smoke-backend
+  worker:
+    build: !reset null
+    image: supoclip-smoke-backend
+    volumes:
+      - ./scripts/selfhost-smoke/providers.py:/app/smoke_providers.py:ro
+    command: [".venv/bin/python", "-m", "arq", "smoke_providers.WorkerSettings"]
+    environment:
+      CLIP_EDGE_LISTEN: "off"
+      CLIP_EDGE_REVIEW: "false"

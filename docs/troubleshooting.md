@@ -182,7 +182,7 @@ docker-compose logs -f worker
 
 Verify:
 
-- `ASSEMBLY_AI_API_KEY` (or `SONIOX_API_KEY` when `TRANSCRIPTION_PROVIDER=soniox`) is set
+- AssemblyAI uses `ASSEMBLY_AI_API_KEY` and Soniox uses `SONIOX_API_KEY`. Whisper and YouTube captions need no transcription key.
 - `LLM` matches the provider key you supplied
 - The provider account is active and has quota
 
@@ -291,6 +291,38 @@ The UI opens, but parts of it fail to load or authenticated actions do not work.
 - Verify users/session tables exist in PostgreSQL
 - Verify app URL and auth URL match your active hostname
 
+## Desktop App Does Not Update
+
+- 0.1.0 cannot update itself. Download the newest version from `/downloads` once
+- It shows **Download** instead of **Restart** where it may not replace itself: move it out of the disk image, or to a folder that is
+  yours, and open it from there
+- It asks `api.github.com` and downloads from `github.com`, so a firewall has to allow both
+- An app you built yourself does not look for updates
+
+## Desktop App Cannot Connect
+
+### "No SupoClip answers there"
+
+- Enter the address you open SupoClip with in the browser
+- Update the server. `GET /oauth/desktop` on the API has to answer with `"name": "SupoClip"`
+
+### "Your SupoClip was found, but not its API"
+
+The web app named an API address that the computer cannot reach, often `localhost`. Set `NEXT_PUBLIC_API_URL` to an address that works from
+that computer, and rebuild the frontend.
+
+### "This address needs https://"
+
+Plain `http` is only accepted for the same computer and private networks. Put the server behind HTTPS.
+
+### "Use SupoClip on this computer" is missing
+
+The app looks at `http://localhost:8000`. With another port, choose **Use your own server** and enter the address of the web app.
+
+### The app asks to sign in again
+
+The computer was signed out under **Agents & API**, the password or email was changed, or the app was not opened for 90 days.
+
 ## Fonts Are Missing or Upload Fails
 
 ### Symptom
@@ -327,9 +359,10 @@ If templates are missing:
 
 If B-roll is unavailable:
 
-- confirm `PEXELS_API_KEY` is set
+- confirm the API and workers use the same `BROLL_PROVIDER` and have the selected key (`PEXELS_API_KEY` by default, or `PIXABAY_API_KEY` for self-hosted Pixabay)
 - check `GET /broll/status`
-- confirm the provider account has not been rate-limited or disabled (worker logs say `Pexels rate limit reached`; searches pause until the quota resets)
+- look for a `B-roll disabled` warning if the provider name is invalid or Pixabay is selected with `SELF_HOST=false`
+- check the worker logs for `Pexels rate limit reached` or `Pixabay returned HTTP 429`. Searches pause until the quota resets.
 - a clip with no concrete, filmable subject legitimately gets no cutaways; the worker logs `No B-roll moments in this clip`
 
 ## Billing or Subscription Flow Is Broken

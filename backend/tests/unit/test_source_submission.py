@@ -30,6 +30,7 @@ def test_client_label_recognizes_ios_and_treats_everything_else_as_web():
     assert client_label("supoclip-ios/not-a-version") == "web"
     assert client_label("SupoClip-iOS/3.1.4 (iPhone; iOS 18.0)") == "supoclip-ios/3.1.4"
     assert client_label("supoclip-ios/42") == "supoclip-ios/42"
+    assert client_label("supoclip-desktop/0.1.0 (Mac)") == "supoclip-desktop/0.1.0"
 
 
 def test_sanitizer_keeps_youtube_identifiers_and_drops_the_rest():
