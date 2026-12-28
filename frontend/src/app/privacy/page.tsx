@@ -13,6 +13,7 @@ import {
   COMPANY_REGISTERED_ADDRESS,
   COMPANY_REGISTRATION_NUMBER,
 } from "@/lib/site";
+import { pageAlternates } from "@/lib/seo";
 
 const LAST_UPDATED = "2026-12-26";
 const CONTACT_EMAIL = "privacy@supoclip.com";
@@ -30,7 +31,7 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     title: { absolute: `SupoClip.com ${t("privacy.title")}` },
     description: t("privacy.metaDescription"),
-    alternates: { canonical: url },
+    alternates: pageAlternates("/privacy"),
     openGraph: {
       title: t("privacy.ogTitle"),
       description: t("privacy.ogDescription"),

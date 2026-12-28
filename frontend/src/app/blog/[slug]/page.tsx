@@ -1,5 +1,6 @@
 import { formatArticleDate } from "@/components/articles/article-shell";
 import { ClipperComparisonArticle } from "@/components/articles/clipper-comparison-article";
+import { ComparisonTable } from "@/components/articles/comparison-table";
 import { MakeMoneyClippingArticle } from "@/components/articles/clipping-income/make-money-clipping-article";
 import { CreatorGuideArticle } from "@/components/articles/creator-guide-article";
 import { FreeOpusClipAlternativesArticle } from "@/components/articles/free-opusclip-alternatives-article";
@@ -308,22 +309,19 @@ export default async function BlogPostPage({ params }: BlogPostPageProps) {
               </p>
             </div>
 
-            <div className="my-8 overflow-hidden rounded-lg border">
-              <div className="grid grid-cols-[0.85fr_1fr_1fr] bg-muted/50 text-sm font-semibold">
-                <div className="p-4">{t(`${key}.table.feature`)}</div>
-                <div className="border-l p-4">SupoClip</div>
-                <div className="border-l p-4">OpusClip</div>
-              </div>
-              {comparisonIcons.map((Icon, index) => (
-                <div key={index} className="grid grid-cols-[0.85fr_1fr_1fr] border-t text-sm">
-                  <div className="flex items-start gap-2 p-4 font-medium">
+            <div className="my-8">
+              <ComparisonTable
+                caption={t(`${key}.compare.heading`)}
+                headers={[t(`${key}.table.feature`), "SupoClip", "OpusClip"]}
+                rows={comparisonIcons.map((Icon, index) => [
+                  <span key={index} className="flex items-start gap-2">
                     <Icon className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
                     {t(`${key}.table.rows.${index}.feature`)}
-                  </div>
-                  <div className="border-l p-4 leading-6 text-muted-foreground">{t(`${key}.table.rows.${index}.supoclip`)}</div>
-                  <div className="border-l p-4 leading-6 text-muted-foreground">{t(`${key}.table.rows.${index}.opusclip`)}</div>
-                </div>
-              ))}
+                  </span>,
+                  t(`${key}.table.rows.${index}.supoclip`),
+                  t(`${key}.table.rows.${index}.opusclip`),
+                ])}
+              />
             </div>
 
             <div className={articleBodyClassName}>

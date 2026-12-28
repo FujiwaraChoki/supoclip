@@ -107,7 +107,7 @@ export const articleClipGalleries: Record<string, ArticleClipGallery> = {
   "open-source-video-clippers": {
     afterSection: "supoclip",
     heading: "Actual output from the local SupoClip pipeline",
-    intro: "We generated these clips with the repository's processing service, local Whisper transcription, and an Ollama model for selection. They demonstrate SupoClip on two recordings; they are not a Clips AI or Auto-Editor benchmark.",
+    intro: "We generated these clips with the repository's processing service, local Whisper transcription, and an Ollama model for selection. They demonstrate SupoClip on two recordings; they are not a benchmark against the other projects.",
     examples: [
       { clipId: "price-1", note: "Use this longer talk to inspect the final selection, captions, and composition. The attribution file records the source and the processing configuration." },
       { clipId: "ton-1", note: "Compare the same workflow on an interview. Different source footage is useful for evaluating output; it does not establish that one tool is faster or better than another." },

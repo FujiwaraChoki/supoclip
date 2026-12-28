@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { intlLocale } from "@/i18n/config";
 import { readChangelog, type ChangelogCategory } from "@/lib/changelog";
 import { DISCORD_COMMUNITY_URL, GITHUB_URL, HOSTED_APP_URL, getSiteUrl } from "@/lib/site";
+import { pageAlternates } from "@/lib/seo";
 
 const GITHUB_CHANGELOG_URL = `${GITHUB_URL}/blob/main/CHANGELOG.md`;
 
@@ -27,7 +28,7 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     title: { absolute: t("metaTitle") },
     description: t("metaDescription"),
-    alternates: { canonical: url },
+    alternates: pageAlternates("/changelog"),
     openGraph: {
       title: t("ogTitle"),
       description: t("ogDescription"),

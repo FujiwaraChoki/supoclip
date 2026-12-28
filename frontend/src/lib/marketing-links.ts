@@ -201,8 +201,8 @@ export const marketingLinks: MarketingLink[] = [
   },
   {
     href: "/blog/open-source-video-clippers", languages: ["en"], group: "comparison", eyebrow: "Open-source comparison",
-    title: "Compare SupoClip, Clips AI, and Auto-Editor", label: "Open-source video clippers",
-    description: "Choose an app, Python library, or command-line tool for the editing job you need.",
+    title: "Open-source OpusClip alternatives", label: "Open-source alternatives",
+    description: "SupoClip, AutoClip, OpenShorts and others: setup, offline use and licenses.",
     related: ["/open-source-video-clipper", SELF_HOSTING_GUIDE_HREF, OPUSCLIP_COMPARISON_HREF],
   },
 ];
