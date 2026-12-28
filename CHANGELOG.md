@@ -4,6 +4,10 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-28
+
+- **Improved:** Compare SupoClip and OpusClip with a single interview, two example clips and a checklist for recording edits and processing time. ([#767](https://github.com/FujiwaraChoki/supoclip/pull/767))
+
 ## 2026-12-27
 
 - **Fixed:** The Creator Program application form now appears for eligible creators even when their device clock is slow. ([#765](https://github.com/FujiwaraChoki/supoclip/pull/765))
