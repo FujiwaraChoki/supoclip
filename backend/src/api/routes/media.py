@@ -405,13 +405,12 @@ async def get_caption_templates(request: Request, include: str | None = None):
 @router.get("/broll/status")
 async def get_broll_status(request: Request):
     """Return whether B-roll integrations are configured."""
-    config = get_config()
+    from ...broll import broll_configured, broll_provider
+
+    configured = broll_configured()
     return json_response_with_etag(
         request,
-        {
-            "configured": bool(config.pexels_api_key),
-            "provider": "pexels" if config.pexels_api_key else None,
-        },
+        {"configured": configured, "provider": broll_provider() if configured else None},
         cache_control="public, max-age=60, stale-while-revalidate=300",
     )
 
