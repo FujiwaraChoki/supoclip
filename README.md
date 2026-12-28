@@ -63,7 +63,7 @@ SupoClip gives you the same core pipeline without the leash:
 - **AI clip selection** — an LLM (Gemini, GPT, Claude, or a local Ollama model) picks the 3–7 most clip-worthy segments from the transcript
 - **Virality scoring** — every clip gets hook, engagement, value, and shareability scores
 - **Smart vertical cropping** — face detection keeps the speaker centered in the 9:16 frame
-- **Word-synced subtitles** — AssemblyAI word-level timestamps, custom fonts, caption templates with animation styles
+- **Word-synced subtitles** — word-level timestamps from AssemblyAI, Soniox or Whisper, custom fonts, caption templates with animation styles
 - **Hook titles** — an AI-written headline burned into the top of each clip's opening seconds
 - **B-roll & transitions** — optional Pexels stock footage overlays and transition effects
 - **Built-in editor** — trim, split, and merge clips, then export with platform presets (TikTok, Reels, Shorts)
@@ -73,32 +73,30 @@ SupoClip gives you the same core pipeline without the leash:
 
 ## Quick Start
 
-You need Docker, an [AssemblyAI](https://www.assemblyai.com/) API key for transcription, and one LLM provider key (Google, OpenAI, Anthropic, or a local Ollama).
+Install Git and Docker with Compose. For a new install, copy the complete template so the frontend port and sign-in URLs agree.
 
-```bash
+```sh
 git clone https://github.com/FujiwaraChoki/supoclip.git
 cd supoclip
+cp .env.example .env
 ```
 
-Create a `.env` in the root with your keys:
+Edit the root `.env`. Replace `BETTER_AUTH_SECRET`, `BACKEND_AUTH_SECRET` and `APP_SETTINGS_ENCRYPTION_KEY` with three different random values. Run `openssl rand -hex 32` once per value. Keep these values across upgrades.
 
-```env
-ASSEMBLY_AI_API_KEY=your_assemblyai_api_key
-LLM=google-gla:gemini-3-flash-preview
-GOOGLE_API_KEY=your_google_api_key
+Choose one transcription provider and one clip selection model. For a local setup with [Ollama](https://ollama.com/), pull a model on the host (for example, `ollama pull llama3.2`) and set these values in `.env`.
+
+```dotenv
+TRANSCRIPTION_PROVIDER=whisper
+LLM=ollama:llama3.2
 ```
 
-Then start everything:
+Leave `OLLAMA_BASE_URL` empty for the Docker host default. Check [Ollama networking](https://www.supoclip.com/blog/self-host-supoclip-docker#local) if the worker cannot reach it. For cloud transcription, use `assemblyai` with `ASSEMBLY_AI_API_KEY` or `soniox` with `SONIOX_API_KEY`. The [setup guide](docs/setup.md) also covers YouTube captions and hosted models.
 
-```bash
-docker-compose up -d
+```sh
+docker compose up -d --build --wait
 ```
 
-First startup takes a few minutes; watch it with `docker-compose logs -f`. Once healthy, open [http://localhost:3107](http://localhost:3107), create an account, and start clipping. The backend API lives at [http://localhost:8000](http://localhost:8000) with interactive docs at `/docs`.
-
-The template sets `FRONTEND_PORT=3107`. Existing deployments without this setting keep port `3001`; preserve that port if your production reverse proxy uses it. See the [setup guide](docs/setup.md) for custom ports and public URLs.
-
-To run fully local with Whisper and Ollama (including the Docker networking Ollama needs), see the [self-hosting tutorial](https://www.supoclip.com/blog/self-host-supoclip-docker#local). To use a different LLM provider or configure the optional pieces (B-roll, analytics, emails, YouTube metadata), see the [configuration guide](docs/configuration.md). If something misbehaves, the [troubleshooting guide](docs/troubleshooting.md) covers the common failure modes.
+Open [SupoClip](http://localhost:3107), create an account and upload a short video with speech. Check `docker compose ps` if startup fails. Existing configurations without `FRONTEND_PORT` keep port 3001. See [custom ports](docs/setup.md#5-open-the-application) and [troubleshooting](docs/troubleshooting.md).
 
 ## Documentation
 
