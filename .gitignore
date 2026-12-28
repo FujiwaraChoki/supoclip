@@ -25,3 +25,8 @@ docs/youtube-provider-registry*.json
 
 # Local agent checkouts
 .claude/worktrees/
+
+# Keep database backups and scheduler logs private. The old scheduler skips
+# updates only if Git sees its untracked .cron/ wrapper.
+.supoclip-backups/
+cron_update.log

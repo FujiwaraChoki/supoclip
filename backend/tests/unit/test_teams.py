@@ -199,6 +199,7 @@ async def test_team_pooled_billing_allowance_isolation_and_refund(monkeypatch):
                 team_id TEXT,
                 task_id TEXT UNIQUE,
                 minutes INTEGER NOT NULL,
+                credited_minutes INTEGER NOT NULL DEFAULT 0,
                 source_duration_seconds INTEGER NOT NULL,
                 created_at TIMESTAMP NOT NULL,
                 refunded_at TIMESTAMP
@@ -474,6 +475,7 @@ async def test_team_per_member_minute_limits_enforced_and_refunded(monkeypatch):
                 team_id TEXT,
                 task_id TEXT UNIQUE,
                 minutes INTEGER NOT NULL,
+                credited_minutes INTEGER NOT NULL DEFAULT 0,
                 source_duration_seconds INTEGER NOT NULL,
                 created_at TIMESTAMP NOT NULL,
                 refunded_at TIMESTAMP

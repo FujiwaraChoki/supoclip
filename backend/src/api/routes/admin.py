@@ -79,7 +79,12 @@ SETTING_METADATA = {
     },
     "PEXELS_API_KEY": {
         "label": "Pexels API key",
-        "description": "Optional B-roll stock footage provider key.",
+        "description": "Used for B-roll when BROLL_PROVIDER=pexels (default).",
+        "input_type": "password",
+    },
+    "PIXABAY_API_KEY": {
+        "label": "Pixabay API key",
+        "description": "Used for self-hosted B-roll when BROLL_PROVIDER=pixabay.",
         "input_type": "password",
     },
 }

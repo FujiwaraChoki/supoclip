@@ -847,7 +847,7 @@ async def apply_plan(
     than ``fx_baseline`` (the saved draft; the given draft when omitted) is
     skipped with a note.
     """
-    from ..broll import broll_configured, choose_video, footage_from_video, search_pexels_videos
+    from ..broll import broll_configured, broll_provider, choose_video, footage_from_video, search_videos
 
     doc = document.model_dump()
     if not isinstance(fx_baseline, dict):
@@ -974,8 +974,9 @@ async def apply_plan(
                 notes.append(f"B-roll {op.query!r}: no free space at {start:.1f}s")
                 continue
             orientation, short_side = _broll_target(doc["framing"]["aspect"], width, height)
-            used = {b["footage"]["id"] for b in doc["broll"]}
-            videos = await search_pexels_videos(op.query, orientation)
+            provider = broll_provider()
+            used = {b["footage"]["id"] for b in doc["broll"] if b["footage"].get("provider", "pexels") == provider}
+            videos = await search_videos(op.query, orientation)
             video = choose_video(videos, end - start, orientation, used)
             footage = footage_from_video(video, short_side, orientation) if video else None
             if not footage:
@@ -1206,7 +1207,7 @@ async def ai_edit_job(ctx: dict, job_id: str) -> None:
     await publish({"status": "running"})
     try:
         request = json.loads(raw)
-        # Admin-set keys (the Anthropic key, Pexels) live in the database.
+        # Admin-set keys (the Anthropic key, stock footage) live in the database.
         from ..database import AsyncSessionLocal
         from ..runtime_settings import load_runtime_settings_cache
 

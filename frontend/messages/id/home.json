@@ -74,7 +74,7 @@
   "captions": "Caption",
   "noCaptions": "Tanpa caption",
   "broll": "B-roll",
-  "brollHint": "Menambahkan stok video dari Pexels saat pembicara menyebut sesuatu yang bisa ditampilkan",
+  "brollHint": "Menambahkan stok video dari {provider} saat pembicara menyebut sesuatu yang bisa ditampilkan",
   "cleanup": "Pembersihan",
   "composerSettings": {
     "chip": "Pengaturan",

@@ -152,3 +152,35 @@ test("a livestream that is still going gets a clear message, not a picker", asyn
   await expect(page.getByTestId("length-error")).toContainText("wait until it ends");
   await expect(page.getByTestId("source-range-panel")).toHaveCount(0);
 });
+
+test("long Highlights refresh the existing balance without a separate credit message", async ({ page }) => {
+  await mockApp(page);
+  let completed = false;
+  await page.route("**/api/tasks/billing-summary", route => route.fulfill({ json: {
+    ...pro, usage_minutes: completed ? 210 : 120, remaining_minutes: completed ? 390 : 480,
+  } }));
+  await page.route("**/api/tasks/source-check", route => route.fulfill({ json: {
+    source_type: "youtube", duration_seconds: 7200, max_duration_seconds: 7200, fits: true, min_range_seconds: 60,
+  } }));
+  await page.route("**/api/tasks/create", route => {
+    completed = true;
+    return route.fulfill({ json: { task_id: "demo" } });
+  });
+  const clip = { id: "clip", filename: "clip.mp4", clip_order: 1, duration: 48, start_time: "04:10", end_time: "04:58",
+    video_url: "/tasks/demo/clips/clip/file", text: "How the tides shape the coastline.", hook_title: "Where the shoreline moves", relevance_score: 0.8, virality_score: 75 };
+  await page.route("**/api/tasks/demo", route => route.fulfill({ json: {
+    id: "demo", user_id: "user", status: "completed", workflow: "highlights", source_title: "Field notes from the coast",
+    source_type: "youtube", source_duration_seconds: 7200, clips_count: 1, clips: [clip],
+    created_at: "2026-12-27T10:00:00Z", updated_at: "2026-12-27T10:00:00Z",
+  } }));
+  await page.route("**/api/tasks/demo/clips", route => route.fulfill({ json: { clips: [clip] } }));
+  await page.goto("/");
+  await page.getByRole("textbox").first().fill("https://www.youtube.com/watch?v=demoExample");
+  await expect(page.getByTestId("clip-part")).toBeVisible();
+  await expect(page.getByText(/480 min left/).first()).toBeVisible();
+  await expect(page.getByTestId("highlight-estimate")).toHaveCount(0);
+  await page.getByRole("button", { name: "Generate clips" }).click();
+  await expect(page.getByText("Field notes from the coast").first()).toBeVisible({ timeout: 15000 });
+  await expect(page.getByText(/390 min left/).first()).toBeVisible();
+  await expect(page.getByTestId("highlight-credit")).toHaveCount(0);
+});

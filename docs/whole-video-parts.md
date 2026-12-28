@@ -40,6 +40,12 @@ stored `recording_seconds` and `part_seconds`.
   moment at a boundary isn't cut in half. `fresh_after` drops moments the previous part already had.
 - Only the new seconds are billed, so the parts add up to the video's own length in minutes (8 hours = 480).
 - A tail under 10 minutes joins the part before it. At most 24 parts.
+- For Highlights, the allowance credit is calculated once across the full recording. If it runs over an hour and
+  the original clips total less than 10% of its duration, the final charge is 75% of the recording, rounded up to a
+  whole minute. For example, a qualifying four-hour recording uses 180 minutes.
+- `credit_short_recording` applies the credit once all parts have been recorded and completed. Each part keeps its
+  original billing window. Stopping early or leaving a failed or refunded part prevents the credit until all parts
+  complete successfully.
 
 Each part is an ordinary task over a picked part of the video (`source_range.py`): only its audio is transcribed,
 only the clip sections are downloaded, and clips, edits, refunds and publishing work as for any task. Parts queue

@@ -1,4 +1,6 @@
 from dotenv import load_dotenv
+from functools import lru_cache
+import logging
 import math
 import os
 
@@ -9,6 +11,16 @@ load_dotenv()
 _config_override = None
 LOCAL_OLLAMA_BASE_URL = "http://localhost:11434/v1"
 DOCKER_OLLAMA_BASE_URL = "http://host.docker.internal:11434/v1"
+
+
+@lru_cache(maxsize=4)
+def _check_broll_provider(provider: str, self_host: bool) -> None:
+    """Config is rebuilt on each request. Warn once per process for the same settings."""
+    logger = logging.getLogger(__name__)
+    if provider not in ("pexels", "pixabay"):
+        logger.warning("B-roll disabled: set BROLL_PROVIDER to pexels or pixabay.")
+    elif provider == "pixabay" and not self_host:
+        logger.warning("B-roll disabled: BROLL_PROVIDER=pixabay requires SELF_HOST=true.")
 
 
 class Config:
@@ -61,6 +73,8 @@ class Config:
         self.soniox_request_timeout_seconds = max(5, min(300, int(
             os.getenv("SONIOX_REQUEST_TIMEOUT_SECONDS", "60")
         )))
+        self.broll_provider = (self._get_optional_env("BROLL_PROVIDER") or "pexels").lower()
+        self.pixabay_api_key = self._get_runtime_setting("PIXABAY_API_KEY")
         self.pexels_api_key = self._get_runtime_setting("PEXELS_API_KEY")
         self.apify_api_token = self._get_runtime_setting("APIFY_API_TOKEN")
         self.rapidapi_youtube_api_key = self._get_optional_env("RAPIDAPI_YOUTUBE_API_KEY")
@@ -293,6 +307,7 @@ class Config:
         )
 
         self.self_host = self._get_bool_env("SELF_HOST", True)
+        _check_broll_provider(self.broll_provider, self.self_host)
         self.monetization_enabled = not self.self_host
         self.backend_auth_secret = self._get_optional_env("BACKEND_AUTH_SECRET")
         # Shared with the MCP server; enables its OAuth endpoints (/internal/mcp-oauth).
@@ -582,6 +597,7 @@ class Config:
             "YOUTUBE_DATA_API_KEY": self.youtube_data_api_key,
             "APIFY_API_TOKEN": self.apify_api_token,
             "PEXELS_API_KEY": self.pexels_api_key,
+            "PIXABAY_API_KEY": self.pixabay_api_key,
         }
 
     @staticmethod

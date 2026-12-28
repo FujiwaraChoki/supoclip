@@ -47,7 +47,7 @@ import { DEFAULT_EDIT_STYLE, editStyleToJson, INTENSITIES, isFxTemplate, type Ed
 import { offeredFxTemplates, readEditStyle } from "@/lib/fx/edit-style-request";
 import { ApiRequestError, formatSupportMessage, parseApiError } from "@/lib/api-error";
 import { useCopyText } from "@/lib/copy-text";
-import { useBillingSummary } from "@/hooks/use-billing-summary";
+import { billingSummaryKey, useBillingSummary } from "@/hooks/use-billing-summary";
 import { UpgradeDialog, upgradeReasonForError, type UpgradeReason } from "@/components/billing/upgrade-prompt";
 import { buildFontOptionsPayload, FONT_TEMPLATE_DEFAULT_VALUE } from "@/lib/font-options";
 import {
@@ -423,6 +423,12 @@ export default function TaskPage() {
   const [fontToDelete, setFontToDelete] = useState<FontOption | null>(null);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [billingSummary] = useBillingSummary(Boolean(session?.user?.id));
+  const refreshAllowance = task?.status === "completed" && task.workflow === "highlights"
+    && !task.live && ((task.source_duration_seconds ?? 0) > 3600 || task.live_session?.kind === "recording");
+  useEffect(() => {
+    if (refreshAllowance) void queryClient.invalidateQueries({ queryKey: billingSummaryKey });
+  }, [queryClient, refreshAllowance, taskId]);
+
   const [upgradeReason, setUpgradeReason] = useState<UpgradeReason | null>(null);
   // A free preview (onboarding): its best clip is here, the rest are listed until a plan unlocks them.
   const preview = previewOf(task);

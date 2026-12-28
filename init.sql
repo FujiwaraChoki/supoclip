@@ -802,6 +802,11 @@ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS team_id VARCHAR(36) REFERENCES teams(
 CREATE INDEX IF NOT EXISTS idx_tasks_team_id ON tasks (team_id);
 
 ALTER TABLE minute_usage_events ADD COLUMN IF NOT EXISTS team_id VARCHAR(36);
+-- Keep the original rounded charge and billing window intact after completion.
+ALTER TABLE minute_usage_events ADD COLUMN IF NOT EXISTS credited_minutes INTEGER NOT NULL DEFAULT 0
+    CHECK (credited_minutes >= 0 AND credited_minutes <= minutes);
+-- Seconds of clips a completed task first rendered. NULL: not completed, or not known.
+ALTER TABLE minute_usage_events ADD COLUMN IF NOT EXISTS generated_seconds DOUBLE PRECISION;
 CREATE INDEX IF NOT EXISTS ix_minute_usage_events_team_created ON minute_usage_events (team_id, created_at);
 
 ALTER TABLE ai_edit_usage_events ADD COLUMN IF NOT EXISTS team_id VARCHAR(36);

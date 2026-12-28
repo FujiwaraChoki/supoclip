@@ -32,7 +32,7 @@ Set `LLM` to the model you want and supply the corresponding key for hosted mode
 
 ### Optional credentials
 
-- `PEXELS_API_KEY` for AI B-roll sourcing
+- `PEXELS_API_KEY` for B-roll, or set `BROLL_PROVIDER=pixabay` and `PIXABAY_API_KEY` for self-hosted [Pixabay](https://pixabay.com/api/docs/)
 - `NEXT_PUBLIC_DATAFAST_WEBSITE_ID` and `NEXT_PUBLIC_DATAFAST_DOMAIN` for DataFast analytics
 - `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `SES_FROM_EMAIL` for hosted billing emails
 - Stripe keys if you are running with monetization enabled
@@ -121,6 +121,92 @@ For production, preserve the port your reverse proxy uses (for example,
 `CORS_ORIGINS` set to your public HTTPS origin. For local custom ports, set
 those URLs/origins to match the port you chose. Changing `NEXT_PUBLIC_*`
 values for a production image requires rebuilding the frontend.
+
+## Update SupoClip
+
+For a self-hosted Git clone with the bundled PostgreSQL and Redis services, run
+the following in the repository root. Use Bash and a Docker Compose version
+that supports `up --wait --wait-timeout`. Keep the same Compose project name,
+profiles, overrides and `.env` you use to start the stack. Leave PostgreSQL and
+Redis running. Finish uploads and renders first and allow time for the image
+build while the app is offline. Over SSH, run it in `tmux` or `screen` so a
+dropped connection does not interrupt the update.
+
+```bash
+./update.sh
+```
+
+Run `./update.sh --check` to see incoming commits without changing the checkout
+or services. The updater follows your branch's configured upstream (normally
+`origin/main`). If there is nothing to install, it leaves the stack alone.
+Keep local settings in `.env` or an untracked `docker-compose.override.yml`.
+Tracked edits, divergent commits and untracked files that an incoming commit
+would overwrite stop the update before the app goes offline.
+
+### First update from an older clone
+
+If your checkout predates `update.sh`, check that you trust the upstream with
+`git remote -v` and `git branch -vv`. From the repository root, run the updater
+directly from that branch once. This lets it stop the app before changing any
+bind-mounted files.
+
+```bash
+git fetch && git show '@{upstream}:update.sh' | bash
+```
+
+Use `./update.sh` for subsequent updates. If you already pulled the latest
+code yourself, run `./update.sh --rebuild` to apply the current checkout.
+
+### What the update does
+
+1. Checks for queued or processing clips and active worker jobs. After closing
+   the API, it briefly pauses the workers and checks again. If new work arrived,
+   it resumes the workers and restarts the app so the jobs can finish.
+2. Stops app services and saves a private PostgreSQL dump in
+   `.supoclip-backups/`. The filename includes the UTC time and current Git
+   revision. Keep a separate backup of `.env`, uploaded media and rendered clips.
+   Copy dumps to secure storage and prune older ones as needed.
+3. Fast-forwards Git, builds the images, runs the backend migrations and
+   applies `scripts/selfhost-schema-repair.sql` in a transaction. There is no
+   need to replay Prisma migrations on a database created by `init.sql`.
+   The updater checks for the March 2026 baseline before stopping services.
+   If your database predates that schema, keep your existing stack running
+   until you have tested a manual migration on a copy.
+4. Starts the stack with its existing volumes and waits for Compose health
+   checks. Open the app at your usual URL and play an existing clip.
+
+### If an update fails
+
+A failed or interrupted backup leaves Git unchanged and the updater attempts to
+restart the previous containers. After a build, migration or health check failure, the app
+may be offline. Inspect `docker compose ps -a` and `docker compose logs --tail=80`
+locally. Fix the reported problem and run `./update.sh --rebuild`. Keep the
+original pre-update dump even if a retry creates another one. Never use
+`docker compose down -v` to recover an installation.
+
+If an interrupted run left a lock, first confirm no updater is running, then
+run `rmdir "$(git rev-parse --git-path supoclip-update.lock)"`.
+
+To inspect a backup without overwriting the live database, restore it to a
+new, empty database. Replace the filename below with the saved dump.
+
+```bash
+docker compose exec -T postgres createdb -U supoclip supoclip_recovery &&
+  docker compose exec -T postgres pg_restore -U supoclip --exit-on-error \
+    -d supoclip_recovery < .supoclip-backups/your-backup.dump
+```
+
+Verify the data before switching databases. A Git downgrade alone cannot
+undo database changes.
+
+### Optional scheduled updates
+
+On a machine with cron, `./install_cron.sh` schedules the same updater every
+three hours. Run it again to replace an older SupoClip cron entry, which would
+update without a backup. Only enable this if the upstream is trusted, the cron environment can run Git and Docker,
+and unattended downtime is acceptable. Check `cron_update.log` locally and
+monitor disk space for backups. To disable it, remove the block between
+`supoclip-auto-update-start` and `supoclip-auto-update-end` in `crontab -e`.
 
 ## What Docker Starts
 
