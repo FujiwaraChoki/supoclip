@@ -1626,7 +1626,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
               {/* Once open, the row above has the text and its own way to remove it. */}
               {instructionsOffered && !instructionsOpen && (
                 <Button type="button" variant="secondary" size="sm" data-tour="instructions" onClick={openInstructions} disabled={controlsDisabled}>
-                  <PlusIcon className="size-3.5" />{t("instructions.chip")}
+                  <PlusIcon className="size-3.5" /><span className={cn(selectedPreset && "max-sm:sr-only")}>{t("instructions.chip")}</span>
                 </Button>
               )}
 
