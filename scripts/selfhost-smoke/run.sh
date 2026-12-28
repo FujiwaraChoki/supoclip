@@ -6,7 +6,7 @@ scratch=$(mktemp -d)
 trap 'rm -r "$scratch"' EXIT
 touch "$scratch/cookies"
 request() {
-  curl --silent --show-error --fail --max-time 45 --cookie "$scratch/cookies" \
+  curl --ipv4 --silent --show-error --fail --max-time 45 --cookie "$scratch/cookies" \
     --cookie-jar "$scratch/cookies" --header "Origin: $base" "$@"
 }
 
