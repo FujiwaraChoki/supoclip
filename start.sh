@@ -1,153 +1,101 @@
-#!/bin/bash
+#!/usr/bin/env bash
+set -euo pipefail
 
-# SupoClip - Quick Start Script
-# This script helps you start SupoClip with a single command
-
-set -e  # Exit on error
-
-# Colors for output
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-NC='\033[0m' # No Color
-
-echo "============================================"
-echo "  SupoClip - AI Video Clipping Tool"
-echo "============================================"
-echo ""
-
-# Check if .env file exists
-if [ ! -f .env ]; then
-    echo -e "${RED}Error: .env file not found!${NC}"
-    echo ""
-    echo "Please create a .env file with your API keys:"
-    echo "  1. Copy the template: cp .env.example .env"
-    echo "  2. Or use the provided .env file"
-    echo "  3. Edit .env and add your API keys:"
-    echo "     - ASSEMBLY_AI_API_KEY (or SONIOX_API_KEY when TRANSCRIPTION_PROVIDER=soniox)"
-    echo "     - OPENAI_API_KEY, GOOGLE_API_KEY, ANTHROPIC_API_KEY, or OPENROUTER_API_KEY"
-    echo "     - OR set LLM=ollama:<model> (optional: OLLAMA_BASE_URL, OLLAMA_API_KEY)"
-    echo ""
+if [[ ! -f .env ]]; then
+    echo "Copy .env.example to .env, set the authentication secrets and choose your providers. See docs/setup.md." >&2
     exit 1
 fi
 
-# Check if required API keys are set
-source .env
+if ! docker info >/dev/null 2>&1; then
+    echo "Start Docker and try again." >&2
+    exit 1
+fi
+if docker compose version >/dev/null 2>&1; then
+    compose=(docker compose)
+elif command -v docker-compose >/dev/null; then
+    compose=(docker-compose)
+else
+    echo "Install Docker Compose and try again." >&2
+    exit 1
+fi
 
-# Match Compose's host port, including its legacy deployment fallback.
-FRONTEND_LOCAL_URL="http://localhost:${FRONTEND_PORT:-3001}"
+# Let Compose parse quoting and environment overrides. Never execute .env as a script.
+if "${compose[@]}" config --help | grep -q -- '--environment'; then
+    settings=$("${compose[@]}" config --environment)
+    while IFS='=' read -r key value; do
+        case "$key" in
+            BACKEND_AUTH_SECRET|BETTER_AUTH_SECRET|TRANSCRIPTION_PROVIDER|ASSEMBLY_AI_API_KEY|SONIOX_API_KEY|LLM|OPENAI_API_KEY|GOOGLE_API_KEY|ANTHROPIC_API_KEY|OPENROUTER_API_KEY)
+                printf -v "$key" '%s' "$value" ;;
+        esac
+    done <<< "$settings"
+    unset settings value
 
-if [ -n "${LLM:-}" ]; then
-    case "$LLM" in
-        google:*|google-gla:*|openai:*|openai-responses:*|openrouter:*|anthropic:*|ollama:*)
-            ;;
-        *)
-            echo -e "${YELLOW}Warning: Unsupported LLM value '$LLM'${NC}"
-            echo "Use google-gla:*, openai:*, openai-responses:*, openrouter:*, anthropic:*, or ollama:*"
-            echo ""
-            ;;
+    if [[ -z ${BACKEND_AUTH_SECRET:-} || -z ${BETTER_AUTH_SECRET:-} ]]; then
+        echo "Set BACKEND_AUTH_SECRET and BETTER_AUTH_SECRET in .env before starting. See docs/setup.md." >&2
+        exit 1
+    fi
+
+    warn_missing_key() {
+        if [[ -z ${!1:-} ]]; then
+            echo "Warning: $1 is missing in .env. Check the selected provider before processing." >&2
+        fi
+    }
+    case "$(printf '%s' "${TRANSCRIPTION_PROVIDER:-assemblyai}" | tr '[:upper:]' '[:lower:]')" in
+        soniox) warn_missing_key SONIOX_API_KEY ;;
+        assemblyai) warn_missing_key ASSEMBLY_AI_API_KEY ;;
+        whisper|youtube_captions|youtube-captions) ;;
+        *) echo "Unknown transcription provider. Check TRANSCRIPTION_PROVIDER in docs/setup.md." >&2 ;;
+    esac
+    case "${LLM:-}" in
+        openai:*|openai-responses:*) warn_missing_key OPENAI_API_KEY ;;
+        google:*|google-gla:*) warn_missing_key GOOGLE_API_KEY ;;
+        anthropic:*) warn_missing_key ANTHROPIC_API_KEY ;;
+        openrouter:*) warn_missing_key OPENROUTER_API_KEY ;;
+        ollama:?*) ;;
+        *) echo "Check LLM in .env. Use provider:model, including ollama:model for local processing." >&2 ;;
     esac
 fi
 
-PROVIDER="$(printf '%s' "${TRANSCRIPTION_PROVIDER:-assemblyai}" | tr '[:upper:]' '[:lower:]')"
-if [ "$PROVIDER" = "soniox" ]; then
-    if [ -z "${SONIOX_API_KEY:-}" ]; then
-        echo -e "${YELLOW}Warning: SONIOX_API_KEY is not set in .env${NC}"
-        echo "Video transcription will not work with TRANSCRIPTION_PROVIDER=soniox without this key."
-        echo ""
-    fi
-elif [ "$PROVIDER" = "assemblyai" ] && [ -z "${ASSEMBLY_AI_API_KEY:-}" ]; then
-    echo -e "${YELLOW}Warning: ASSEMBLY_AI_API_KEY is not set in .env${NC}"
-    echo "Video transcription will not work without this key."
-    echo ""
-fi
+# Older Compose releases lack up --wait. Every default service has a health check.
+wait_for_services() {
+    local deadline=$((SECONDS + 300)) service container state ready
+    while (( SECONDS < deadline )); do
+        ready=true
+        for service in postgres redis backend worker ai-worker frontend mcp; do
+            container=$("${compose[@]}" ps -q "$service") || return 1
+            [[ -n "$container" ]] || { echo "$service is not running." >&2; return 1; }
+            state=$(docker inspect -f '{{if .State.Running}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$container") || return 1
+            case "$state" in
+                healthy) ;;
+                starting) ready=false ;;
+                *) echo "$service is $state." >&2; return 1 ;;
+            esac
+        done
+        if [[ "$ready" == true ]]; then return 0; fi
+        sleep 3
+    done
+    echo "Timed out waiting for service health." >&2
+    return 1
+}
 
-if [ "${LLM:-}" = "ollama:" ]; then
-    echo -e "${YELLOW}Warning: LLM=ollama: is missing a model name${NC}"
-    echo "Use a value like LLM=ollama:gpt-oss:20b"
-    echo ""
-elif [[ "${LLM:-}" == ollama:* ]] && [ -z "${OLLAMA_BASE_URL:-}" ]; then
-    echo "Ollama base URL is not set; SupoClip will use its local/Docker default."
-    echo ""
-fi
-
-if [ -z "${OPENAI_API_KEY:-}" ] && \
-   [ -z "${GOOGLE_API_KEY:-}" ] && \
-   [ -z "${ANTHROPIC_API_KEY:-}" ] && \
-   [ -z "${OPENROUTER_API_KEY:-}" ]; then
-    if [[ "${LLM:-}" == ollama:* ]]; then
-        :
+echo "Building SupoClip and waiting for service health..."
+start_stack() {
+    if "${compose[@]}" up --help | grep -q -- '--wait-timeout'; then
+        "${compose[@]}" up -d --build --wait --wait-timeout 300
     else
-    echo -e "${YELLOW}Warning: No AI provider API key is set in .env${NC}"
-    echo "You need at least one of: OPENAI_API_KEY, GOOGLE_API_KEY, ANTHROPIC_API_KEY, OPENROUTER_API_KEY, or LLM=ollama:<model>"
-    echo ""
+        "${compose[@]}" up -d --build && wait_for_services
     fi
-fi
+}
 
-# Check if Docker is running
-if ! docker info > /dev/null 2>&1; then
-    echo -e "${RED}Error: Docker is not running!${NC}"
-    echo "Please start Docker Desktop and try again."
-    echo ""
+if ! start_stack; then
+    echo "Startup failed. Check ${compose[*]} ps and ${compose[*]} logs." >&2
     exit 1
 fi
 
-# Check if docker-compose is available
-if ! command -v docker-compose &> /dev/null && ! docker compose version &> /dev/null; then
-    echo -e "${RED}Error: docker-compose is not installed!${NC}"
-    echo "Please install Docker Compose and try again."
-    echo ""
-    exit 1
+binding=$("${compose[@]}" port frontend 3107)
+echo "SupoClip is ready at http://localhost:${binding##*:}"
+if api_binding=$("${compose[@]}" port backend 8000 2>/dev/null); then
+    echo "API docs are at http://localhost:${api_binding##*:}/docs"
 fi
-
-# Determine which docker compose command to use
-if docker compose version &> /dev/null; then
-    DOCKER_COMPOSE="docker compose"
-else
-    DOCKER_COMPOSE="docker-compose"
-fi
-
-echo -e "${GREEN}Starting SupoClip...${NC}"
-echo ""
-
-# Build and start containers
-echo "Building and starting Docker containers..."
-echo "(This may take a few minutes on the first run)"
-echo ""
-
-$DOCKER_COMPOSE up -d --build
-
-echo ""
-echo -e "${GREEN}SupoClip is starting up!${NC}"
-echo ""
-echo "Services will be available at:"
-echo "  - Frontend:  $FRONTEND_LOCAL_URL"
-echo "  - Backend:   http://localhost:8000"
-echo "  - API Docs:  http://localhost:8000/docs"
-echo ""
-echo "To view logs, run:"
-echo "  $DOCKER_COMPOSE logs -f"
-echo ""
-echo "To stop all services, run:"
-echo "  $DOCKER_COMPOSE down"
-echo ""
-echo "Waiting for services to be healthy..."
-
-# Wait for services to be healthy
-sleep 5
-
-# Check if services are running
-if $DOCKER_COMPOSE ps | grep -q "Up"; then
-    echo -e "${GREEN}Services are starting successfully!${NC}"
-    echo ""
-    echo "You can now:"
-    echo "  1. Open $FRONTEND_LOCAL_URL in your browser"
-    echo "  2. View logs: $DOCKER_COMPOSE logs -f"
-    echo "  3. Stop services: $DOCKER_COMPOSE down"
-else
-    echo -e "${YELLOW}Services are starting... Check logs if you encounter issues:${NC}"
-    echo "  $DOCKER_COMPOSE logs -f"
-fi
-
-echo ""
-echo "============================================"
+echo "View logs with ${compose[*]} logs -f"
+echo "Stop the stack with ${compose[*]} down"

@@ -23,6 +23,11 @@ Current repository structure:
 
 ## Full stack with Docker
 
+Compose uses the production frontend by default. For hot reload, set
+`FRONTEND_BUILD_TARGET=development` in the root `.env` before building.
+Remove the setting and rebuild to return to production. The selected
+Dockerfile stage sets `NODE_ENV`.
+
 ```bash
 docker-compose up -d --build
 docker-compose logs -f

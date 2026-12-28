@@ -394,7 +394,7 @@
     "requirements": {
       "heading": "要求",
       "li1": "<strong>Docker</strong>，带 Compose v2（<code>docker compose</code>）或独立的 <code>docker-compose</code>，外加 Git。",
-      "li2": "<strong>一个转写来源</strong>，用 <code>TRANSCRIPTION_PROVIDER</code> 设置：<code>assemblyai</code>（默认，需要 <code>ASSEMBLY_AI_API_KEY</code>）、<code>whisper</code>（本地，无需密钥）或 <code>youtube_captions</code>（仅 YouTube 链接）。",
+      "li2": "<strong>一个转写来源</strong>，用 <code>TRANSCRIPTION_PROVIDER</code> 设置：<code>assemblyai</code>（默认，需要 <code>ASSEMBLY_AI_API_KEY</code>）、<code>soniox</code> (<code>SONIOX_API_KEY</code>)、<code>whisper</code>（本地，无需密钥）或 <code>youtube_captions</code>（仅 YouTube 链接）。",
       "li3": "<strong>一个用来选择短片的 LLM</strong>，用 <code>LLM=provider:model</code> 设置：OpenAI、Google、Anthropic、OpenRouter（各自需要 API 密钥），或本地的 <code>ollama:</code> 模型。",
       "li4": "<strong>可选：</strong>用于 B-roll 叠加的 <code>PEXELS_API_KEY</code>。",
       "note": "第一次构建镜像会下载 Python 和 Node 依赖。<quickstart>快速开始</quickstart>估计要 5–10 分钟；实际取决于你的网络和 CPU。"
@@ -436,7 +436,7 @@
     "production": {
       "heading": "生产检查清单",
       "intro": "Compose 文件是为起步调好的。放到公开域名之前：",
-      "li1": "<strong>构建生产环境的前端。</strong>Compose 默认使用会热重载的 <code>development</code> 目标，并把 <code>frontend/src</code> 挂进容器。在 <code>.env</code> 里设置 <code>FRONTEND_BUILD_TARGET=runner</code> 和 <code>NODE_ENV=production</code>，再用下面的 override 去掉源码挂载。",
+      "li1": "<strong>构建生产环境的前端。</strong> Compose 默认构建 <code>runner</code> 镜像。使用下方配置移除源码挂载。仅在需要热重载时设置 <code>FRONTEND_BUILD_TARGET=development</code>。",
       "li2": "<strong>在反向代理上终结 HTTPS</strong>（Caddy、nginx、Traefik），放在前端端口前面。",
       "li3": "<strong>把后端暴露出来以便上传。</strong>设置了 <code>BACKEND_AUTH_SECRET</code> 之后，浏览器会把视频文件直接传到 <code>NEXT_PUBLIC_API_URL</code>。把它指到一个公开的 HTTPS 后端地址，并把前端来源加进 <code>CORS_ORIGINS</code>。",
       "li4": "<strong>在各处设置你的公开来源：</strong><code>NEXT_PUBLIC_APP_URL</code>、<code>BETTER_AUTH_URL</code> 和 <code>CORS_ORIGINS</code>。<code>NEXT_PUBLIC_*</code> 的值在构建时写死，改完后要重新构建前端。",

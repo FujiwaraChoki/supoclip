@@ -394,7 +394,7 @@
     "requirements": {
       "heading": "Requisitos",
       "li1": "<strong>Docker</strong> com Compose v2 (<code>docker compose</code>) ou o <code>docker-compose</code> avulso, mais Git.",
-      "li2": "<strong>Uma fonte de transcrição</strong>, definida com <code>TRANSCRIPTION_PROVIDER</code>: <code>assemblyai</code> (padrão, precisa de <code>ASSEMBLY_AI_API_KEY</code>), <code>whisper</code> (local, sem chave) ou <code>youtube_captions</code> (só links do YouTube).",
+      "li2": "<strong>Uma fonte de transcrição</strong>, definida com <code>TRANSCRIPTION_PROVIDER</code>: <code>assemblyai</code> (padrão, precisa de <code>ASSEMBLY_AI_API_KEY</code>), <code>soniox</code> (<code>SONIOX_API_KEY</code>), <code>whisper</code> (local, sem chave) ou <code>youtube_captions</code> (só links do YouTube).",
       "li3": "<strong>Um LLM para escolher clipes</strong>, definido com <code>LLM=provider:model</code>: OpenAI, Google, Anthropic, OpenRouter (cada um precisa da própria chave de API) ou um modelo local <code>ollama:</code>.",
       "li4": "<strong>Opcional:</strong> <code>PEXELS_API_KEY</code> para sobreposições de B-roll.",
       "note": "A primeira build das imagens baixa dependências de Python e Node. O <quickstart>início rápido</quickstart> estima 5–10 minutos; varia com a sua conexão e a CPU."
@@ -436,7 +436,7 @@
     "production": {
       "heading": "Lista para produção",
       "intro": "O arquivo do Compose está afinado para começar. Antes de colocá-lo num domínio público:",
-      "li1": "<strong>Faça o build do frontend de produção.</strong> O Compose usa por padrão o target <code>development</code> com recarga a quente e monta <code>frontend/src</code> no contêiner. Defina <code>FRONTEND_BUILD_TARGET=runner</code> e <code>NODE_ENV=production</code> em <code>.env</code> e depois tire as montagens do código com o override abaixo.",
+      "li1": "<strong>Faça o build do frontend de produção.</strong> O Compose usa a imagem <code>runner</code> por padrão. Remova as montagens do código com a configuração abaixo. Use <code>FRONTEND_BUILD_TARGET=development</code> apenas para recarga automática.",
       "li2": "<strong>Encerre HTTPS num proxy reverso</strong> (Caddy, nginx, Traefik) na frente da porta do frontend.",
       "li3": "<strong>Exponha o backend para envios.</strong> Com <code>BACKEND_AUTH_SECRET</code> definido, os navegadores enviam arquivos de vídeo direto para <code>NEXT_PUBLIC_API_URL</code>. Aponte isso para uma URL HTTPS pública do backend e adicione a origem do frontend a <code>CORS_ORIGINS</code>.",
       "li4": "<strong>Defina a origem pública em todo lugar:</strong> <code>NEXT_PUBLIC_APP_URL</code>, <code>BETTER_AUTH_URL</code> e <code>CORS_ORIGINS</code>. Valores <code>NEXT_PUBLIC_*</code> entram no build, então refaça o build do frontend depois de mudá-los.",
