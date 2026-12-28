@@ -29,6 +29,8 @@
   "removeFile": "移除文件",
   "youtubeUrl": "YouTube 链接",
   "urlPlaceholder": "粘贴 YouTube 链接，或拖入视频文件",
+  "pasteLink": "粘贴链接",
+  "orUpload": "或上传文件",
   "uploadFile": "上传视频文件",
   "upload": "上传",
   "defaultTemplate": "默认",
@@ -84,8 +86,6 @@
     "on": "开启",
     "off": "关闭"
   },
-  "cleanupTitle": "片段清理",
-  "cleanupBody": "渲染时收紧空白，并切掉填充音。",
   "cleanupMore": "更多选项",
   "shortenPauses": "缩短长停顿",
   "shortenPausesHint": "把长于这个时间的静音剪到一次短呼吸",
@@ -175,13 +175,6 @@
       "label": "预告",
       "hint": "一段短预告，让人想看完整视频"
     }
-  },
-  "subtitleByWorkflow": {
-    "highlights": "丢进一段长视频，拿回带字幕、可以直接发布的短片。",
-    "series": "丢进一段长视频，拿回一套编好号、让人一集接一集看下去的系列。",
-    "topic": "丢进一段长视频，拿回所有关于你这个话题的精彩时刻。",
-    "recap": "丢进一段长视频，拿回一段讲清主要观点的短视频。",
-    "trailer": "丢进一段长视频，拿回一段让人想看完整版的短预告。"
   },
   "generateByWorkflow": {
     "highlights": "生成片段",
@@ -283,7 +276,6 @@
   },
   "advanced": {
     "chip": "高级",
-    "title": "高级",
     "body": "默认设置适合大多数视频。只有在确有需要时才更改。",
     "auto": "自动",
     "reset": "恢复默认设置",
@@ -361,7 +353,6 @@
   "edits": {
     "section": "剪辑",
     "title": "剪辑强度",
-    "body": "AI 标出关键时刻，你决定每一下有多猛。",
     "intensity": {
       "off": {
         "label": "关闭",

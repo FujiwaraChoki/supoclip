@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
-import { Volume2, VolumeX } from "lucide-react";
+import { MuteIcon, VolumeIcon } from "@/components/icons";
 
 import { usePrefersReducedMotion } from "@/hooks/use-prefers-reduced-motion";
 import { DEMO_SOURCE } from "@/lib/demo";
@@ -57,7 +57,7 @@ export function FinishedClips() {
             >
               <video data-id={id} src={src} poster={poster} muted={!on} loop playsInline preload="none" className="size-full object-cover" />
               <span className="absolute bottom-3 right-3 flex size-11 items-center justify-center rounded-full bg-black/60 text-white">
-                {on ? <Volume2 className="size-5" /> : <VolumeX className="size-5" />}
+                {on ? <VolumeIcon className="size-5" /> : <MuteIcon className="size-5" />}
               </span>
             </button>
           );

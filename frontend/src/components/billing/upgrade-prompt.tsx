@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
-import { ArrowRight, Check, Clock, Loader2, Server, X } from "lucide-react";
+import { ArrowRightIcon, CheckIcon, ClockIcon, CloseIcon, LoadingIcon, ServerIcon } from "@/components/icons";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -383,7 +383,7 @@ export function UpgradeDialog({ open, onOpenChange, reason, billing, source, ret
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent showCloseButton={false} className={cn("max-h-[calc(100dvh-2rem)] gap-0 overflow-x-hidden overflow-y-auto p-0", compact ? "max-w-lg" : "max-w-3xl sm:grid-cols-[1.1fr_1fr]")}>
         <DialogClose className="absolute right-4 top-4 z-10 rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
-          <X className="size-4" />
+          <CloseIcon className="size-4" />
           <span className="sr-only">{text.common("close")}</span>
         </DialogClose>
         <div className="flex flex-col p-6 sm:p-8">
@@ -403,7 +403,7 @@ export function UpgradeDialog({ open, onOpenChange, reason, billing, source, ret
           {memberLimited ? null : state?.needsPayment ? (
             <PaymentFailedBanner className="mt-6" teamId={isTeamWorkspace ? billing?.team_id : undefined} />
           ) : isTeamWorkspace ? (
-            <div className="mt-6 rounded-xl border bg-muted/40 p-4 text-sm text-muted-foreground">
+            <div className="mt-6 rounded-xl border app:border-transparent bg-muted/40 app:bg-card app:shadow-surface p-4 text-sm text-muted-foreground">
               <p>
                 {canManageTeamBilling
                   ? text.t("teamWorkspaceBody", { team: billing?.team_name || text.planName("team") })
@@ -411,7 +411,7 @@ export function UpgradeDialog({ open, onOpenChange, reason, billing, source, ret
               </p>
             </div>
           ) : state?.managedByAppStore ? (
-            <p className="mt-6 rounded-xl border bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
+            <p className="mt-6 rounded-xl border app:border-transparent bg-muted/40 app:bg-card app:shadow-surface px-4 py-3 text-sm text-muted-foreground">
               {text.t("appStore")}
             </p>
           ) : (
@@ -436,9 +436,9 @@ export function UpgradeDialog({ open, onOpenChange, reason, billing, source, ret
           )}
 
           {!subscribed && !state?.needsPayment && !isTeamWorkspace && (
-            <div className="mt-3 rounded-lg border bg-muted/30 px-4 py-3">
+            <div className="mt-3 rounded-lg border app:border-transparent bg-muted/30 app:bg-card app:shadow-surface px-4 py-3">
               <div className="flex items-center gap-3">
-                <Server className="size-4 shrink-0 text-muted-foreground" />
+                <ServerIcon className="size-4 shrink-0 text-muted-foreground" />
                 <p className="flex-1 text-sm font-semibold">{text.t("selfHosted.title")}</p>
                 <span className="text-sm font-semibold">{text.common("plans.free")}</span>
               </div>
@@ -447,7 +447,7 @@ export function UpgradeDialog({ open, onOpenChange, reason, billing, source, ret
                 href="/blog/self-host-supoclip-docker"
                 className="mt-3 inline-flex items-center gap-1 text-sm font-medium underline underline-offset-4 hover:text-muted-foreground"
               >
-                {text.t("selfHosted.guide")} <ArrowRight className="size-3.5" />
+                {text.t("selfHosted.guide")} <ArrowRightIcon className="size-3.5" />
               </Link>
             </div>
           )}
@@ -459,15 +459,15 @@ export function UpgradeDialog({ open, onOpenChange, reason, billing, source, ret
               <Button asChild size="lg" onClick={() => onOpenChange(false)}>
                 <Link href="/settings/team">
                   {text.t("manageTeamSeats")}
-                  <ArrowRight className="size-4" />
+                  <ArrowRightIcon className="size-4" />
                 </Link>
               </Button>
             )}
             {target && !isTeamWorkspace && !state?.managedByAppStore && !state?.needsPayment && (
               <Button size="lg" onClick={handleContinue} disabled={isRedirecting}>
-                {isRedirecting ? <Loader2 className="size-4 animate-spin" /> : null}
+                {isRedirecting ? <LoadingIcon className="size-4 animate-spin" /> : null}
                 {isRedirecting ? text.t("openingCheckout") : text.t("continueWith", { name: text.planName(target.id) })}
-                {!isRedirecting && <ArrowRight className="size-4" />}
+                {!isRedirecting && <ArrowRightIcon className="size-4" />}
               </Button>
             )}
             <Button variant="ghost" onClick={() => onOpenChange(false)} className="text-muted-foreground">
@@ -515,7 +515,7 @@ export function BillingIntervalToggle({
   const text = useBillingPlanText();
   const monthsFree = plan ? annualMonthsFree(plan) : 0;
   return (
-    <div role="radiogroup" aria-label={text.t("interval.label")} className={cn("inline-flex rounded-lg border p-0.5 text-sm", className)}>
+    <div role="radiogroup" aria-label={text.t("interval.label")} className={cn("inline-flex rounded-lg border app:border-transparent app:bg-muted app:shadow-[inset_0_0_0_1px_var(--border)] p-0.5 text-sm", className)}>
       {(["month", "year"] as const).map((option) => (
         <button
           key={option}
@@ -564,10 +564,10 @@ function PlanOption({
       disabled={current}
       onClick={onSelect}
       className={cn(
-        "flex w-full items-center gap-3 rounded-lg border px-4 py-3 text-left transition-colors",
+        "flex w-full items-center gap-3 rounded-lg border app:border-transparent px-4 py-3 text-left transition-colors",
         current && "cursor-default bg-muted/40 text-muted-foreground",
-        !current && "hover:border-foreground/30",
-        selected && "border-foreground ring-1 ring-foreground",
+        !current && "hover:border-foreground/30 app:hover:bg-muted",
+        selected && "border-foreground ring-1 ring-foreground app:bg-accent app:ring-0 app:hover:bg-accent",
       )}
     >
       <span
@@ -577,7 +577,7 @@ function PlanOption({
           current && "invisible",
         )}
       >
-        {selected && <Check className="size-2.5" strokeWidth={3} />}
+        {selected && <CheckIcon className="size-2.5" />}
       </span>
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-2 text-sm font-semibold">
@@ -624,14 +624,14 @@ function PlanShowcase({
 
   if (reason.kind === "agent") {
     return (
-      <div className="hidden flex-col justify-center border-l bg-muted/50 p-6 sm:flex">
-        <div className="overflow-hidden rounded-2xl border bg-canvas shadow-[0_24px_60px_-36px_rgb(28_25_23/0.5)]">
+      <div className="hidden flex-col justify-center border-l app:border-l-0 bg-muted/50 p-6 sm:flex">
+        <div className="overflow-hidden rounded-2xl border app:border-0 bg-canvas shadow-[0_24px_60px_-36px_rgb(28_25_23/0.5)]">
           <AgentFilm active />
         </div>
-        <ul className="mt-6 space-y-2 border-t pt-5">
+        <ul className="mt-6 space-y-2 border-t app:border-t-0 pt-5">
           {[0, 1, 2].map((perk) => (
             <li key={perk} className="flex items-start gap-2 text-sm">
-              <Check className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+              <CheckIcon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
               {text.t(`upgrade.agent.perks.${perk}`)}
             </li>
           ))}
@@ -642,11 +642,11 @@ function PlanShowcase({
 
   if (reason.kind === "live") {
     return (
-      <div className="hidden flex-col justify-center border-l bg-muted/50 p-6 sm:flex">
+      <div className="hidden flex-col justify-center border-l app:border-l-0 bg-muted/50 p-6 sm:flex">
         <ul className="space-y-2">
           {[0, 1, 2].map((perk) => (
             <li key={perk} className="flex items-start gap-2 text-sm">
-              <Check className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+              <CheckIcon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
               {text.t(`upgrade.live.perks.${perk}`)}
             </li>
           ))}
@@ -657,7 +657,7 @@ function PlanShowcase({
 
   if (isSpecificIllustration) {
     return (
-      <div className="hidden flex-col border-l bg-muted/50 p-8 sm:flex">
+      <div className="hidden flex-col border-l app:border-l-0 bg-muted/50 p-8 sm:flex">
         <div className="flex flex-1 flex-col justify-center">
           {plan &&
             (reason.kind === "video_too_long" ? (
@@ -675,16 +675,16 @@ function PlanShowcase({
         </div>
 
         {plan && (
-          <ul className="mt-8 space-y-2 border-t pt-5">
+          <ul className="mt-8 space-y-2 border-t app:border-t-0 pt-5">
             {text.highlights(plan).map((highlight) => (
               <li key={highlight} className="flex items-start gap-2 text-sm">
-                <Check className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+                <CheckIcon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
                 {highlight}
               </li>
             ))}
             {text.comingSoon(plan) && (
               <li className="flex items-start gap-2 text-sm text-muted-foreground">
-                <Clock className="mt-0.5 size-3.5 shrink-0" />
+                <ClockIcon className="mt-0.5 size-3.5 shrink-0" />
                 <span>
                   {text.comingSoon(plan)} <ComingSoonTag />
                 </span>
@@ -705,7 +705,7 @@ function PlanShowcase({
   const compactHighlights = plan ? text.highlights(plan).slice(1) : [];
 
   return (
-    <div className="hidden flex-col overflow-hidden border-l bg-muted/50 sm:flex">
+    <div className="hidden flex-col overflow-hidden border-l app:border-l-0 bg-muted/50 sm:flex">
       {plan && (
         <div className="shrink-0 px-6 pb-3 pt-6">
           <div className="flex items-baseline gap-2.5 pr-8">
@@ -717,13 +717,13 @@ function PlanShowcase({
           <ul className="mt-2.5 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
             {compactHighlights.map((highlight) => (
               <li key={highlight} className="inline-flex items-center gap-1">
-                <Check className="size-3 shrink-0 text-foreground/70" />
+                <CheckIcon className="size-3 shrink-0 text-foreground/70" />
                 <span>{highlight}</span>
               </li>
             ))}
             {text.comingSoon(plan) && (
               <li className="inline-flex items-center gap-1">
-                <Clock className="size-3 shrink-0" />
+                <ClockIcon className="size-3 shrink-0" />
                 <span>
                   {text.comingSoon(plan)} <ComingSoonTag />
                 </span>
@@ -760,14 +760,14 @@ interface UpgradeNudgeProps {
 /** A quiet inline row for places where a modal would be too much. */
 export function UpgradeNudge({ title, description, action, onAction, loading, className }: UpgradeNudgeProps) {
   return (
-    <div className={cn("flex items-center gap-4 rounded-lg border px-4 py-3", className)}>
+    <div className={cn("flex items-center gap-4 rounded-lg border app:rounded-xl app:border-transparent app:bg-card app:shadow-surface px-4 py-3", className)}>
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium">{title}</p>
         {description && <p className="text-xs text-muted-foreground">{description}</p>}
       </div>
       {action && onAction && (
         <Button type="button" size="sm" variant="outline" onClick={onAction} disabled={loading} className="shrink-0">
-          {loading && <Loader2 className="size-3.5 animate-spin" />}
+          {loading && <LoadingIcon className="size-3.5 animate-spin" />}
           {action}
         </Button>
       )}

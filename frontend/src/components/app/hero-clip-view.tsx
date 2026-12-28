@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
-import { Download, Loader2, Scissors } from "lucide-react";
+import { ClipIcon, DownloadIcon, LoadingIcon } from "@/components/icons";
 import { sourceTimestamp, type WallClip } from "@/components/app/clip-wall";
 import { Button } from "@/components/ui/button";
 import { getClipUrl } from "@/lib/clip-actions";
@@ -118,7 +118,7 @@ export function HeroClipView({ workflow, clip, plan, taskId, editable, busy, onD
 
   return (
     <section className="mx-auto grid max-w-4xl items-start justify-center gap-8 md:grid-cols-[minmax(0,22rem)_minmax(0,1fr)] md:gap-10">
-      <div className="relative mx-auto w-full max-w-sm overflow-hidden rounded-2xl bg-stone-950 shadow-xl ring-1 ring-black/10">
+      <div className="relative mx-auto w-full max-w-sm overflow-hidden rounded-2xl bg-stone-950 shadow-xl ring-1 ring-black/10 app:ring-0">
         <video
           ref={videoRef}
           key={src}
@@ -147,11 +147,11 @@ export function HeroClipView({ workflow, clip, plan, taskId, editable, busy, onD
 
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <Button size="sm" onClick={onDownload} disabled={busy}>
-            {busy ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}{t("download")}
+            {busy ? <LoadingIcon className="size-4 animate-spin" /> : <DownloadIcon className="size-4" />}{t("download")}
           </Button>
           {editable && (
             <Button size="sm" variant="outline" asChild>
-              <Link href={`/tasks/${taskId}/edit?clip=${clip.id}`}><Scissors className="size-4" />{t("openInEditor")}</Link>
+              <Link href={`/tasks/${taskId}/edit?clip=${clip.id}`}><ClipIcon className="size-4" />{t("openInEditor")}</Link>
             </Button>
           )}
           {actions}

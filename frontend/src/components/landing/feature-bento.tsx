@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
-import { Film, ScanFace, Sparkles, Target, Type, Wand2 } from "lucide-react";
+import { FaceIcon, LibraryIcon, MagicIcon, SparklesIcon, TargetIcon, TextIcon } from "@/components/icons";
 
 import { SocialProviderIcon } from "@/components/social-provider-icon";
 import { DEMO_CLIPS } from "@/lib/demo";
@@ -188,7 +188,7 @@ function ExportVisual({ labels }: { labels: { shorts: string; tiktok: string; re
         ))}
       </div>
       <span className="flex items-center gap-1.5 rounded-full border bg-background px-3 py-1 text-xs text-muted-foreground">
-        <Film className="size-3.5" />
+        <LibraryIcon className="size-3.5" />
         {labels.broll}
       </span>
     </div>
@@ -208,13 +208,13 @@ export function FeatureBento() {
         <SectionHeading eyebrow={t("eyebrow")} title={t("title")} body={t("body")} />
 
         <div className="mt-16 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          <Tile icon={ScanFace} {...item("reframe")} className="md:col-span-2">
+          <Tile icon={FaceIcon} {...item("reframe")} className="md:col-span-2">
             <ReframeVisual />
           </Tile>
-          <Tile icon={Type} {...item("captions")} delay={0.05}>
+          <Tile icon={TextIcon} {...item("captions")} delay={0.05}>
             <CaptionVisual sample={t("captionSample")} />
           </Tile>
-          <Tile icon={Target} {...item("virality")}>
+          <Tile icon={TargetIcon} {...item("virality")}>
             <ScoreVisual
               labels={{
                 hook: t("scores.hook"),
@@ -224,13 +224,13 @@ export function FeatureBento() {
               }}
             />
           </Tile>
-          <Tile icon={Sparkles} {...item("hooks")} delay={0.05}>
+          <Tile icon={SparklesIcon} {...item("hooks")} delay={0.05}>
             <HookVisual />
           </Tile>
-          <Tile icon={Wand2} {...item("templates")} delay={0.1}>
+          <Tile icon={MagicIcon} {...item("templates")} delay={0.1}>
             <TemplatesVisual ownFonts={t("ownFonts")} />
           </Tile>
-          <Tile icon={Film} {...item("export")} className="md:col-span-2 lg:col-span-3">
+          <Tile icon={LibraryIcon} {...item("export")} className="md:col-span-2 lg:col-span-3">
             <ExportVisual
               labels={{
                 shorts: t("presets.shorts"),

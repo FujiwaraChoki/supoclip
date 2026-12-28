@@ -33,7 +33,7 @@ export function LanguageSwitcher() {
 
   return (
     <Select value={locale} onValueChange={onChange} disabled={pending}>
-      <SelectTrigger className="w-full max-w-xs" aria-label={t("label")}>
+      <SelectTrigger className="w-full sm:max-w-xs" aria-label={t("label")}>
         <SelectValue />
       </SelectTrigger>
       <SelectContent>

@@ -141,9 +141,9 @@ export function PebbleChoices({ options, onPick, compact = false }: { options: {
           whileTap={{ scale: 0.96 }}
           onClick={() => onPick(option.id)}
           className={cn(
-            "inline-flex items-center gap-1.5 rounded-full border font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "inline-flex items-center gap-1.5 rounded-full font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             compact ? "h-8 px-3 text-[13px]" : "h-9 px-3.5 text-sm",
-            option.primary ? "border-foreground bg-foreground text-background hover:bg-foreground/90" : "bg-background hover:border-foreground/30 hover:bg-accent",
+            option.primary ? "bg-foreground text-background hover:bg-foreground/90" : "bg-muted hover:bg-accent",
           )}
         >
           {option.icon}

@@ -11,6 +11,11 @@
     "newGeneration": "Nueva generación",
     "calendar": "Calendario"
   },
+  "groups": {
+    "publish": "Publicar",
+    "platform": "Plataforma",
+    "recent": "Recientes"
+  },
   "search": {
     "generations": "Buscar generaciones",
     "label": "Buscar",
@@ -86,7 +91,6 @@
   "account": {
     "menu": "Menú de la cuenta",
     "minutesLeft": "quedan {count} min",
-    "planMinutesLeft": "{plan} · quedan {count} min",
     "seatPaused": "Puesto pausado",
     "usage": "Uso",
     "usageThisMonth": "Uso de este mes",

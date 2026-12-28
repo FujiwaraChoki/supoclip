@@ -1,18 +1,7 @@
 import {
-  BadgeCheck,
-  Captions,
-  CircleAlert,
-  CircleCheck,
-  CircleX,
-  Crop,
-  DollarSign,
-  Film,
-  ListChecks,
-  Scissors,
-  Send,
-  ShieldAlert,
-  TrendingUp,
-} from "lucide-react";
+  AlertIcon, BadgeCheckIcon, CaptionsIcon, ChecklistIcon, ClipIcon, CropIcon, DollarIcon, ErrorIcon, LibraryIcon,
+  PublishIcon, ShieldAlertIcon, SuccessIcon, TrendingIcon,
+} from "@/components/icons";
 
 const MONETIZATION_PATHS = [
   {
@@ -249,7 +238,7 @@ export function CampaignBriefChecklist() {
   return (
     <figure className="not-prose space-y-4 rounded-2xl border bg-background p-5 sm:p-6" aria-labelledby="brief-checklist-title">
       <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-muted-foreground">
-        <BadgeCheck className="size-4" aria-hidden="true" />
+        <BadgeCheckIcon className="size-4" aria-hidden="true" />
         Pre-flight check
       </div>
       <h3 id="brief-checklist-title" className="text-lg font-bold tracking-tight text-foreground">
@@ -276,7 +265,7 @@ const RULE_CARDS = [
   {
     platform: "TikTok Creator Rewards",
     tone: "warn" as const,
-    Icon: CircleAlert,
+    Icon: AlertIcon,
     requirements: [
       "10,000+ followers and 100,000 authentic views in the last 30 days",
       "Only videos over 60 seconds qualify for RPM payouts",
@@ -291,7 +280,7 @@ const RULE_CARDS = [
   {
     platform: "YouTube Shorts (YPP)",
     tone: "no" as const,
-    Icon: CircleX,
+    Icon: ErrorIcon,
     requirements: [
       "1,000 subscribers + 10M public Shorts views in 90 days (or 4,000 watch hours)",
       "45% share of the Shorts Creator Pool allocated after music licensing",
@@ -306,7 +295,7 @@ const RULE_CARDS = [
   {
     platform: "Whop / Content Rewards",
     tone: "ok" as const,
-    Icon: CircleCheck,
+    Icon: SuccessIcon,
     requirements: [
       "No follower count required on most open campaigns (18+ for payouts)",
       "Linked social accounts (Instagram usually needs Creator/Business mode)",
@@ -330,7 +319,7 @@ export function PlatformRulesMatrix() {
   return (
     <figure className="not-prose space-y-3" aria-labelledby="platform-rules-title">
       <figcaption id="platform-rules-title" className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-muted-foreground">
-        <ShieldAlert className="size-4" aria-hidden="true" />
+        <ShieldAlertIcon className="size-4" aria-hidden="true" />
         Where clippers get demonetized or rejected · summary of published rules
       </figcaption>
       <div className="grid gap-4 md:grid-cols-3">
@@ -363,31 +352,31 @@ export function PlatformRulesMatrix() {
 
 const PIPELINE_STEPS = [
   {
-    Icon: Film,
+    Icon: LibraryIcon,
     title: "Source",
     you: "Pick fresh podcasts, interviews, or VODs with authorized rights",
     app: "Imports YouTube, Twitch, and Kick links or uploaded recordings",
   },
   {
-    Icon: ListChecks,
+    Icon: ChecklistIcon,
     title: "Shortlist",
     you: "Skip moments 300 others clipped; pick standalone claims and stories",
     app: "Transcribes speech and scores hooks, engagement, value, shareability",
   },
   {
-    Icon: Crop,
+    Icon: CropIcon,
     title: "Frame & cut",
     you: "Open on the tension in 2 seconds; cut right after the payoff",
     app: "Face-aware 9:16 reframing, stacked webcam layout, studio trim & split",
   },
   {
-    Icon: Captions,
+    Icon: CaptionsIcon,
     title: "Captions & hook",
     you: "Fix proper names, match brief rules, keep subtitles clear of UI buttons",
     app: "Word-synced animated captions, hook titles, dynamic edits, zero watermark",
   },
   {
-    Icon: Send,
+    Icon: PublishIcon,
     title: "Publish & log",
     you: "Submit links to Whop or clients; track retention and hook winners",
     app: "Publishes or schedules to TikTok and YouTube; clean 9:16 export for Reels",
@@ -430,7 +419,7 @@ export function ClippingPipelineDiagram() {
 const STAGES = [
   {
     stage: "Month 1",
-    Icon: Scissors,
+    Icon: ClipIcon,
     title: "Paid reps on Whop",
     income: "$50–$400 / mo",
     bullets: [
@@ -441,7 +430,7 @@ const STAGES = [
   },
   {
     stage: "Month 2–3",
-    Icon: TrendingUp,
+    Icon: TrendingIcon,
     title: "First direct clients",
     income: "$800–$1,800 / mo",
     bullets: [
@@ -452,7 +441,7 @@ const STAGES = [
   },
   {
     stage: "Month 4+",
-    Icon: DollarSign,
+    Icon: DollarIcon,
     title: "Retainers + performance upside",
     income: "$2,000–$5,000+ / mo",
     bullets: [

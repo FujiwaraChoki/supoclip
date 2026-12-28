@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { AlertCircle, Loader2 } from "lucide-react";
+import { AlertIcon, LoadingIcon } from "@/components/icons";
 import { toast } from "sonner";
 import { track } from "@/lib/datafast";
 
@@ -87,7 +87,7 @@ export function SubscriptionCancelBanner({
   return (
     <>
       <Alert className={`border-amber-200 bg-amber-50 dark:border-amber-900/60 dark:bg-amber-950/40 ${className ?? ""}`}>
-        <AlertCircle className="h-4 w-4 text-amber-600" />
+        <AlertIcon className="h-4 w-4 text-amber-600" />
         <AlertDescription className="text-sm text-amber-900 dark:text-amber-100">
           <span>
             {t.rich("cancel.scheduled", {
@@ -109,7 +109,7 @@ export function SubscriptionCancelBanner({
               disabled={isRestarting}
               className="inline-flex items-center gap-1 font-semibold underline underline-offset-2 disabled:opacity-60"
             >
-              {isRestarting && <Loader2 className="h-3 w-3 animate-spin" />}
+              {isRestarting && <LoadingIcon className="h-3 w-3 animate-spin" />}
               {t("cancel.restart")}
             </button>
           </span>
@@ -134,7 +134,7 @@ export function SubscriptionCancelBanner({
               onClick={handleSubmitReason}
               disabled={!reason.trim() || isSubmitting}
             >
-              {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : t("cancel.send")}
+              {isSubmitting ? <LoadingIcon className="h-4 w-4 animate-spin" /> : t("cancel.send")}
             </Button>
           </DialogFooter>
         </DialogContent>

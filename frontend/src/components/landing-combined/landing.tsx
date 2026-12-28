@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
-import { Bot, ExternalLink, Github, Plus, Radio, Smartphone, Sparkles } from "lucide-react";
+import { ExternalIcon, GithubIcon, LiveIcon, PhoneIcon, PlugIcon, PlusIcon, SparklesIcon } from "@/components/icons";
 
 import { StudioMock } from "@/components/landing/editor-section";
 import { WeekCalendar } from "@/components/landing/publish-section";
@@ -36,10 +36,10 @@ const NAV = [
 ] as const;
 
 const MORE = [
-  { key: "live", icon: Radio },
-  { key: "agent", icon: Sparkles },
-  { key: "assistants", icon: Bot },
-  { key: "phone", icon: Smartphone },
+  { key: "live", icon: LiveIcon },
+  { key: "agent", icon: SparklesIcon },
+  { key: "assistants", icon: PlugIcon },
+  { key: "phone", icon: PhoneIcon },
 ] as const;
 
 /**
@@ -124,7 +124,7 @@ export default function CombinedLanding() {
               <details key={faq.key} className="group">
                 <summary className="flex cursor-pointer list-none items-center justify-between gap-6 py-4.5 text-left font-medium [&::-webkit-details-marker]:hidden">
                   {faq.question}
-                  <Plus className="size-5 shrink-0 text-muted-foreground transition-transform duration-300 group-open:rotate-45" />
+                  <PlusIcon large className="size-5 shrink-0 text-muted-foreground transition-transform duration-300 group-open:rotate-45" />
                 </summary>
                 <p className="pb-5 pr-10 leading-relaxed text-muted-foreground">{faq.answer}</p>
               </details>
@@ -138,7 +138,7 @@ export default function CombinedLanding() {
             <h2 className="max-w-[22ch] font-display text-3xl font-bold leading-[1.08] tracking-tight text-balance sm:text-[2.75rem] [&:lang(zh)]:tracking-normal sm:[&:lang(zh)]:break-keep">{t("combined.end.title")}</h2>
             <LinkField authEnabled={authEnabled} className="mt-7 w-full max-w-xl" />
             <p className="mt-4 text-sm text-white/70">{t("combined.hero.note")}</p>
-            <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer" className="mt-6 flex items-center gap-2 text-sm font-medium text-white/80 underline underline-offset-4 hover:text-white"><Github className="size-4" />{t("combined.end.selfHost")}</a>
+            <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer" className="mt-6 flex items-center gap-2 text-sm font-medium text-white/80 underline underline-offset-4 hover:text-white"><GithubIcon className="size-4" />{t("combined.end.selfHost")}</a>
           </div>
         </section>
       </main>
@@ -179,7 +179,7 @@ function Header({ authEnabled }: { authEnabled: boolean }) {
             </>
           ) : (
             <Button asChild size="sm" className={cn("rounded-full px-4", CTA)}>
-              <a href={HOSTED_APP_URL} target="_blank" rel="noopener noreferrer">{t("openHosted")}<ExternalLink className="size-3.5" /></a>
+              <a href={HOSTED_APP_URL} target="_blank" rel="noopener noreferrer">{t("openHosted")}<ExternalIcon className="size-3.5" /></a>
             </Button>
           )}
         </div>

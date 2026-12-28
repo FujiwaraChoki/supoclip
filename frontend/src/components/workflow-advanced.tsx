@@ -55,10 +55,7 @@ export function WorkflowAdvancedSettings({ schema, values, onChange, disabled }:
 
   return (
     <div className="space-y-4">
-      <div>
-        <p className="text-sm font-medium">{t("title")}</p>
-        <p className="text-xs text-muted-foreground">{t("body")}</p>
-      </div>
+      <p className="text-xs text-muted-foreground">{t("body")}</p>
       {schema.map((setting) => {
         const id = `workflow-setting-${setting.key}`;
         const label = t(`settings.${setting.key}.label`);

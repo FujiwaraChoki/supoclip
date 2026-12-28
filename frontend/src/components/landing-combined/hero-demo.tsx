@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { ArrowRight, Captions, Scissors, Send, Sparkles } from "lucide-react";
+import { ArrowRightIcon, CaptionsIcon, ClipIcon, PublishIcon, SparklesIcon } from "@/components/icons";
 
 import { SocialProviderIcon } from "@/components/social-provider-icon";
 import { YouTubeSmallIcon } from "@/components/youtube-icon";
@@ -12,10 +12,10 @@ import { CLIP, clock, DEMO_CLIP_STILL, DEMO_RAW_STILL, DEMO_VIDEO, EPISODE_LENGT
 import { CTA } from "./kit";
 
 const TABS = [
-  { id: "clips", icon: Scissors, look: "max" },
-  { id: "captions", icon: Captions, look: "captions" },
-  { id: "effects", icon: Sparkles, look: "max" },
-  { id: "posting", icon: Send, look: "max" },
+  { id: "clips", icon: ClipIcon, look: "max" },
+  { id: "captions", icon: CaptionsIcon, look: "captions" },
+  { id: "effects", icon: SparklesIcon, look: "max" },
+  { id: "posting", icon: PublishIcon, look: "max" },
 ] as const;
 const EFFECTS = ["off", "subtle", "max"] as const;
 const TAB_MS = 6000;
@@ -140,7 +140,7 @@ export function HeroDemo() {
         </div>
 
         <span aria-hidden className={cn("z-10 -mx-3 flex size-12 shrink-0 items-center justify-center rounded-full ring-4 ring-canvas max-sm:-my-8 max-sm:rotate-90", CTA)}>
-          <ArrowRight className="size-5" />
+          <ArrowRightIcon className="size-5" />
         </span>
 
         <div className="relative aspect-[9/16] w-52 shrink-0 overflow-hidden rounded-2xl bg-muted shadow-[0_30px_70px_-30px_rgb(28_25_23/0.6)] sm:w-[34%] sm:max-w-[16rem]">

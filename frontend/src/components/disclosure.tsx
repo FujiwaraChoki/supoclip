@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, type ReactNode } from "react";
-import { ChevronDown } from "lucide-react";
+import { ChevronDownIcon } from "@/components/icons";
 
 import { cn } from "@/lib/utils";
 
@@ -27,7 +27,7 @@ export function Disclosure({ label, count, open, onOpenChange, children, classNa
       >
         <span className="min-w-0 flex-1 truncate">{label}</span>
         {Boolean(count) && <span className="shrink-0 rounded-full bg-foreground px-1.5 text-[10px] font-medium text-background">{count}</span>}
-        <ChevronDown className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} aria-hidden />
+        <ChevronDownIcon className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} aria-hidden />
       </button>
       {open && <div id={id} className="pt-2">{children}</div>}
     </div>

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRef } from "react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
-import { Copy, Download, Loader2, Play, RotateCcw, Scissors } from "lucide-react";
+import { ClipIcon, CopyIcon, DownloadIcon, LoadingIcon, PlayIcon, RestartIcon } from "@/components/icons";
 import { ClipCover } from "@/components/app/clip-cover";
 import { DownloadAllButton } from "@/components/app/download-all-button";
 import { isPart, partTitle, type WallClip } from "@/components/app/clip-wall";
@@ -86,11 +86,11 @@ export function SeriesView<C extends WallClip>({
       </div>
 
       {unfinished && (
-        <div role="status" className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed px-4 py-3 text-sm">
+        <div role="status" className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed app:border-0 app:bg-card app:shadow-surface px-4 py-3 text-sm">
           <p className="text-muted-foreground">{t("incompleteSeries", unfinished)}</p>
           {onResume && (
             <Button size="sm" onClick={onResume} disabled={resumeDisabled}>
-              <RotateCcw className="size-4" />{t("retryGeneration")}
+              <RestartIcon className="size-4" />{t("retryGeneration")}
             </Button>
           )}
         </div>
@@ -140,7 +140,7 @@ function SeriesPart({ clip, total, taskId, editable, busy, onOpen, onDownload, a
   };
 
   return (
-    <li className="animate-rise flex gap-4 rounded-2xl border bg-background p-3 sm:gap-5 sm:p-4">
+    <li className="animate-rise flex gap-4 rounded-2xl border bg-background p-3 sm:gap-5 sm:p-4 app:border-0 app:bg-card app:shadow-surface">
       <button
         type="button"
         onClick={onOpen}
@@ -150,10 +150,10 @@ function SeriesPart({ clip, total, taskId, editable, busy, onOpen, onDownload, a
         <ClipCover
           src={getClipUrl(clip.video_url, clip.filename)}
           poster={clip.thumbnail_url ? getClipUrl(clip.thumbnail_url) : null}
-          className="aspect-[9/16] rounded-xl ring-1 ring-black/5"
+          className="aspect-[9/16] rounded-xl ring-1 ring-black/5 app:ring-0"
         >
           <span className="absolute inset-0 flex items-center justify-center bg-black/0 transition-colors group-hover:bg-black/25">
-            <span className="flex size-10 items-center justify-center rounded-full bg-white/90 text-black opacity-0 shadow-lg transition-opacity group-hover:opacity-100"><Play className="ml-0.5 size-4 fill-current" /></span>
+            <span className="flex size-10 items-center justify-center rounded-full bg-white/90 text-black opacity-0 shadow-lg transition-opacity group-hover:opacity-100"><PlayIcon className="ml-0.5 size-4" /></span>
           </span>
           <span className="absolute bottom-1.5 right-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-white">{formatClipDuration(clip.duration)}</span>
         </ClipCover>
@@ -169,7 +169,7 @@ function SeriesPart({ clip, total, taskId, editable, busy, onOpen, onDownload, a
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-muted-foreground">{t("postCaption")}</span>
               <Button size="sm" variant="ghost" className="-mr-1 h-7 px-2 text-xs" onClick={() => void copyCaption()}>
-                <Copy className="size-3.5" />{t("copyCaption")}
+                <CopyIcon className="size-3.5" />{t("copyCaption")}
               </Button>
             </div>
             <p ref={captionRef} className="mt-0.5 whitespace-pre-line text-sm">{caption}</p>
@@ -178,11 +178,11 @@ function SeriesPart({ clip, total, taskId, editable, busy, onOpen, onDownload, a
 
         <div className="mt-auto flex flex-wrap items-center gap-2 pt-3">
           <Button size="sm" variant="outline" onClick={onDownload} disabled={busy} aria-label={t("downloadNamed", { title: label })}>
-            {busy ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}{t("download")}
+            {busy ? <LoadingIcon className="size-4 animate-spin" /> : <DownloadIcon className="size-4" />}{t("download")}
           </Button>
           {editable && (
             <Button size="sm" variant="outline" asChild>
-              <Link href={`/tasks/${taskId}/edit?clip=${clip.id}`}><Scissors className="size-4" />{t("edit")}</Link>
+              <Link href={`/tasks/${taskId}/edit?clip=${clip.id}`}><ClipIcon className="size-4" />{t("edit")}</Link>
             </Button>
           )}
           {actions}

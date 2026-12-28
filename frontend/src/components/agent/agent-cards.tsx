@@ -5,14 +5,15 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import {
-  ArrowRight, BarChart3, CalendarDays, Captions, Check, Clock, Download, ExternalLink, Film, Heart, Link2, ListOrdered,
-  Loader2, Play, Scissors, Send, Sparkles, Target, Upload, Wand2, X, ListChecks, Brain, SlidersHorizontal,
-} from "lucide-react";
+  AnalyticsIcon, ArrowRightIcon, CalendarIcon, CaptionsIcon, CheckIcon, ChecklistIcon, ClipIcon, ClockIcon,
+  CloseIcon, DownloadIcon, ExternalIcon, HeartIcon, LibraryIcon, LinkIcon, LoadingIcon, MagicIcon, PlayIcon,
+  PublishIcon, SeriesIcon, SettingsIcon, SparklesIcon, TargetIcon, ThinkingIcon, UploadIcon,
+} from "@/components/icons";
 
 import { ClipCover } from "@/components/app/clip-cover";
 import { StatusBadge } from "@/components/app/status-badge";
 import { SocialProviderIcon } from "@/components/social-provider-icon";
-import { WorkflowGlyph } from "@/components/workflow-picker";
+import { WorkflowIcon } from "@/components/workflow-picker";
 import { Button } from "@/components/ui/button";
 import { intlLocale } from "@/i18n/config";
 import { clipFileUrl, type AgentCard, type AgentJobCard, type AgentOption, type ApprovalItem, type CardPost, type OptionIcon } from "@/lib/agent";
@@ -21,10 +22,10 @@ import { PROVIDER_LABELS, type SocialProviderId } from "@/lib/social";
 import type { Workflow } from "@/lib/workflows";
 import { cn } from "@/lib/utils";
 
-const ICONS: Record<OptionIcon, typeof Sparkles> = {
-  sparkles: Sparkles, list: ListOrdered, target: Target, recap: ListChecks, trailer: Play, calendar: CalendarDays,
-  send: Send, scissors: Scissors, wand: Wand2, captions: Captions, chart: BarChart3, youtube: Play, tiktok: Play,
-  instagram: Play, clock: Clock, check: Check, x: X, upload: Upload, link: Link2, film: Film, heart: Heart,
+const ICONS: Record<OptionIcon, typeof SparklesIcon> = {
+  sparkles: SparklesIcon, list: SeriesIcon, target: TargetIcon, recap: ChecklistIcon, trailer: PlayIcon, calendar: CalendarIcon,
+  send: PublishIcon, scissors: ClipIcon, wand: MagicIcon, captions: CaptionsIcon, chart: AnalyticsIcon, youtube: PlayIcon, tiktok: PlayIcon,
+  instagram: PlayIcon, clock: ClockIcon, check: CheckIcon, x: CloseIcon, upload: UploadIcon, link: LinkIcon, film: LibraryIcon, heart: HeartIcon,
 };
 const WORKFLOW_ICONS: Partial<Record<OptionIcon, Workflow>> = {
   sparkles: "highlights", list: "series", target: "topic", recap: "recap", trailer: "trailer",
@@ -49,7 +50,7 @@ function useFormats() {
   }), [locale]);
 }
 
-const shell = "rounded-2xl border bg-card text-card-foreground shadow-xs";
+const shell = "rounded-xl bg-card text-card-foreground shadow-surface";
 
 // ----------------------------------------------------------------------
 // Options: the agent's tappable UI
@@ -97,8 +98,8 @@ export function OptionsCard({ card, answered, disabled, onReply }: {
               aria-pressed={isOn(option)}
               onClick={() => choose(option)}
               className={cn(
-                "inline-flex h-8 items-center gap-1.5 rounded-full border bg-background px-3 text-sm transition-all hover:-translate-y-px hover:border-foreground/30 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40",
-                isOn(option) && "border-foreground bg-foreground text-background hover:bg-foreground",
+                "inline-flex h-8 items-center gap-1.5 rounded-md bg-foreground/[0.06] px-3 text-sm transition-colors hover:bg-foreground/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40",
+                isOn(option) && "bg-foreground text-background hover:bg-foreground",
                 locked && "pointer-events-none",
               )}
             >
@@ -122,15 +123,15 @@ export function OptionsCard({ card, answered, disabled, onReply }: {
                 disabled={locked && !on}
                 onClick={() => choose(option)}
                 className={cn(
-                  "group/workflow relative flex flex-col rounded-xl border bg-background p-3 text-left transition-all hover:-translate-y-0.5 hover:border-foreground/30 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40",
-                  on && "border-foreground ring-1 ring-foreground",
+                  "group/workflow relative flex flex-col rounded-2xl p-3 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40",
+                  on && "bg-accent",
                   locked && "pointer-events-none",
                 )}
                 aria-checked={on}
                 role={card.multiple ? "checkbox" : undefined}
               >
                 {workflow ? (
-                  <WorkflowGlyph id={workflow} />
+                  <WorkflowIcon id={workflow} large className="mb-2 size-6" />
                 ) : option.icon ? (
                   <span className="flex size-9 items-center justify-center rounded-lg bg-muted">
                     <OptionGlyph icon={option.icon} className="size-4 text-[9px]" />
@@ -139,9 +140,9 @@ export function OptionsCard({ card, answered, disabled, onReply }: {
                 <span className={cn("block text-sm font-medium", option.icon && "mt-2")}>{option.label}</span>
                 {option.description && <span className="mt-0.5 block text-xs leading-snug text-muted-foreground">{option.description}</span>}
                 {option.recommended && !done && (
-                  <span className="absolute right-2.5 top-2.5 rounded-full bg-brand-soft px-1.5 py-0.5 text-[10px] font-medium text-brand">{t("options.recommended")}</span>
+                  <span className="absolute right-2.5 top-2.5 rounded-md bg-brand-soft px-1.5 py-0.5 text-[10px] font-medium text-brand">{t("options.recommended")}</span>
                 )}
-                {on && <Check className="absolute right-2.5 top-2.5 size-4" aria-hidden />}
+                {on && <CheckIcon className="absolute right-2.5 top-2.5 size-4" aria-hidden />}
               </button>
             );
           })}
@@ -171,7 +172,7 @@ export function OptionsCard({ card, answered, disabled, onReply }: {
                   {typeof option.score === "number" && (
                     <span className="absolute left-1.5 top-1.5 rounded-md bg-black/60 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-white backdrop-blur">{option.score}</span>
                   )}
-                  {on && <span className="absolute right-1.5 top-1.5 flex size-5 items-center justify-center rounded-full bg-white text-black"><Check className="size-3.5" /></span>}
+                  {on && <span className="absolute right-1.5 top-1.5 flex size-5 items-center justify-center rounded-full bg-white text-black"><CheckIcon className="size-3.5" /></span>}
                 </ClipCover>
                 <span className="mt-1.5 line-clamp-2 text-xs font-medium leading-snug">{option.label}</span>
                 {option.description && <span className="line-clamp-1 text-[11px] text-muted-foreground">{option.description}</span>}
@@ -194,8 +195,8 @@ export function OptionsCard({ card, answered, disabled, onReply }: {
                 disabled={locked && !on}
                 onClick={() => choose(option)}
                 className={cn(
-                  "flex min-w-24 flex-col items-start rounded-xl border bg-background px-3 py-2 text-left transition-all hover:-translate-y-px hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40",
-                  on && "border-foreground ring-1 ring-foreground",
+                  "flex min-w-24 flex-col items-start rounded-lg bg-foreground/[0.06] px-3 py-2 text-left transition-colors hover:bg-foreground/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40",
+                  on && "bg-accent",
                   locked && "pointer-events-none",
                 )}
               >
@@ -209,7 +210,7 @@ export function OptionsCard({ card, answered, disabled, onReply }: {
       )}
 
       {card.multiple && !done && (
-        <Button size="sm" onClick={confirm} disabled={!picked.length || disabled} className="rounded-full">
+        <Button size="sm" onClick={confirm} disabled={!picked.length || disabled}>
           {picked.length ? t("options.confirmCount", { count: picked.length }) : t("options.pickSome")}
         </Button>
       )}
@@ -277,9 +278,9 @@ function ProjectCard({ card }: { card: Extract<AgentCard, { type: "project" }> }
 
 function ProjectsCard({ card }: { card: Extract<AgentCard, { type: "projects" }> }) {
   return (
-    <div className={cn(shell, "divide-y overflow-hidden")}>
+    <div className={cn(shell, "overflow-hidden p-1")}>
       {card.items.slice(0, 8).map((project) => (
-        <Link key={project.id} href={`/tasks/${project.id}`} className="flex items-center gap-3 px-3 py-2 transition-colors hover:bg-accent">
+        <Link key={project.id} href={`/tasks/${project.id}`} className="flex items-center gap-3 rounded-xl px-2.5 py-2 transition-colors hover:bg-accent">
           <ClipCover src={coverClipUrl(project)} className="h-11 w-8 shrink-0 rounded-md" />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-medium">{project.title}</span>
@@ -314,8 +315,8 @@ function ProjectStartedCard({ card }: { card: Extract<AgentCard, { type: "projec
   return (
     <Link href={`/tasks/${card.project.id}`} className={cn(shell, "group block p-3.5 transition-colors hover:bg-accent/50")}>
       <div className="flex items-center gap-3">
-        <span className={cn("flex size-9 shrink-0 items-center justify-center rounded-xl", finished ? "bg-foreground text-background" : "bg-muted")}>
-          {finished ? <Check className="size-4" /> : status === "error" ? <X className="size-4" /> : <Loader2 className="size-4 animate-spin" />}
+        <span className={cn("flex size-9 shrink-0 items-center justify-center rounded-xl", finished ? "bg-foreground text-background" : "bg-foreground/[0.06]")}>
+          {finished ? <CheckIcon className="size-4" /> : status === "error" ? <CloseIcon className="size-4" /> : <LoadingIcon className="size-4 animate-spin" />}
         </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-medium">{data?.source_title || card.project.title || t("cards.newProject")}</span>
@@ -323,10 +324,10 @@ function ProjectStartedCard({ card }: { card: Extract<AgentCard, { type: "projec
             {finished ? t("cards.projectReady", { count: data?.clips_count ?? 0 }) : status === "error" ? t("cards.projectFailed") : data?.progress_message || t("cards.projectQueued")}
           </span>
         </span>
-        <ArrowRight className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+        <ArrowRightIcon className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
       </div>
       {!finished && status !== "error" && (
-        <div className="mt-3 h-1 overflow-hidden rounded-full bg-muted">
+        <div className="mt-3 h-1 overflow-hidden rounded-full bg-foreground/10">
           <div className="h-full rounded-full bg-foreground transition-[width] duration-700" style={{ width: `${progress}%` }} />
         </div>
       )}
@@ -359,7 +360,7 @@ export function PostRow({ post, compact }: { post: CardPost; compact?: boolean }
     <div className="flex items-center gap-3 px-3 py-2">
       {post.task_id && post.clip_id ? (
         <ClipCover src={clipFileUrl(post.task_id, post.clip_id)} className="h-11 w-[1.65rem] shrink-0 rounded-md" />
-      ) : <span className="h-11 w-[1.65rem] shrink-0 rounded-md bg-muted" />}
+      ) : <span className="h-11 w-[1.65rem] shrink-0 rounded-md bg-foreground/[0.07]" />}
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <SocialProviderIcon provider={post.provider} className="size-3" />
@@ -376,7 +377,7 @@ export function PostRow({ post, compact }: { post: CardPost; compact?: boolean }
       </span>
       {post.external_url && (
         <a href={post.external_url} target="_blank" rel="noreferrer" className="text-muted-foreground hover:text-foreground" aria-label={t("cards.viewPost")}>
-          <ExternalLink className="size-3.5" />
+          <ExternalIcon className="size-3.5" />
         </a>
       )}
     </div>
@@ -400,13 +401,13 @@ function PostsCard({ card }: { card: Extract<AgentCard, { type: "posts" }> }) {
       {card.items.length === 0 ? (
         <p className="px-3 py-4 text-sm text-muted-foreground">{t("cards.calendarEmpty")}</p>
       ) : groups.map(([day, posts]) => (
-        <div key={day} className="border-b last:border-b-0">
-          <p className="bg-muted/40 px-3 py-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{day}</p>
-          <div className="divide-y">{posts.map((post) => <PostRow key={post.id} post={post} compact />)}</div>
+        <div key={day} className="pt-2">
+          <p className="px-3 pt-1 text-xs font-medium text-muted-foreground">{day}</p>
+          <div>{posts.map((post) => <PostRow key={post.id} post={post} compact />)}</div>
         </div>
       ))}
-      <Link href="/calendar" className="flex items-center justify-between border-t px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
-        {t("cards.openCalendar")}<ArrowRight className="size-3.5" />
+      <Link href="/calendar" className="flex items-center justify-between px-3 py-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
+        {t("cards.openCalendar")}<ArrowRightIcon className="size-3.5" />
       </Link>
     </div>
   );
@@ -432,13 +433,13 @@ export function EditJobCard({ job }: { job: AgentJobCard }) {
           <ClipCover src={clipFileUrl(job.project_id, job.clip_id)} className="h-[4.5rem] w-10 shrink-0 rounded-lg" />
         )}
         <div className="min-w-0 flex-1">
-          <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Wand2 className="size-3.5" />{t("cards.studioEdit")}{job.clip_title ? ` · ${job.clip_title}` : ""}</p>
+          <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><MagicIcon className="size-3.5" />{t("cards.studioEdit")}{job.clip_title ? ` · ${job.clip_title}` : ""}</p>
           <p className="mt-0.5 line-clamp-2 text-sm font-medium">“{job.instruction}”</p>
           {!failed && job.status !== "completed" && (
             <div className="mt-2.5 flex items-center gap-1.5">
               {EDIT_STEPS.slice(0, 3).map((step, index) => (
                 <span key={step} className="flex items-center gap-1.5">
-                  <span className={cn("h-1 w-8 rounded-full", index < stepIndex ? "bg-foreground" : index === stepIndex ? "bg-foreground/60 motion-safe:animate-pulse" : "bg-muted")} />
+                  <span className={cn("h-1 w-8 rounded-full", index < stepIndex ? "bg-foreground" : index === stepIndex ? "bg-foreground/60 motion-safe:animate-pulse" : "bg-foreground/10")} />
                 </span>
               ))}
               <span className="ml-1 text-[11px] text-muted-foreground">{t(`editStep.${EDIT_STEPS[stepIndex] ?? "preparing"}`)}</span>
@@ -450,12 +451,12 @@ export function EditJobCard({ job }: { job: AgentJobCard }) {
       </div>
       {job.status === "completed" && job.project_id && job.clip_id && (
         <div className="mt-3 flex gap-2">
-          <Button asChild size="sm" variant="outline" className="h-8 rounded-full">
-            <Link href={`/tasks/${job.project_id}/edit?clip=${job.clip_id}`}><SlidersHorizontal className="size-3.5" />{t("cards.openStudio")}</Link>
+          <Button asChild size="sm" variant="outline" className="h-8 rounded-md">
+            <Link href={`/tasks/${job.project_id}/edit?clip=${job.clip_id}`}><SettingsIcon className="size-3.5" />{t("cards.openStudio")}</Link>
           </Button>
           {job.export_url && (
-            <Button asChild size="sm" variant="outline" className="h-8 rounded-full">
-              <a href={job.export_url} download><Download className="size-3.5" />{t("cards.download")}</a>
+            <Button asChild size="sm" variant="outline" className="h-8 rounded-md">
+              <a href={job.export_url} download><DownloadIcon className="size-3.5" />{t("cards.download")}</a>
             </Button>
           )}
         </div>
@@ -469,8 +470,8 @@ function FollowupCard({ card, job }: { card: Extract<AgentCard, { type: "followu
   const done = job?.status === "completed";
   return (
     <div className={cn(shell, "flex items-start gap-3 p-3.5")}>
-      <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-lg", done ? "bg-foreground text-background" : "bg-muted")}>
-        {done ? <Check className="size-4" /> : <Clock className="size-4" />}
+      <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-lg", done ? "bg-foreground text-background" : "bg-foreground/[0.06]")}>
+        {done ? <CheckIcon className="size-4" /> : <ClockIcon className="size-4" />}
       </span>
       <span className="min-w-0">
         <span className="block text-xs text-muted-foreground">{t("cards.whenReady", { title: card.project_title || t("cards.thisProject") })}</span>
@@ -497,7 +498,7 @@ function PerformanceCard({ card }: { card: Extract<AgentCard, { type: "performan
         </div>
       </div>
       {summary.top_posts?.length ? (
-        <div className="mt-3 space-y-1.5 border-t pt-3">
+        <div className="mt-4 space-y-1.5">
           {summary.top_posts.slice(0, 3).map((post, index) => (
             <div key={index} className="flex items-center gap-2 text-sm">
               {post.provider && <SocialProviderIcon provider={post.provider} className="size-3.5 text-muted-foreground" />}
@@ -507,14 +508,14 @@ function PerformanceCard({ card }: { card: Extract<AgentCard, { type: "performan
           ))}
         </div>
       ) : null}
-      <Link href="/analytics" className="mt-3 flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground">{t("cards.openAnalytics")}<ArrowRight className="size-3" /></Link>
+      <Link href="/analytics" className="mt-3 flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground">{t("cards.openAnalytics")}<ArrowRightIcon className="size-3" /></Link>
     </div>
   );
 }
 
-function SmallNote({ icon: Icon, children }: { icon: typeof Brain; children: React.ReactNode }) {
+function SmallNote({ icon: Icon, children }: { icon: typeof ThinkingIcon; children: React.ReactNode }) {
   return (
-    <div className="inline-flex max-w-full items-center gap-2 rounded-full border bg-background px-3 py-1.5 text-xs text-muted-foreground">
+    <div className="inline-flex max-w-full items-center gap-2 rounded-md bg-muted px-3 py-1.5 text-xs text-muted-foreground">
       <Icon className="size-3.5 shrink-0" /><span className="truncate">{children}</span>
     </div>
   );
@@ -533,9 +534,9 @@ export function ToolCard({ card, jobs }: { card: AgentCard; jobs: Map<string, Ag
     case "edit": return <EditJobCard job={jobs.get(card.job.id) ?? card.job} />;
     case "followup": return <FollowupCard card={card} job={jobs.get(card.job_id)} />;
     case "performance": return <PerformanceCard card={card} />;
-    case "memory": return <SmallNote icon={Brain}>{t("cards.remembered", { note: card.note })}</SmallNote>;
-    case "defaults": return <SmallNote icon={SlidersHorizontal}>{t("cards.defaultsSaved")}</SmallNote>;
-    case "project_restyled": return <SmallNote icon={Captions}>{t("cards.restyled", { title: card.title ?? "" })}</SmallNote>;
+    case "memory": return <SmallNote icon={ThinkingIcon}>{t("cards.remembered", { note: card.note })}</SmallNote>;
+    case "defaults": return <SmallNote icon={SettingsIcon}>{t("cards.defaultsSaved")}</SmallNote>;
+    case "project_restyled": return <SmallNote icon={CaptionsIcon}>{t("cards.restyled", { title: card.title ?? "" })}</SmallNote>;
     case "clip": return card.project_id ? (
       <Strip><ClipTile projectId={card.project_id} clipId={card.clip_id} title={card.title} score={null} duration={null} caption={t("cards.trimmed")} /></Strip>
     ) : null;
@@ -551,14 +552,14 @@ export function ApprovalCard({ items, busy, onAnswer }: { items: ApprovalItem[];
   const publishing = items.filter((item) => item.tool === "publish_now");
   const deleting = items.filter((item) => item.tool === "delete_project");
   return (
-    <div className="overflow-hidden rounded-2xl border border-foreground/15 bg-card shadow-sm">
+    <div className="overflow-hidden rounded-xl bg-card shadow-surface">
       <div className="space-y-3 p-4">
         <p className="flex items-center gap-2 text-sm font-semibold">
-          {publishing.length ? <Send className="size-4" /> : <X className="size-4" />}
+          {publishing.length ? <PublishIcon className="size-4" /> : <CloseIcon className="size-4" />}
           {publishing.length ? t("approval.publishTitle", { count: publishing.length }) : t("approval.deleteTitle", { count: deleting.length })}
         </p>
         {publishing.map((item) => (
-          <div key={item.id} className="flex gap-3 rounded-xl bg-muted/50 p-2.5">
+          <div key={item.id} className="flex gap-3 rounded-xl bg-foreground/[0.04] p-2.5">
             {item.input.project_id && item.input.clip_id && (
               <ClipCover src={clipFileUrl(item.input.project_id, item.input.clip_id)} className="h-20 w-[2.8rem] shrink-0 rounded-lg" />
             )}
@@ -574,10 +575,10 @@ export function ApprovalCard({ items, busy, onAnswer }: { items: ApprovalItem[];
         ))}
         {deleting.length > 0 && <p className="text-sm text-muted-foreground">{t("approval.deleteBody")}</p>}
       </div>
-      <div className="flex justify-end gap-2 border-t bg-muted/30 px-4 py-2.5">
+      <div className="flex justify-end gap-2 px-4 pb-4">
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => onAnswer(false)}>{t("approval.decline")}</Button>
         <Button size="sm" disabled={busy} onClick={() => onAnswer(true)} className={cn(deleting.length && !publishing.length && "bg-red-600 text-white hover:bg-red-600/90")}>
-          {busy && <Loader2 className="size-3.5 animate-spin" />}
+          {busy && <LoadingIcon className="size-3.5 animate-spin" />}
           {publishing.length ? t("approval.publish") : t("approval.delete")}
         </Button>
       </div>

@@ -2,7 +2,7 @@
 
 import { useRef } from "react";
 import { useTranslations } from "next-intl";
-import { Copy } from "lucide-react";
+import { CopyIcon } from "@/components/icons";
 
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -43,7 +43,7 @@ export function Snippet({ label, value }: { label: string; value: string }) {
   const ref = useRef<HTMLElement>(null);
   return (
     <div className="relative">
-      <pre className="overflow-x-auto rounded-lg border bg-muted px-3 py-2.5 pr-12 text-xs leading-relaxed">
+      <pre className="overflow-x-auto rounded-xl bg-muted px-3 py-2.5 pr-12 text-xs leading-relaxed">
         <code ref={ref} tabIndex={-1} className="select-text whitespace-pre">{value}</code>
       </pre>
       <Button
@@ -53,7 +53,7 @@ export function Snippet({ label, value }: { label: string; value: string }) {
         onClick={() => void copyText(value, ref.current)}
         aria-label={t("copy", { label })}
       >
-        <Copy className="size-3.5" />
+        <CopyIcon className="size-3.5" />
       </Button>
     </div>
   );
@@ -70,9 +70,9 @@ export function KeyClientSetup({ apiKey }: { apiKey: string }) {
 
   return (
     <Tabs defaultValue="json">
-      <TabsList className="w-full sm:w-fit">
+      <TabsList className="w-full gap-0.5 bg-transparent p-0 sm:w-fit">
         {tabs.map((tab) => (
-          <TabsTrigger key={tab.id} value={tab.id}>{tab.label}</TabsTrigger>
+          <TabsTrigger key={tab.id} value={tab.id} className="h-8 flex-none border-0 px-2.5 text-[13px] data-[state=active]:bg-foreground/[0.06] group-data-[variant=default]/tabs-list:data-[state=active]:shadow-none dark:data-[state=active]:bg-foreground/[0.06] sm:h-7">{tab.label}</TabsTrigger>
         ))}
       </TabsList>
       {tabs.map((tab) => (

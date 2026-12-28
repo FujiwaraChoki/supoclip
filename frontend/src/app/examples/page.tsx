@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { getTranslations } from "next-intl/server";
-import { ArrowRight, Info } from "lucide-react";
+import { ArrowRightIcon, InfoIcon } from "@/components/icons";
 
 import { ExamplesCatalog } from "@/components/marketing/examples-catalog";
 import { SiteFooter } from "@/components/marketing/site-footer";
@@ -104,7 +104,7 @@ export default async function ExamplesPage() {
         <ExamplesCatalog sources={catalog.sources} />
 
         <aside className="mt-14 flex gap-3 rounded-lg border bg-muted/40 p-5 text-sm leading-7 text-muted-foreground">
-          <Info aria-hidden className="mt-1 size-4 shrink-0" />
+          <InfoIcon aria-hidden className="mt-1 size-4 shrink-0" />
           <p>{t("note")}</p>
         </aside>
 
@@ -112,7 +112,7 @@ export default async function ExamplesPage() {
           <h2 className="text-2xl font-bold tracking-tight">{t("cta.title")}</h2>
           <p className="mt-2 max-w-xl text-sm leading-6 text-background/70">{t("cta.body")}</p>
           <div className="mt-6 flex flex-wrap gap-3">
-            <Link href="/sign-up"><Button variant="secondary">{t("cta.signUp")} <ArrowRight className="size-4" /></Button></Link>
+            <Link href="/sign-up"><Button variant="secondary">{t("cta.signUp")} <ArrowRightIcon className="size-4" /></Button></Link>
             <Link href="/#pricing">
               <Button variant="outline" className="border-background/30 bg-transparent text-background hover:bg-background hover:text-foreground">
                 {t("cta.pricing")}

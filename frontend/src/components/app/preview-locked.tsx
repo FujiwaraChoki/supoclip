@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { motion } from "motion/react";
-import { Loader2, Lock, Sparkles } from "lucide-react";
+import { LoadingIcon, LockIcon, SparklesIcon } from "@/components/icons";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -36,7 +36,7 @@ export function LockedMomentTile({ moment, sourceUrl, backdropVideo: _backdropVi
       className="group block w-full text-left focus-visible:outline-none"
       aria-label={t("lockedLabel", { hook: moment.hook_title ?? "" })}
     >
-      <div className="relative aspect-[9/16] overflow-hidden rounded-xl bg-stone-900 ring-1 ring-black/5 transition-transform group-hover:-translate-y-0.5">
+      <div className="relative aspect-[9/16] overflow-hidden rounded-xl bg-stone-900 transition-transform group-hover:-translate-y-0.5">
         {thumbnail ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
@@ -58,7 +58,7 @@ export function LockedMomentTile({ moment, sourceUrl, backdropVideo: _backdropVi
           <span className="absolute left-2 top-2 rounded-md bg-black/55 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-white backdrop-blur">{moment.virality_score}</span>
         )}
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-3 text-center">
-          <span className="flex size-9 items-center justify-center rounded-full bg-white/15 text-white backdrop-blur-md transition-transform group-hover:scale-110"><Lock className="size-4" /></span>
+          <span className="flex size-9 items-center justify-center rounded-full bg-white/15 text-white backdrop-blur-md transition-transform group-hover:scale-110"><LockIcon className="size-4" /></span>
           <span className="text-[11px] font-medium text-white/80">{t("lockedTag")}</span>
         </div>
         {moment.duration ? (
@@ -76,15 +76,15 @@ export function PreviewBanner({ preview, onUnlock, unlocking }: { preview: Previ
   const found = preview.found ?? 1;
   const more = Math.max(0, found - 1);
   return (
-    <div className="mb-6 flex flex-col gap-3 rounded-2xl border bg-gradient-to-r from-brand/[0.06] to-transparent p-4 sm:flex-row sm:items-center">
-      <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-brand/10 text-brand"><Sparkles className="size-5" /></span>
+    <div className="mb-6 flex flex-col gap-3 rounded-2xl bg-card shadow-surface p-4 sm:flex-row sm:items-center">
+      <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-brand/10 text-brand"><SparklesIcon className="size-5" /></span>
       <div className="min-w-0 flex-1">
         <p className="font-semibold">{t("bannerTitle", { found })}</p>
         <p className="mt-0.5 text-sm text-muted-foreground">{more > 0 ? t("bannerBody", { count: more }) : t("bannerBodyOne")}</p>
       </div>
       {more > 0 && (
-        <Button onClick={onUnlock} disabled={unlocking} className="rounded-full">
-          {unlocking ? <Loader2 className="size-4 animate-spin" /> : <Lock className="size-4" />}
+        <Button onClick={onUnlock} disabled={unlocking}>
+          {unlocking ? <LoadingIcon className="size-4 animate-spin" /> : <LockIcon className="size-4" />}
           {t("unlock", { count: found })}
         </Button>
       )}

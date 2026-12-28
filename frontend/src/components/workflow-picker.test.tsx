@@ -1,9 +1,13 @@
 import { fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { WORKFLOWS, type Workflow, type WorkflowsInfo } from "@/lib/workflows";
-import { availableWorkflows, useWorkflowsInfo, WorkflowGlyph, WorkflowPicker } from "./workflow-picker";
+import { availableWorkflows, useWorkflowsInfo, WorkflowIcon, WorkflowPicker } from "./workflow-picker";
+
+// The name popup measures itself, which jsdom cannot do.
+vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 
 const ALL: ReadonlySet<Workflow> = new Set(WORKFLOWS);
 
@@ -21,7 +25,7 @@ function Controlled({ initial = "highlights", available = ALL, disabled = false,
 
 describe("WorkflowPicker", () => {
   it("is one labelled radio group with a card per workflow", () => {
-    render(<Controlled initial="series" />);
+    render(<Controlled initial="series" />, { wrapper: TooltipProvider });
     const group = screen.getByRole("radiogroup", { name: "What do you want to make?" });
     const radios = screen.getAllByRole("radio");
     expect(group).toContainElement(radios[0]);
@@ -43,7 +47,7 @@ describe("WorkflowPicker", () => {
 
   it("keeps one tab stop on the selected card and selects with a click", () => {
     const onChange = vi.fn();
-    render(<Controlled initial="topic" onChange={onChange} />);
+    render(<Controlled initial="topic" onChange={onChange} />, { wrapper: TooltipProvider });
     expect(screen.getAllByRole("radio").map((radio) => radio.tabIndex)).toEqual([-1, -1, 0, -1, -1]);
     fireEvent.click(screen.getByRole("radio", { name: /Recap/ }));
     expect(onChange).toHaveBeenLastCalledWith("recap");
@@ -52,7 +56,7 @@ describe("WorkflowPicker", () => {
   });
 
   it("moves the selection and focus with the arrow keys, Home and End, wrapping at the ends", () => {
-    render(<Controlled initial="highlights" />);
+    render(<Controlled initial="highlights" />, { wrapper: TooltipProvider });
     const radio = (name: RegExp) => screen.getByRole("radio", { name });
     fireEvent.keyDown(radio(/Highlights/), { key: "ArrowRight" });
     expect(radio(/Series/)).toHaveAttribute("aria-checked", "true");
@@ -72,7 +76,7 @@ describe("WorkflowPicker", () => {
   });
 
   it("skips workflows that are not available", () => {
-    render(<Controlled initial="highlights" available={new Set<Workflow>(["highlights", "recap"])} />);
+    render(<Controlled initial="highlights" available={new Set<Workflow>(["highlights", "recap"])} />, { wrapper: TooltipProvider });
     expect(screen.getByRole("radio", { name: /Series/ })).toBeDisabled();
     fireEvent.keyDown(screen.getByRole("radio", { name: /Highlights/ }), { key: "ArrowRight" });
     expect(screen.getByRole("radio", { name: /Recap/ })).toHaveAttribute("aria-checked", "true");
@@ -80,22 +84,17 @@ describe("WorkflowPicker", () => {
 
   it("disables every card while a generation starts", () => {
     const onChange = vi.fn();
-    render(<Controlled disabled onChange={onChange} />);
+    render(<Controlled disabled onChange={onChange} />, { wrapper: TooltipProvider });
     for (const radio of screen.getAllByRole("radio")) expect(radio).toBeDisabled();
     fireEvent.click(screen.getByRole("radio", { name: /Trailer/ }));
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it("draws a decorative picture of each output, colored only through the selected card", () => {
-    const { container } = render(<>{WORKFLOWS.map((id) => <WorkflowGlyph key={id} id={id} />)}</>);
-    const glyphs = container.querySelectorAll(":scope > span");
-    expect(glyphs).toHaveLength(WORKFLOWS.length);
-    for (const glyph of glyphs) {
-      expect(glyph).toHaveAttribute("aria-hidden");
-      expect(glyph.querySelector("svg")).not.toBeNull();
-    }
-    expect(new Set([...glyphs].map((glyph) => glyph.innerHTML)).size).toBe(WORKFLOWS.length);
-    expect(container.querySelector(".text-brand, .bg-brand")).toBeNull();
+  it("gives each workflow its own decorative icon", () => {
+    const { container } = render(<>{WORKFLOWS.map((id) => <WorkflowIcon key={id} id={id} />)}</>);
+    const icons = [...container.querySelectorAll("svg")];
+    for (const icon of icons) expect(icon).toHaveAttribute("aria-hidden", "true");
+    expect(new Set(icons.map((icon) => icon.dataset.icon)).size).toBe(WORKFLOWS.length);
   });
 });
 

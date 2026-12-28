@@ -11,7 +11,7 @@ import { celebrate } from "@/lib/confetti";
 import { track } from "@/lib/datafast";
 import { crossesPages, dueTours, FEATURE_TOURS, TOUR_COOLDOWN_MS, TOUR_LAST_SHOWN_KEY, type FeatureTour, type TourFlag, type TourStep } from "@/lib/feature-tours";
 import type { Workflow } from "@/lib/workflows";
-import { WorkflowGlyph } from "@/components/workflow-picker";
+import { WorkflowIcon } from "@/components/workflow-picker";
 
 const SEEN_KEY = "supoclip.featureTour.seen";
 const HANDOFF_KEY = "supoclip.featureTour.handoff";
@@ -541,7 +541,7 @@ export function FeatureTourHost({ enabled, pathname, navigate, canStart = false,
           onCloseAutoFocus={(event) => event.preventDefault()}
           onInteractOutside={(event) => event.preventDefault()}
         >
-          {step.workflow && <WorkflowGlyph id={step.workflow} className="mb-3" />}
+          {step.workflow && <WorkflowIcon id={step.workflow} large className="mb-3 size-6" />}
           <p className="text-sm font-semibold">{t(`${keys}.title`)}</p>
           {/* Copy may set terms in <b> and put items on their own lines. */}
           <p className="mt-1 whitespace-pre-line text-sm text-muted-foreground">{t.rich(`${keys}.body`, richText)}</p>

@@ -171,13 +171,13 @@ describe("GenerationCard", () => {
 
   it("counts parts for a series and moments for a topic", () => {
     const { rerender } = render(<GenerationCard generation={{ ...generation, workflow: "series", part_count: 5 }} />);
-    expect(screen.getByText("Series · 5 parts")).toBeInTheDocument();
+    expect(screen.getByText(/^Series · 5 parts · /)).toBeInTheDocument();
     rerender(<GenerationCard generation={{ ...generation, workflow: "topic" }} />);
-    expect(screen.getByText("Topic · 4 moments")).toBeInTheDocument();
+    expect(screen.getByText(/^Topic · 4 moments · /)).toBeInTheDocument();
     rerender(<GenerationCard generation={{ ...generation, workflow: "trailer", clips_count: 1 }} />);
-    expect(screen.getByText("Trailer")).toBeInTheDocument();
+    expect(screen.getByText(/^Trailer · /)).toBeInTheDocument();
     rerender(<GenerationCard generation={generation} />);
-    expect(screen.getByText("4 clips")).toBeInTheDocument();
+    expect(screen.getByText(/^4 clips · /)).toBeInTheDocument();
   });
 
   it("says what an active workflow is doing", () => {

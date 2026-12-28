@@ -3,7 +3,9 @@ import Image from "next/image";
 import Link from "next/link";
 import { getLocale, getTranslations } from "next-intl/server";
 import { YouTubeIcon } from "@/components/youtube-icon";
-import { ArrowRight, Captions, ExternalLink, Github, Info, ScanFace, Sparkles, Type } from "lucide-react";
+import {
+  ArrowRightIcon, CaptionsIcon, ExternalIcon, FaceIcon, GithubIcon, InfoIcon, SparklesIcon, TextIcon,
+} from "@/components/icons";
 
 import { RelatedGuides } from "@/components/marketing/related-guides";
 import { SiteFooter } from "@/components/marketing/site-footer";
@@ -14,7 +16,7 @@ import { DEMO_CLIPS, DEMO_PUBLISHED_AT, DEMO_SOURCE, getDemoSourceMomentUrl } fr
 import { SELF_HOSTING_GUIDE_HREF } from "@/lib/marketing-links";
 import { GITHUB_URL, getSiteUrl } from "@/lib/site";
 
-const pipelineIcons = [Type, Sparkles, Captions, ScanFace];
+const pipelineIcons = [TextIcon, SparklesIcon, CaptionsIcon, FaceIcon];
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations("seo");
@@ -97,7 +99,7 @@ export default async function DemoPage() {
               <span className="block font-medium">{DEMO_SOURCE.title}</span>
               <span className="block text-xs text-muted-foreground">{t("demo.sourceLabel")}</span>
             </span>
-            <ExternalLink className="h-3.5 w-3.5 text-muted-foreground" />
+            <ExternalIcon className="h-3.5 w-3.5 text-muted-foreground" />
           </a>
         </div>
       </section>
@@ -125,14 +127,14 @@ export default async function DemoPage() {
                 </p>
                 <p className="mt-3 text-center text-sm">
                   <a href={getDemoSourceMomentUrl(clip)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 font-medium underline underline-offset-4">
-                    {t("demo.watchOriginal")} <ExternalLink className="h-3.5 w-3.5" />
+                    {t("demo.watchOriginal")} <ExternalIcon className="h-3.5 w-3.5" />
                   </a>
                 </p>
               </article>
             ))}
           </div>
           <aside className="mt-10 flex gap-3 rounded-lg border bg-muted/40 p-5 text-sm leading-7 text-muted-foreground">
-            <Info className="mt-1 h-4 w-4 shrink-0" />
+            <InfoIcon className="mt-1 h-4 w-4 shrink-0" />
             <p>
               {t.rich("demo.previewNote", {
                 lengths,
@@ -172,10 +174,10 @@ export default async function DemoPage() {
           <h2 className="text-2xl font-bold tracking-tight">{t("demo.ctaTitle")}</h2>
           <p className="mt-2 max-w-xl text-sm leading-6 text-background/70">{t("demo.ctaBody")}</p>
           <div className="mt-6 flex flex-wrap gap-3">
-            <Link href="/sign-up"><Button variant="secondary">{t("demo.startClipping")} <ArrowRight className="h-4 w-4" /></Button></Link>
+            <Link href="/sign-up"><Button variant="secondary">{t("demo.startClipping")} <ArrowRightIcon className="h-4 w-4" /></Button></Link>
             <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer">
               <Button variant="outline" className="border-background/30 bg-transparent text-background hover:bg-background hover:text-foreground">
-                <Github className="h-4 w-4" /> {t("demo.selfHostGithub")}
+                <GithubIcon className="h-4 w-4" /> {t("demo.selfHostGithub")}
               </Button>
             </a>
           </div>

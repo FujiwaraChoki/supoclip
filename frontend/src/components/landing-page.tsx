@@ -5,19 +5,9 @@ import { useLocale, useTranslations } from "next-intl";
 import Link from "next/link";
 import Image from "next/image";
 import {
-  ArrowRight,
-  ArrowUpRight,
-  Check,
-  Clock,
-  ExternalLink,
-  Github,
-  Info,
-  Menu,
-  Minus,
-  Plus,
-  Upload,
-  X,
-} from "lucide-react";
+  ArrowRightIcon, CheckIcon, ClockIcon, CloseIcon, ExternalIcon, GithubIcon, InfoIcon, MenuIcon, MinusIcon, PlusIcon,
+  UploadIcon,
+} from "@/components/icons";
 
 import { Announcements } from "@/components/announcements";
 import { BillingIntervalToggle, ComingSoonTag, useBillingPlanText } from "@/components/billing/upgrade-prompt";
@@ -188,7 +178,7 @@ function PlanLimitsBlock({ limits, note, className }: { limits: PlanLimits; note
                     aria-label={note}
                     className="ml-1 inline-flex rounded-full p-0.5 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <Info className="size-3.5" />
+                    <InfoIcon className="size-3.5" />
                   </button>
                 </TooltipTrigger>
                 <TooltipContent
@@ -219,14 +209,14 @@ function PrimaryCta({ authEnabled, label, hostedLabel, className }: {
     <Button asChild size="lg" className={cn("h-12 rounded-full px-7 text-sm", className)}>
       <Link href="/sign-up">
         {label}
-        <ArrowRight className="size-4" />
+        <ArrowRightIcon className="size-4" />
       </Link>
     </Button>
   ) : (
     <Button asChild size="lg" className={cn("h-12 rounded-full px-7 text-sm", className)}>
       <a href={HOSTED_APP_URL} target="_blank" rel="noopener noreferrer">
         {hostedLabel}
-        <ExternalLink className="size-4" />
+        <ExternalIcon className="size-4" />
       </a>
     </Button>
   );
@@ -308,7 +298,7 @@ export default function LandingPage() {
               <Button asChild size="sm" className="rounded-full px-4">
                 <a href={HOSTED_APP_URL} target="_blank" rel="noopener noreferrer">
                   {t("nav.openHosted")}
-                  <ExternalLink className="size-3.5" />
+                  <ExternalIcon className="size-3.5" />
                 </a>
               </Button>
             )}
@@ -322,7 +312,7 @@ export default function LandingPage() {
             aria-label={t("nav.toggleMenu")}
             aria-expanded={mobileNavOpen}
           >
-            {mobileNavOpen ? <X className="size-5" /> : <Menu className="size-5" />}
+            {mobileNavOpen ? <CloseIcon className="size-5" /> : <MenuIcon className="size-5" />}
           </Button>
         </nav>
 
@@ -351,7 +341,7 @@ export default function LandingPage() {
                 <Button asChild className="col-span-2 rounded-full">
                   <a href={HOSTED_APP_URL} target="_blank" rel="noopener noreferrer">
                     {t("nav.openHosted")}
-                    <ExternalLink className="size-3.5" />
+                    <ExternalIcon className="size-3.5" />
                   </a>
                 </Button>
               )}
@@ -404,7 +394,7 @@ export default function LandingPage() {
               <PrimaryCta authEnabled={authEnabled} label={t("hero.startClipping")} hostedLabel={t("hero.useHosted")} />
               <Button asChild variant="outline" size="lg" className="h-12 rounded-full bg-background px-7 text-sm">
                 <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer">
-                  <Github className="size-4" />
+                  <GithubIcon className="size-4" />
                   {t("hero.viewSource")}
                 </a>
               </Button>
@@ -432,7 +422,7 @@ export default function LandingPage() {
                 </span>
               ))}
               <span className="flex items-center gap-1.5 text-foreground/80">
-                <Upload className="size-4" />
+                <UploadIcon className="size-4" />
                 {t("hero.sources.upload")}
               </span>
             </div>
@@ -546,13 +536,13 @@ export default function LandingPage() {
                   <ul className="mt-7 flex-1 space-y-3 border-t pt-7">
                     {plan.features.map((feature) => (
                       <li key={feature} className="flex items-start gap-3 text-sm">
-                        <Check className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                        <CheckIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                         {feature}
                       </li>
                     ))}
                     {plan.soon && (
                       <li className="flex items-start gap-3 text-sm text-muted-foreground">
-                        <Clock className="mt-0.5 size-4 shrink-0" />
+                        <ClockIcon className="mt-0.5 size-4 shrink-0" />
                         <span>
                           {plan.soon} <ComingSoonTag />
                         </span>
@@ -567,7 +557,7 @@ export default function LandingPage() {
                         <Button asChild variant="outline" size="lg" className="h-11 w-full rounded-full text-sm">
                           <Link href={SELF_HOSTING_GUIDE_HREF}>
                             {t(`links.${catalogKey(SELF_HOSTING_GUIDE_HREF)}.label`)}
-                            <ArrowRight className="size-4" />
+                            <ArrowRightIcon className="size-4" />
                           </Link>
                         </Button>
                         <a
@@ -576,7 +566,7 @@ export default function LandingPage() {
                           rel="noopener noreferrer"
                           className="flex items-center justify-center gap-2 text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
                         >
-                          <Github className="size-3.5" />
+                          <GithubIcon className="size-3.5" />
                           {plan.cta}
                         </a>
                       </div>
@@ -584,14 +574,14 @@ export default function LandingPage() {
                       <Button asChild size="lg" variant={plan.highlighted ? "default" : "outline"} className="upgrade-cta h-11 w-full rounded-full text-sm">
                         <Link href="/sign-up">
                           {plan.cta}
-                          <ArrowRight className="size-4" />
+                          <ArrowRightIcon className="size-4" />
                         </Link>
                       </Button>
                     ) : (
                       <Button asChild size="lg" variant={plan.highlighted ? "default" : "outline"} className="h-11 w-full rounded-full text-sm">
                         <a href={HOSTED_APP_URL} target="_blank" rel="noopener noreferrer">
                           {t("hero.useHosted")}
-                          <ExternalLink className="size-4" />
+                          <ExternalIcon className="size-4" />
                         </a>
                       </Button>
                     )}
@@ -655,7 +645,7 @@ export default function LandingPage() {
                       onClick={() => setTeamSeats((value) => Math.max(teamConfig.includedSeats, value - 1))}
                       className="flex size-6 items-center justify-center rounded-md border text-foreground transition-colors hover:bg-muted disabled:opacity-40"
                     >
-                      <Minus className="size-3" />
+                      <MinusIcon className="size-3" />
                     </button>
                     <span className="w-6 text-center font-semibold tabular-nums">
                       {teamPricing.seats}
@@ -667,7 +657,7 @@ export default function LandingPage() {
                       onClick={() => setTeamSeats((value) => Math.min(MAX_TEAM_SEATS, value + 1))}
                       className="flex size-6 items-center justify-center rounded-md border text-foreground transition-colors hover:bg-muted disabled:opacity-40"
                     >
-                      <Plus className="size-3" />
+                      <PlusIcon className="size-3" />
                     </button>
                   </div>
                 </div>
@@ -680,27 +670,27 @@ export default function LandingPage() {
                 />
                 <ul className="mt-6 grid gap-x-8 gap-y-3 border-t pt-6 sm:grid-cols-2">
                   <li className="flex items-start gap-3 text-sm">
-                    <Check className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                    <CheckIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                     {t("pricing.team.features.pooledHours", { hours: teamPricing.totalHours })}
                   </li>
                   <li className="flex items-start gap-3 text-sm">
-                    <Check className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                    <CheckIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                     {t("pricing.team.features.seats", { seats: teamPricing.seats })}
                   </li>
                   <li className="flex items-start gap-3 text-sm">
-                    <Check className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                    <CheckIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                     {t("pricing.team.features.quality", {
                       resolution: teamConfig.resolution,
                       hours: Math.round(teamConfig.youtubeMaxMinutes / 60),
                     })}
                   </li>
                   <li className="flex items-start gap-3 text-sm">
-                    <Check className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                    <CheckIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                     {/* Scheduling is only promised where publishing is offered, as on the Creator card. */}
                     {t(socialPublishingStage() === "off" ? "pricing.team.features.aiEdits" : "pricing.team.features.sharedWorkspace", { aiEdits: teamConfig.aiEditLimit })}
                   </li>
                   <li className="flex items-start gap-3 text-sm">
-                    <Check className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                    <CheckIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                     {t("pricing.team.features.roles")}
                   </li>
                 </ul>
@@ -711,14 +701,14 @@ export default function LandingPage() {
                   <Button asChild size="lg" variant="outline" className="h-11 w-full rounded-full text-sm">
                     <Link href="/sign-up?next=/settings/team">
                       {t("pricing.team.cta")}
-                      <ArrowRight className="size-4" />
+                      <ArrowRightIcon className="size-4" />
                     </Link>
                   </Button>
                 ) : (
                   <Button asChild size="lg" variant="outline" className="h-11 w-full rounded-full text-sm">
                     <a href={HOSTED_APP_URL} target="_blank" rel="noopener noreferrer">
                       {t("hero.useHosted")}
-                      <ExternalLink className="size-4" />
+                      <ExternalIcon className="size-4" />
                     </a>
                   </Button>
                 )}
@@ -766,7 +756,7 @@ export default function LandingPage() {
             <Button asChild size="lg" className="mt-9 h-12 rounded-full bg-[#5865f2] px-7 text-[15px] text-white shadow-[0_10px_30px_-10px_rgba(88,101,242,0.8)] hover:bg-[#4752c4]">
               <a href={DISCORD_COMMUNITY_URL} target="_blank" rel="noopener noreferrer">
                 {t("community.join")}
-                <ArrowUpRight aria-hidden="true" className="size-4" />
+                <ExternalIcon aria-hidden="true" className="size-4" />
               </a>
             </Button>
           </Reveal>
@@ -800,7 +790,7 @@ export default function LandingPage() {
               <ul className="mt-8 space-y-3 text-sm">
                 {(["license", "docker", "models"] as const).map((fact) => (
                   <li key={fact} className="flex items-start gap-3">
-                    <Check className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                    <CheckIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                     {fact === "license" ? (
                       <a href={SOURCE_LICENSE_URL} className="underline underline-offset-4">{t("openSource.facts.license")}</a>
                     ) : t(`openSource.facts.${fact}`)}
@@ -810,7 +800,7 @@ export default function LandingPage() {
               <div className="mt-9 flex flex-wrap gap-3">
                 <Button asChild className="rounded-full">
                   <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer">
-                    <Github className="size-4" />
+                    <GithubIcon className="size-4" />
                     {t("pricing.selfHost.cta")}
                   </a>
                 </Button>
@@ -869,7 +859,7 @@ export default function LandingPage() {
                     </span>
                   </span>
                   <span className="mt-1 flex size-9 shrink-0 items-center justify-center rounded-full border transition-colors group-hover:bg-foreground group-hover:text-background">
-                    <ArrowUpRight className="size-4" />
+                    <ExternalIcon className="size-4" />
                   </span>
                 </Link>
               </Reveal>

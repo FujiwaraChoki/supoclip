@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
-import { AlertCircle, ExternalLink, Loader2 } from "lucide-react";
+import { AlertIcon, ExternalIcon, LoadingIcon } from "@/components/icons";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -67,7 +67,7 @@ export function CreatorEarnings() {
   if (earnings.isError) {
     return (
       <Alert variant="destructive">
-        <AlertCircle className="h-4 w-4" />
+        <AlertIcon className="h-4 w-4" />
         <AlertDescription>{earnings.error.message}</AlertDescription>
       </Alert>
     );
@@ -90,7 +90,7 @@ export function CreatorEarnings() {
   };
 
   return (
-    <section className="space-y-5 rounded-2xl border bg-background p-5">
+    <section className="space-y-5 rounded-2xl bg-card shadow-surface p-5">
       <div>
         <h2 className="text-sm font-semibold">{t("title")}</h2>
         <p className="mt-1 text-sm text-muted-foreground">
@@ -115,7 +115,7 @@ export function CreatorEarnings() {
         </dl>
       ))}
 
-      <div className="rounded-xl border p-4">
+      <div className="rounded-xl bg-foreground/[0.04] p-4">
         <div className="flex items-center gap-2">
           <h3 className="text-sm font-medium">{t("payoutsTitle")}</h3>
           {payouts.status === "enabled" && <Badge variant="outline">{t("payoutsOn")}</Badge>}
@@ -128,7 +128,7 @@ export function CreatorEarnings() {
               <p className="mt-1 text-xs text-muted-foreground">{t("payoutCountry", { country: countryName(payouts.country) })}</p>
             )}
             <Button className="mt-3" onClick={() => openStripe.mutate("onboard")} disabled={busy}>
-              {busy && <Loader2 className="size-4 animate-spin" />}
+              {busy && <LoadingIcon className="size-4 animate-spin" />}
               {t("setup")}
             </Button>
           </>
@@ -138,7 +138,7 @@ export function CreatorEarnings() {
           <>
             <p className="mt-1 text-sm text-muted-foreground">{t("mismatchBody")}</p>
             <Button className="mt-3" onClick={() => openStripe.mutate("replace")} disabled={busy}>
-              {busy && <Loader2 className="size-4 animate-spin" />}
+              {busy && <LoadingIcon className="size-4 animate-spin" />}
               {t("replace")}
             </Button>
           </>
@@ -150,7 +150,7 @@ export function CreatorEarnings() {
               {payouts.details_submitted ? t("reviewBody") : t("incompleteBody")}
             </p>
             <Button className="mt-3" onClick={() => openStripe.mutate("onboard")} disabled={busy}>
-              {busy && <Loader2 className="size-4 animate-spin" />}
+              {busy && <LoadingIcon className="size-4 animate-spin" />}
               {t("finish")}
             </Button>
           </>
@@ -160,7 +160,7 @@ export function CreatorEarnings() {
           <>
             <p className="mt-1 text-sm text-muted-foreground">{t("enabledBody", { minimum })}</p>
             <Button variant="outline" className="mt-3" onClick={() => openStripe.mutate("dashboard")} disabled={busy}>
-              {busy ? <Loader2 className="size-4 animate-spin" /> : <ExternalLink className="size-4" />}
+              {busy ? <LoadingIcon className="size-4 animate-spin" /> : <ExternalIcon className="size-4" />}
               {t("dashboard")}
             </Button>
           </>
@@ -177,7 +177,7 @@ export function CreatorEarnings() {
           <p className="mt-1 text-sm text-muted-foreground">{t("activityEmpty")}</p>
         ) : (
           <table className="mt-2 w-full text-sm">
-            <tbody className="divide-y">
+            <tbody>
               {activity.map((item, index) => (
                 <tr key={`${item.occurred_at}-${index}`}>
                   <td className="py-2 pr-3 text-muted-foreground">{date(item.occurred_at)}</td>

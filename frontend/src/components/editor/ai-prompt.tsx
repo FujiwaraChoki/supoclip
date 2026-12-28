@@ -2,7 +2,7 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useFormatter, useTranslations } from "next-intl";
 import Link from "next/link";
-import { Loader2, X } from "lucide-react";
+import { CloseIcon, LoadingIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { editDuration, remapCaptionTransforms, timecode, type AIEditUsage, type EditDocument } from "@/lib/editor/document";
@@ -217,7 +217,7 @@ export const AIPrompt = memo(function AIPrompt({ endpoint, basis, initialUsage, 
           <Kbd className="max-sm:hidden">⌘J</Kbd>
         )}
         <Button type="submit" size="sm" className="h-8 rounded-lg px-3" disabled={!text.trim() || running || usage?.allowed === false}>
-          {running && <Loader2 className="animate-spin" />}
+          {running && <LoadingIcon className="animate-spin" />}
           {t("ai.send")}
         </Button>
       </form>
@@ -269,7 +269,7 @@ export const AIPrompt = memo(function AIPrompt({ endpoint, basis, initialUsage, 
                 setPending(null);
               }}
             >
-              <X />
+              <CloseIcon />
             </Button>
           </div>
         </div>

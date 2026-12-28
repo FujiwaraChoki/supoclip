@@ -5,14 +5,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
 import { useRouter, useSearchParams } from "next/navigation";
-import {
-  AlertCircle,
-  CheckCircle,
-  ChevronRight,
-  Info,
-  RefreshCw,
-  Trash2,
-} from "lucide-react";
+import { AlertIcon, InfoIcon, PlusIcon, RefreshIcon, SuccessIcon } from "@/components/icons";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -20,16 +13,18 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { ScheduledPosts } from "@/components/scheduled-posts";
 import { SocialProviderIcon } from "@/components/social-provider-icon";
+import { YouTubeSmallIcon } from "@/components/youtube-icon";
+import { PAGE_NARROW, PageHeader } from "@/components/app/page";
+import { intlLocale } from "@/i18n/config";
 import { useSession } from "@/lib/auth-client";
 import { timeAgo } from "@/lib/generations";
+import { cn } from "@/lib/utils";
 import { socialSettingsKeys, useSocialSettings } from "@/lib/queries/settings-social";
 import {
   PROVIDER_LABELS,
   connectionProfileUrl,
   connectionLabel,
-  formatDateTime,
   type SocialConnection,
   type SocialProviderStatus,
 } from "@/lib/social";
@@ -37,13 +32,8 @@ import {
 const NO_PROVIDERS: SocialProviderStatus[] = [];
 const NO_CONNECTIONS: SocialConnection[] = [];
 
-const SECTION_HEADING = "mb-3 text-sm font-medium uppercase tracking-wide text-muted-foreground";
-
 function ConnectionStatusBadge({ status }: { status: SocialConnection["status"] }) {
   const t = useTranslations("social");
-  if (status === "active") {
-    return <Badge variant="secondary">{t("page.connected")}</Badge>;
-  }
   if (status === "reauth_required") {
     return <Badge variant="destructive">{t("page.reconnectNeeded")}</Badge>;
   }
@@ -52,7 +42,7 @@ function ConnectionStatusBadge({ status }: { status: SocialConnection["status"] 
 
 function PageSkeleton() {
   return (
-    <main className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-8 md:py-10">
+    <main className={PAGE_NARROW}>
       <Skeleton className="h-64 w-full" />
     </main>
   );
@@ -134,222 +124,152 @@ function SocialSettingsContent() {
 
   if (enabled !== true) {
     return (
-      <main className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-8 md:py-10">
-        <h1 className="font-display text-3xl font-bold tracking-tight">{t("page.title")}</h1>
-        <p className="mt-2 text-muted-foreground">
-          {error ?? t("page.unavailable")}
-        </p>
+      <main className={PAGE_NARROW}>
+        <PageHeader title={t("page.title")} description={error ?? t("page.unavailable")} />
       </main>
     );
   }
 
-  const providerGroups = [
-    providers.filter((provider) => provider.configured),
-    providers.filter((provider) => !provider.configured),
-  ].filter((group) => group.length > 0);
+  // Accounts sit under their platform. A platform the server no longer lists still shows what is connected to it.
+  const platforms = [
+    ...[...providers].sort((a, b) => Number(b.configured) - Number(a.configured)).map((provider) => ({ id: provider.provider, provider })),
+    ...[...new Set(connections.map((connection) => connection.provider))]
+      .filter((id) => !providers.some((provider) => provider.provider === id))
+      .map((id) => ({ id, provider: null })),
+  ];
+  const dateFormat = new Intl.DateTimeFormat(intlLocale(locale), { dateStyle: "medium" });
 
   return (
-    <main className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-8 md:py-10">
-      <div className="mb-8">
-        <h1 className="font-display text-3xl font-bold tracking-tight">{t("page.title")}</h1>
-        <p className="mt-2 text-muted-foreground">
-          {t("page.intro")}
-        </p>
-      </div>
+    <main className={PAGE_NARROW}>
+      <PageHeader title={t("page.title")} description={t("page.intro")} />
 
-      {error && (
-        <Alert variant="destructive" className="mb-6">
-          <AlertCircle className="h-4 w-4" />
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      )}
-      {notice && (
-        <Alert className="mb-6">
-          <CheckCircle className="h-4 w-4" />
-          <AlertDescription>{notice}</AlertDescription>
-        </Alert>
-      )}
-
-      {/* Connect */}
-      <section data-tour="social-connect" className="mb-10">
-        <h2 className={SECTION_HEADING}>{t("page.connectHeading")}</h2>
+      <div className="mt-8 space-y-3 empty:hidden">
+        {error && (
+          <Alert variant="destructive">
+            <AlertIcon className="h-4 w-4" />
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
+        {notice && (
+          <Alert>
+            <SuccessIcon className="h-4 w-4" />
+            <AlertDescription>{notice}</AlertDescription>
+          </Alert>
+        )}
         {!isFetching && providers.some((provider) => provider.paused) && (
-          <Alert className="mb-3">
-            <AlertCircle className="h-4 w-4" />
+          <Alert>
+            <AlertIcon className="h-4 w-4" />
             <AlertDescription>{t("page.tiktokPaused")}</AlertDescription>
           </Alert>
         )}
-        {isFetching ? (
-          <Skeleton className="h-20 w-full" />
-        ) : (
-          <div className="rounded-xl bg-background">
-            {providerGroups.map((group) => (
-              <div
-                key={group[0].configured ? "available" : "upcoming"}
-                className={`relative first:rounded-t-xl last:rounded-b-xl [&>div+div]:shadow-[inset_0_1px_0_var(--border)] ${group[0].configured ? "shadow-[inset_0_0_0_1px_var(--border)]" : "bg-muted"}`}
-              >
-                {!group[0].configured && (
-                  <span
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 z-10 rounded-[inherit] p-0.5"
-                    style={{
-                      background: "repeating-linear-gradient(135deg, #fbbf24 0px, #fbbf24 4px, #27272a 4px, #27272a 8px)",
-                      mask: "linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0)",
-                      maskComposite: "exclude",
-                    }}
-                  />
-                )}
-                {group.map((provider) => (
-                  <div
-                    key={provider.provider}
-                    className={`flex items-center gap-3 p-3 ${provider.configured ? "" : "text-muted-foreground"}`}
-                  >
-                    {provider.provider === "youtube" ? (
-                      // The row already names YouTube; the official icon needs more room than this slot.
-                      <span className="size-8 shrink-0" aria-hidden />
-                    ) : (
-                      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-muted/30">
-                        <SocialProviderIcon provider={provider.provider} className="size-5" />
+      </div>
+
+      <div className="mt-10">
+        <section data-tour="social-connect" aria-label={t("page.title")}>
+          {isFetching ? (
+            <Skeleton className="h-40 w-full" />
+          ) : (
+            <>
+            {connections.length === 0 && <p className="mb-6 text-sm text-muted-foreground">{t("page.none")}</p>}
+            <ul className="space-y-8">
+              {platforms.map(({ id, provider }) => {
+                const accounts = connections.filter((connection) => connection.provider === id);
+                const name = provider?.display_name ?? PROVIDER_LABELS[id];
+                return (
+                  <li key={id}>
+                    <div className="flex min-h-8 items-center gap-1.5">
+                      {/* The heading names the platform, so its logo is only a picture. */}
+                      <span aria-hidden className={cn("mr-1 flex w-5 shrink-0 justify-center", provider && !provider.configured && "text-muted-foreground")}>
+                        {id === "youtube" ? <YouTubeSmallIcon size={14} href={null} /> : <SocialProviderIcon provider={id} className="size-[1.125rem]" />}
                       </span>
-                    )}
-                    <div className="min-w-0 flex-1 self-center">
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                        <p className="text-sm font-medium">{provider.display_name}</p>
-                        {!provider.configured && (
-                          <Badge variant="secondary" className="font-normal text-muted-foreground">
-                            {provider.paused ? t("page.paused") : t("page.comingSoon")}
-                          </Badge>
-                        )}
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <button
-                            type="button"
-                            aria-label={t("page.platformDetails", { platform: provider.display_name })}
-                            className="inline-flex size-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                          >
-                            <Info className="size-3.5" aria-hidden="true" />
-                          </button>
-                        </TooltipTrigger>
-                        <TooltipContent className="max-w-xs space-y-2" sideOffset={6}>
-                          {!provider.configured && <p>{provider.paused ? t("page.tiktokPaused") : t("page.verificationNote")}</p>}
-                          <p>{t(`page.${provider.provider}Note`)}</p>
-                        </TooltipContent>
-                      </Tooltip>
-                      {provider.configured && (
-                        <Button asChild size="sm" variant="outline">
-                          <a href={`/api/social/connect/${provider.provider}`}>
-                            {t("page.connect")}
-                            <ChevronRight className="size-4" />
-                          </a>
-                        </Button>
+                      <h3 className={cn("text-[15px] font-semibold", provider && !provider.configured && "text-muted-foreground")}>{name}</h3>
+                      {provider && (
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <button
+                              type="button"
+                              aria-label={t("page.platformDetails", { platform: name })}
+                              className="inline-flex size-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            >
+                              <InfoIcon className="size-3.5" aria-hidden="true" />
+                            </button>
+                          </TooltipTrigger>
+                          <TooltipContent>
+                            <div className="space-y-1.5">
+                              {!provider.configured && <p>{provider.paused ? t("page.tiktokPaused") : t("page.verificationNote")}</p>}
+                              <p>{t(`page.${provider.provider}Note`)}</p>
+                            </div>
+                          </TooltipContent>
+                        </Tooltip>
                       )}
+                      {provider && (provider.configured ? (
+                        <Button asChild size="sm" variant={accounts.length > 0 ? "outline" : "default"} className="ml-auto">
+                          <a href={`/api/social/connect/${id}`}><PlusIcon className="size-4" />{t("page.connect")}</a>
+                        </Button>
+                      ) : (
+                        <span className="ml-auto text-[13px] text-muted-foreground">{provider.paused ? t("page.paused") : t("page.comingSoon")}</span>
+                      ))}
                     </div>
-                  </div>
-                ))}
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* Connected */}
-      <section className="mb-10">
-        <h2 className={SECTION_HEADING}>{t("page.connectedHeading")}</h2>
-        {isFetching ? (
-          <Skeleton className="h-20 w-full" />
-        ) : connections.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{t("page.none")}</p>
-        ) : (
-          <div className="space-y-3">
-            {connections.map((connection) => (
-              <div
-                key={connection.id}
-                className="flex items-center justify-between gap-4 rounded-xl border bg-background p-4"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <Avatar className="h-9 w-9">
-                    {connection.avatar_url && <AvatarImage src={connection.avatar_url} alt="" />}
-                    <AvatarFallback>
-                      {(connection.display_name || connection.username || "?").slice(0, 1).toUpperCase()}
-                    </AvatarFallback>
-                  </Avatar>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-medium truncate">{connectionLabel(connection)}</span>
-                      <Badge variant="outline" className="gap-1.5">
-                        <SocialProviderIcon provider={connection.provider} href={connectionProfileUrl(connection)} className="size-3" labelled />
-                        {PROVIDER_LABELS[connection.provider]}
-                      </Badge>
-                      <ConnectionStatusBadge status={connection.status} />
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <button
-                            type="button"
-                            aria-label={t("page.connectionDetails")}
-                            className="inline-flex size-6 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                          >
-                            <Info className="size-3.5" aria-hidden="true" />
-                          </button>
-                        </TooltipTrigger>
-                        <TooltipContent className="max-w-xs" sideOffset={6}>
-                          {t("page.connectedOn", { date: formatDateTime(connection.created_at) })}
-                        </TooltipContent>
-                      </Tooltip>
-                    </div>
-                    {connection.provider === "youtube" && connection.last_refreshed_at && (
-                      <p className="text-xs text-muted-foreground mt-0.5" data-testid="connection-updated">
-                        {t("page.channelUpdated", { ago: timeAgo(connection.last_refreshed_at, locale) })}
-                      </p>
+                    {accounts.length > 0 && (
+                      <ul className="mt-2 space-y-1">
+                        {accounts.map((connection) => {
+                          const profile = connectionProfileUrl(connection);
+                          return (
+                            <li key={connection.id} className="flex flex-wrap items-center gap-3 py-1.5">
+                              <Avatar className="h-9 w-9">
+                                {connection.avatar_url && <AvatarImage src={connection.avatar_url} alt="" />}
+                                <AvatarFallback>
+                                  {(connection.display_name || connection.username || "?").slice(0, 1).toUpperCase()}
+                                </AvatarFallback>
+                              </Avatar>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-2 text-sm font-medium">
+                                  {profile ? (
+                                    <a href={profile} target="_blank" rel="noreferrer" className="truncate underline-offset-4 hover:underline">{connectionLabel(connection)}</a>
+                                  ) : (
+                                    <span className="truncate">{connectionLabel(connection)}</span>
+                                  )}
+                                  {/* Being listed means connected; only a problem needs a label. */}
+                                  {connection.status !== "active" && <ConnectionStatusBadge status={connection.status} />}
+                                </div>
+                                {connection.provider === "youtube" && connection.last_refreshed_at ? (
+                                  <p className="mt-0.5 text-xs text-muted-foreground" data-testid="connection-updated">
+                                    {t("page.channelUpdated", { ago: timeAgo(connection.last_refreshed_at, locale) })}
+                                  </p>
+                                ) : connection.created_at ? (
+                                  <p className="mt-0.5 text-xs text-muted-foreground">{t("page.connectedOn", { date: dateFormat.format(new Date(connection.created_at)) })}</p>
+                                ) : null}
+                                {connection.status === "reauth_required" && connection.last_error && (
+                                  <p className="mt-1 text-xs text-destructive">{connection.last_error}</p>
+                                )}
+                              </div>
+                              {connection.status === "reauth_required" && (
+                                <Button asChild size="sm" variant="outline">
+                                  <a href={`/api/social/connect/${connection.provider}`}><RefreshIcon className="size-4" />{t("page.reconnect")}</a>
+                                </Button>
+                              )}
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="-mr-3 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                                disabled={disconnectingId === connection.id}
+                                onClick={() => handleDisconnect(connection)}
+                              >
+                                {t("page.disconnect")}
+                              </Button>
+                            </li>
+                          );
+                        })}
+                      </ul>
                     )}
-                    {connection.status === "reauth_required" && connection.last_error && (
-                      <p className="text-xs text-destructive mt-1">{connection.last_error}</p>
-                    )}
-                  </div>
-                </div>
-                <div className="flex items-center gap-1 flex-shrink-0">
-                  {connection.status === "reauth_required" && (
-                    <a href={`/api/social/connect/${connection.provider}`}>
-                      <Button size="sm" variant="outline">
-                        <RefreshCw className="w-4 h-4" />
-                        {t("page.reconnect")}
-                      </Button>
-                    </a>
-                  )}
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                    disabled={disconnectingId === connection.id}
-                    onClick={() => handleDisconnect(connection)}
-                  >
-                    <Trash2 className="w-4 h-4" />
-                    {t("page.disconnect")}
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* Scheduled */}
-      {!isFetching && connections.length > 0 && <ScheduledPosts sectionHeadingClassName={SECTION_HEADING} />}
-
-      <Link
-        href="/analytics"
-        className="group flex items-center justify-between gap-4 rounded-xl border bg-background p-4 text-sm transition-colors hover:border-foreground/25"
-      >
-        <span>
-          <span className="block font-medium">{t("page.analytics")}</span>
-          <span className="block text-xs text-muted-foreground">
-            {t("page.analyticsHint")}
-          </span>
-        </span>
-        <ChevronRight className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
-      </Link>
+                  </li>
+                );
+              })}
+            </ul>
+            </>
+          )}
+        </section>
+      </div>
     </main>
   );
 }

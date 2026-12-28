@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { Plus } from "lucide-react";
+import { PlusIcon } from "@/components/icons";
 import Link from "next/link";
 
 import { getLandingFaqs } from "@/lib/landing-faq";
@@ -26,7 +26,7 @@ export function FaqSection() {
                 <summary className="flex cursor-pointer list-none items-center justify-between gap-6 py-5 text-left font-medium tracking-tight transition-colors hover:text-foreground/70 [&::-webkit-details-marker]:hidden">
                   {faq.question}
                   <span className="flex size-8 shrink-0 items-center justify-center rounded-full border transition-all duration-300 group-open:rotate-45 group-open:bg-foreground group-open:text-background">
-                    <Plus className="size-4" />
+                    <PlusIcon className="size-4" />
                   </span>
                 </summary>
                 <div className="max-w-2xl pb-6 pr-12 text-sm leading-relaxed text-muted-foreground">

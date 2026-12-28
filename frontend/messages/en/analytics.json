@@ -19,7 +19,6 @@
   "personalOff": "Personalized clip selection turns on after {min} measured clips. {count} measured so far.",
   "topClips": "Top clips",
   "untitled": "Untitled clip",
-  "hookMeta": "{hook} hook · ",
   "viewCount": "{count, plural, one {{formatted} view} other {{formatted} views}}",
   "openPost": "Open post",
   "updated": "Updated {ago}",
@@ -33,7 +32,6 @@
   "engagement": "Engagement",
   "predicted": "Predicted score",
   "byLength": "By clip length",
-  "avgViewsPosts": "avg views · {count, plural, one {# post} other {# posts}}",
   "duration": {
     "under_20s": "Under 20s",
     "20_to_35s": "20–35s",

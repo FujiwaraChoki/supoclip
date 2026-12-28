@@ -2,22 +2,9 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import {
-  AlignCenter,
-  Bookmark,
-  Captions,
-  Clapperboard,
-  Crop,
-  Highlighter,
-  Info,
-  Move,
-  Palette,
-  Play,
-  Plus,
-  RotateCcw,
-  Sparkles,
-  Trash2,
-  Volume2,
-} from "lucide-react";
+  AlignIcon, BookmarkIcon, CaptionsIcon, ClapperIcon, CropIcon, HighlightIcon, InfoIcon, MoveIcon, PaletteIcon,
+  PlayIcon, PlusIcon, RestartIcon, SparklesIcon, TrashIcon, VolumeIcon,
+} from "@/components/icons";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -69,12 +56,12 @@ import { FxLookControls, FxPanel, useFxEditor } from "./fx-panel";
 export type InspectorTab = "captions" | "framing" | "broll" | "audio" | "effects" | "edits";
 
 const TABS = [
-  ["captions", Captions],
-  ["framing", Crop],
-  ["broll", Clapperboard],
-  ["audio", Volume2],
-  ["effects", Palette],
-  ["edits", Sparkles],
+  ["captions", CaptionsIcon],
+  ["framing", CropIcon],
+  ["broll", ClapperIcon],
+  ["audio", VolumeIcon],
+  ["effects", PaletteIcon],
+  ["edits", SparklesIcon],
 ] as const;
 
 function ColorField({
@@ -90,7 +77,7 @@ function ColorField({
 }) {
   return (
     <Field label={label}>
-      <div className="flex h-9 items-center gap-2 rounded-md border bg-transparent pl-1.5 pr-2 shadow-xs focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50">
+      <div className="flex h-9 items-center gap-2 rounded-md bg-foreground/[0.05] pl-1.5 pr-2 focus-within:ring-[3px] focus-within:ring-ring/50">
         <input
           aria-label={inputLabel}
           type="color"
@@ -189,7 +176,7 @@ const TranscriptWordRow = memo(function TranscriptWordRow({
         onClick={() => onSeek(word.start, word.end)}
         className="size-7 text-muted-foreground"
       >
-        <Play className="size-3" />
+        <PlayIcon className="size-3" />
       </Button>
       <input
         className="h-7 min-w-0 rounded-sm bg-transparent px-1.5 text-sm outline-none focus:bg-background focus:ring-2 focus:ring-ring/50"
@@ -212,7 +199,7 @@ const TranscriptWordRow = memo(function TranscriptWordRow({
           )}
           onClick={() => onToggleHighlight(word.id)}
         >
-          <Highlighter className="size-3.5" />
+          <HighlightIcon className="size-3.5" />
         </Button>
         <Button
           size="icon-sm"
@@ -221,7 +208,7 @@ const TranscriptWordRow = memo(function TranscriptWordRow({
           className="size-7 text-muted-foreground hover:text-destructive"
           onClick={() => onDelete(word.id)}
         >
-          <Trash2 className="size-3.5" />
+          <TrashIcon className="size-3.5" />
         </Button>
       </span>
       <div className="col-start-2 col-span-2 flex items-center gap-1.5 px-1.5 text-[11px] text-muted-foreground tabular-nums">
@@ -412,7 +399,7 @@ const TranscriptWordList = memo(function TranscriptWordList({
     <div
       ref={scrollRef}
       onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
-      className="max-h-72 overflow-y-auto rounded-lg border p-1"
+      className="max-h-72 overflow-y-auto rounded-lg bg-muted p-1"
     >
       <ol
         className={virtualized ? "relative" : "space-y-1"}
@@ -642,8 +629,8 @@ export const Inspector = memo(function Inspector({
                       key={name}
                       aria-pressed={active}
                       className={cn(
-                        "rounded-lg border p-1.5 text-left transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50",
-                        active && "border-primary ring-1 ring-primary",
+                        "rounded-xl p-1.5 text-left transition-colors outline-none hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                        active && "bg-accent hover:bg-accent",
                       )}
                       onClick={() => caption({ background, accent })}
                     >
@@ -778,7 +765,7 @@ export const Inspector = memo(function Inspector({
                     }
                   }}
                 >
-                  <Bookmark />
+                  <BookmarkIcon />
                   {t("captions.saveStyle")}
                 </Button>
                 <Button
@@ -891,7 +878,7 @@ export const Inspector = memo(function Inspector({
               }
             >
               {script !== null && (
-                <div className="space-y-2 rounded-lg border bg-muted/40 p-3">
+                <div className="space-y-2 rounded-lg bg-muted p-3">
                   <Textarea
                     className="min-h-24 bg-background text-sm"
                     aria-label={t("captions.scriptAria")}
@@ -980,7 +967,7 @@ export const Inspector = memo(function Inspector({
                   }));
                 }}
               >
-                <Plus />
+                <PlusIcon />
                 {t("captions.addWord")}
               </Button>
             </Section>
@@ -990,13 +977,13 @@ export const Inspector = memo(function Inspector({
               title={t("framing.title")}
               description={t(generatedLayout ? "framing.generatedDescription" : room.x || room.y ? "framing.description" : "framing.noRoomDescription")}
             >
-              {asset.landscapeRecommended && doc.framing.aspect !== "original" && <Alert><Info /><AlertDescription>
+              {asset.landscapeRecommended && doc.framing.aspect !== "original" && <Alert><InfoIcon /><AlertDescription>
                 {t("framing.landscapeHint")}
                 <Button variant="outline" size="sm" className="mt-2 w-full" onClick={() => update(current => ({ ...current, framing: { ...current.framing, aspect: "original", fit: "contain", zoom: 1, x: .5, y: .5 } }))}>{t("framing.useLandscape")}</Button>
               </AlertDescription></Alert>}
               {generatedLayout && (
                 <Alert data-testid="reframe-notice">
-                  <Move />
+                  <MoveIcon />
                   <AlertDescription>
                     {t("framing.reframeHint")}
                     <Button
@@ -1133,7 +1120,7 @@ export const Inspector = memo(function Inspector({
                   }))
                 }
               >
-                <AlignCenter />
+                <AlignIcon />
                 {t("framing.center")}
               </Button>
             </Section>
@@ -1157,7 +1144,7 @@ export const Inspector = memo(function Inspector({
             >
               {!asset.hasAudio && (
                 <Alert>
-                  <Info />
+                  <InfoIcon />
                   <AlertDescription>
                     {t("audioPanel.noTrack")}
                   </AlertDescription>
@@ -1199,7 +1186,7 @@ export const Inspector = memo(function Inspector({
                     update((d) => ({ ...d, effects: { ...DEFAULT_EFFECTS } }))
                   }
                 >
-                  <RotateCcw />
+                  <RestartIcon />
                   {t("effects.reset")}
                 </Button>
               }

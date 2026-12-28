@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { Download, Loader2 } from "lucide-react";
+import { DownloadIcon, LoadingIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
@@ -18,7 +18,7 @@ export function DownloadAllButton({ label, hint, busy, onClick }: {
     <Tooltip>
       <TooltipTrigger asChild>
         <Button size="sm" variant="outline" className="h-8 bg-background" aria-busy={busy} disabled={busy} onClick={onClick}>
-          {busy ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
+          {busy ? <LoadingIcon className="size-4 animate-spin" /> : <DownloadIcon className="size-4" />}
           <span className="max-sm:sr-only">{busy ? t("preparingDownload") : label}</span>
         </Button>
       </TooltipTrigger>

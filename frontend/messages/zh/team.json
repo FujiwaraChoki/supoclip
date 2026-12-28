@@ -1,7 +1,6 @@
 {
   "title": "团队与工作区",
-  "personalIntro": "创建共享团队工作区，汇总每月视频时长、AI 编辑次数、切片和社交频道。",
-  "teamIntro": "管理共享额度、席位、账单和团队成员。",
+  "personalIntro": "与团队共享视频时长、短片和社交账号。",
   "backToSettings": "返回设置",
   "switchToPersonal": "切换到个人空间",
   "signInRequired": {
@@ -20,14 +19,12 @@
   },
   "yourTeams": {
     "title": "你的团队",
-    "description": "切换到团队工作区以查看共享额度并管理成员。",
     "open": "打开团队"
   },
   "create": {
     "dialogTitle": "创建团队工作区",
     "dialogDescription": "起步价 ${price}/月，含 {seats} 个席位和每月 {hours} 小时共享时长。每个额外席位 +${extraPrice}/月，增加 +{extraHours} 小时。",
     "cardTitle": "创建新团队",
-    "cardDescription": "与团队共享切片、模板、社交账号以及每月共享视频时长池。",
     "planSummary": "包含 {seats} 个席位和每月 {hours} 小时共享源视频。随时加购席位 +${extraPrice}/席位（每个增加 +{extraHours} 小时）。",
     "nameLabel": "团队名称",
     "namePlaceholder": "例如：剪辑工作室",
@@ -131,8 +128,7 @@
     "subscribeToInvite": "订阅团队套餐后即可邀请成员。"
   },
   "general": {
-    "title": "常规",
-    "description": "更新团队在工作区切换器和邀请邮件中显示的名称。"
+    "title": "常规"
   },
   "danger": {
     "title": "危险区域",

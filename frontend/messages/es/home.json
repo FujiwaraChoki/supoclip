@@ -29,6 +29,8 @@
   "removeFile": "Quitar archivo",
   "youtubeUrl": "URL de YouTube",
   "urlPlaceholder": "Pega un enlace de YouTube o suelta un archivo de video",
+  "pasteLink": "Pega un enlace",
+  "orUpload": "o sube un archivo",
   "uploadFile": "Subir un archivo de video",
   "upload": "Subir",
   "defaultTemplate": "Predeterminado",
@@ -84,8 +86,6 @@
     "on": "Activado",
     "off": "Desactivado"
   },
-  "cleanupTitle": "Limpieza del clip",
-  "cleanupBody": "Reduce los silencios y corta sonidos de relleno al renderizar.",
   "cleanupMore": "Más opciones",
   "shortenPauses": "Acortar pausas largas",
   "shortenPausesHint": "Recorta los silencios más largos que esto hasta dejar una respiración breve",
@@ -175,13 +175,6 @@
       "label": "Tráiler",
       "hint": "Un adelanto corto que da ganas de ver el video completo"
     }
-  },
-  "subtitleByWorkflow": {
-    "highlights": "Suelta un video largo. Recibe clips con subtítulos, listos para publicar.",
-    "series": "Suelta un video largo. Recibe una serie numerada que engancha de principio a fin.",
-    "topic": "Suelta un video largo. Recibe cada momento fuerte sobre tu tema.",
-    "recap": "Suelta un video largo. Recibe un video corto con los puntos principales.",
-    "trailer": "Suelta un video largo. Recibe un adelanto corto que da ganas de verlo completo."
   },
   "generateByWorkflow": {
     "highlights": "Generar clips",
@@ -283,7 +276,6 @@
   },
   "advanced": {
     "chip": "Avanzado",
-    "title": "Avanzado",
     "body": "Los valores predeterminados funcionan para la mayoría de los videos. Cambia solo lo que tengas motivos para cambiar.",
     "auto": "Automático",
     "reset": "Restablecer valores predeterminados",
@@ -361,7 +353,6 @@
   "edits": {
     "section": "Edición",
     "title": "Intensidad de edición",
-    "body": "La IA marca los momentos que importan. Tú eliges con cuánta fuerza golpea cada uno.",
     "intensity": {
       "off": {
         "label": "Desactivada",

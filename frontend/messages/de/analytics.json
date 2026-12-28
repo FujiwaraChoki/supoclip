@@ -19,7 +19,6 @@
   "personalOff": "Personalisierte Clip-Auswahl schaltet sich nach {min} gemessenen Clips ein. Bisher {count} gemessen.",
   "topClips": "Top-Clips",
   "untitled": "Clip ohne Titel",
-  "hookMeta": "Hook {hook} · ",
   "viewCount": "{count, plural, one {{formatted} Aufruf} other {{formatted} Aufrufe}}",
   "openPost": "Beitrag öffnen",
   "updated": "Aktualisiert {ago}",
@@ -33,7 +32,6 @@
   "engagement": "Interaktion",
   "predicted": "Vorhergesagter Wert",
   "byLength": "Nach Cliplänge",
-  "avgViewsPosts": "Ø Aufrufe · {count, plural, one {# Beitrag} other {# Beiträge}}",
   "duration": {
     "under_20s": "Unter 20 s",
     "20_to_35s": "20–35 s",

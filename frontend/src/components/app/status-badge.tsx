@@ -24,7 +24,13 @@ export const StatusBadge = memo(function StatusBadge({ status, className }: { st
     : status === "cancelled" ? t("status.cancelled")
     : status;
   const style = styles[status] ?? "bg-muted text-muted-foreground";
-  return <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium capitalize", style, className)}>
+  return <span className={cn(
+    "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium capitalize",
+    style,
+    "app:bg-transparent app:px-0",
+    status !== "error" && "app:text-muted-foreground",
+    className,
+  )}>
     <span aria-hidden className={cn("h-1.5 w-1.5 rounded-full bg-current", status === "processing" && "motion-safe:animate-pulse")} />
     {label}
   </span>;

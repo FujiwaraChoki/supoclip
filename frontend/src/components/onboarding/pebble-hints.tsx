@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { AnimatePresence, motion } from "motion/react";
-import { X } from "lucide-react";
+import { CloseIcon } from "@/components/icons";
 
 import { AgentMark } from "@/components/agent/agent-mark";
 import { Spotlight, bringIntoView } from "@/components/feature-tour";
@@ -114,7 +114,7 @@ export function PebbleHints({ pathname, enabled }: { pathname: string; enabled: 
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 16, scale: 0.96 }}
             transition={{ type: "spring", stiffness: 320, damping: 28 }}
-            className="fixed inset-x-3 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-50 rounded-3xl border bg-background/95 p-4 shadow-[0_30px_80px_-30px_rgb(28_25_23/0.6)] backdrop-blur-xl md:inset-x-auto md:bottom-6 md:right-6 md:w-[22rem]"
+            className="fixed inset-x-3 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-50 rounded-3xl bg-popover/95 p-4 shadow-[0_30px_80px_-30px_rgb(28_25_23/0.6)] backdrop-blur-xl md:inset-x-auto md:bottom-6 md:right-6 md:w-[22rem]"
           >
             <div className="flex items-start gap-3">
               <AgentMark size="sm" mood={typed < text.length ? "listening" : "happy"} />
@@ -126,7 +126,7 @@ export function PebbleHints({ pathname, enabled }: { pathname: string; enabled: 
                 </p>
               </div>
               <button type="button" onClick={() => close(false)} aria-label={t("close")} className="-mr-1 -mt-1 rounded-full p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground">
-                <X className="size-4" />
+                <CloseIcon className="size-4" />
               </button>
             </div>
             <div className="mt-3 flex justify-end">

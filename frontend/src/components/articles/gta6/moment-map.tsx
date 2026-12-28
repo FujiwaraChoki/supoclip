@@ -1,16 +1,16 @@
 "use client";
 
 import { useState } from "react";
-import { Ban, Eye, MessageSquareText } from "lucide-react";
+import { EyeIcon, MessageIcon, NoneIcon } from "@/components/icons";
 
 import { getGta6Copy, type Gta6MomentKind, type GuideLocale } from "@/lib/localized-guides";
 
 const STREAM_MINUTES = 240;
 
-const KIND_STYLES: Record<Gta6MomentKind, { Icon: typeof Eye; dot: string }> = {
-  spoken: { Icon: MessageSquareText, dot: "bg-[var(--moment-spoken)]" },
-  silent: { Icon: Eye, dot: "bg-[var(--moment-silent)]" },
-  skip: { Icon: Ban, dot: "bg-transparent border-2 border-dashed border-muted-foreground" },
+const KIND_STYLES: Record<Gta6MomentKind, { Icon: typeof EyeIcon; dot: string }> = {
+  spoken: { Icon: MessageIcon, dot: "bg-[var(--moment-spoken)]" },
+  silent: { Icon: EyeIcon, dot: "bg-[var(--moment-silent)]" },
+  skip: { Icon: NoneIcon, dot: "bg-transparent border-2 border-dashed border-muted-foreground" },
 };
 
 const KIND_KEYS: Gta6MomentKind[] = ["spoken", "silent", "skip"];

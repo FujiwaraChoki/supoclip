@@ -10,7 +10,6 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/lib/auth-client", () => ({
   useSession: () => ({ data: { user: { id: "user-1", email: "ada@example.com" } }, isPending: false }),
 }));
-vi.mock("@/components/scheduled-posts", () => ({ ScheduledPosts: () => null }));
 
 const youtube = {
   provider: "youtube",
@@ -94,6 +93,21 @@ describe("SocialSettingsPage", () => {
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining("deletes what it stored from YouTube"));
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Your videos on YouTube are not affected."));
     confirm.mockRestore();
+  });
+
+  it("lists each account once, under its platform, even when the platform is no longer offered", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) =>
+      String(input) === "/api/social/providers"
+        ? Response.json({ enabled: true, providers: [youtube] })
+        : Response.json({ connections: [connection, { ...connection, id: "conn-2", provider: "tiktok", display_name: "Ada on TikTok", status: "reauth_required" }] })));
+
+    render(<SocialSettingsPage />, { wrapper: TooltipProvider });
+
+    expect(await screen.findByText("Ada Clips")).toBeInTheDocument();
+    expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual(["YouTube", "TikTok"]);
+    expect(screen.getAllByRole("link", { name: "Connect" })).toHaveLength(1);
+    expect(screen.getByText("Reconnect needed")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Reconnect" })).toHaveAttribute("href", "/api/social/connect/tiktok");
   });
 
   it("explains a server without social publishing", async () => {

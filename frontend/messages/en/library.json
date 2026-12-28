@@ -41,10 +41,9 @@
     }
   },
   "title": "Library",
-  "summary": "{count, plural, one {# generation} other {# generations}} · hover to preview, select to batch-manage",
+  "summary": "{count, plural, one {# generation} other {# generations}}",
   "searchPlaceholder": "Search by title",
   "searchLabel": "Search generations",
-  "new": "New",
   "filterLabel": "Filter generations",
   "filters": {
     "all": "All",
@@ -58,7 +57,6 @@
     "video": "By video"
   },
   "selectAllGenerations": "Select all generations",
-  "selectedOf": "{selected} of {total} selected",
   "selectAll": "Select all",
   "selected": "selected",
   "signInTitle": "Sign In Required",

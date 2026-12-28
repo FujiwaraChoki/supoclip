@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import ListPage from "./page";
 
 vi.mock("@/lib/auth-client", () => ({
@@ -193,4 +194,27 @@ it("expands the project list on successive intersections", async () => {
     act(() => intersect());
     expect(projectLinks()).toHaveLength(count);
   }
+});
+
+it("offers only the filters and batch actions that would do something", async () => {
+  render(<ListPage />, { wrapper: TooltipProvider });
+  await screen.findByRole("link", { name: /Podcast \(recut\)/ });
+  // Everything is ready, so there is nothing to filter.
+  expect(screen.queryByRole("tablist", { name: "Filter generations" })).not.toBeInTheDocument();
+  expect(screen.queryByText("Completed")).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Podcast (recut)" }));
+  expect(screen.getByRole("button", { name: "Delete" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Retry/ })).not.toBeInTheDocument();
+});
+
+it("offers status filters and retry once a generation has failed", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ tasks: [{ ...tasks[0], status: "error" }, tasks[1]] })));
+  render(<ListPage />, { wrapper: TooltipProvider });
+  await screen.findByRole("link", { name: /Podcast/ });
+  expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["All", "Ready1", "Needs attention1", "Newest", "By video"]);
+
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Podcast" }));
+  expect(screen.getByRole("button", { name: /Retry/ })).toBeEnabled();
 });

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { X } from "lucide-react";
+import { CloseIcon } from "@/components/icons";
 import { useTranslations } from "next-intl";
 
 import { useActiveSale } from "@/components/marketing/sale";
@@ -47,7 +47,7 @@ export function CreatorOfferBanner() {
         <Link href="/sign-up" className="font-medium underline underline-offset-2">{t("creator.start")}</Link>
       </p>
       <button type="button" onClick={dismiss} className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground" aria-label={t("creator.dismiss")}>
-        <X className="size-4" />
+        <CloseIcon className="size-4" />
       </button>
     </div>
   );

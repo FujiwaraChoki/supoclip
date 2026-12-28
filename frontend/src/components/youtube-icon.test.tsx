@@ -53,3 +53,9 @@ it.each([14, 22] as const)("draws the official small-use icon at its own %spx, a
   expect(img.style.height).toBe(`${size}px`);
   expect(screen.getByRole("link", { name: "YouTube" })).toHaveAttribute("href", YOUTUBE_URL);
 });
+
+it("draws the small icon without a link where it only names the platform", () => {
+  render(<YouTubeSmallIcon size={14} href={null} />);
+  expect(screen.getByRole("img", { name: "YouTube" })).toBeInTheDocument();
+  expect(screen.queryByRole("link")).toBeNull();
+});

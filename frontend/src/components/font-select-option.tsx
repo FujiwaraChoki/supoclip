@@ -1,6 +1,6 @@
 "use client";
 
-import { Trash2, Type } from "lucide-react";
+import { TextIcon, TrashIcon } from "@/components/icons";
 import { useTranslations } from "next-intl";
 import { useRef } from "react";
 
@@ -46,7 +46,7 @@ export function FontSelectOption({
         }}
       >
         <span className="flex min-w-0 items-center gap-2">
-          <Type className="h-3 w-3" />
+          <TextIcon className="h-3 w-3" />
           <span className="truncate" style={{ fontFamily: `'${font.name}', system-ui, sans-serif` }}>{font.display_name}</span>
         </span>
       </SelectItem>
@@ -68,7 +68,7 @@ export function FontSelectOption({
             onDelete(font);
           }}
         >
-          <Trash2 className="h-4 w-4" />
+          <TrashIcon className="h-4 w-4" />
         </button>
       )}
     </div>

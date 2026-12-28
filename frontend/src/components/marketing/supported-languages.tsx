@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useTranslations } from "next-intl";
-import { Search } from "lucide-react";
+import { SearchIcon } from "@/components/icons";
 
 import { Input } from "@/components/ui/input";
 import type { SupportedLanguageLabel } from "@/lib/supported-languages";
@@ -21,7 +21,7 @@ export function SupportedLanguages({ languages }: { languages: SupportedLanguage
     <div className="mt-8 rounded-2xl border bg-background p-5 sm:p-6">
       <label htmlFor="language-search" className="text-sm font-medium">{t("searchLabel")}</label>
       <div className="relative mt-2 max-w-md">
-        <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+        <SearchIcon aria-hidden className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
         <Input id="language-search" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("searchPlaceholder")} className="pl-9" aria-describedby="language-results" />
       </div>
       <p id="language-results" role="status" className="mt-3 text-xs text-muted-foreground">{t("resultCount", { count: filtered.length, total: languages.length })}</p>

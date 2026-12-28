@@ -1,5 +1,5 @@
 import type { SVGProps } from "react";
-import { Upload } from "lucide-react";
+import { UploadIcon } from "@/components/icons";
 
 import { cn } from "@/lib/utils";
 import { YouTubeIcon, youtubeLayoutClass } from "@/components/youtube-icon";
@@ -19,7 +19,7 @@ export function videoSourceKind(sourceType: string | null | undefined): VideoSou
 }
 
 // Monochrome brand marks from Simple Icons (CC0), drawn in currentColor so they
-// follow the surrounding text colour (and dark mode) like the lucide icons. YouTube is
+// follow the surrounding text colour (and dark mode) like the rest of our icons. YouTube is
 // not one of them: its icon must stay the official artwork (see YouTubeIcon).
 const PATHS: Record<Exclude<VideoSourceKind, "upload" | "youtube">, string> = {
   twitch:
@@ -42,7 +42,7 @@ export function VideoSourceIcon({
   }
   const label = ariaHidden ? undefined : VIDEO_SOURCE_LABELS[source];
   if (source === "upload") {
-    return <Upload className={cn("size-4 shrink-0", className)} aria-hidden={ariaHidden} aria-label={label} />;
+    return <UploadIcon className={cn("size-4 shrink-0", className)} aria-hidden={ariaHidden} aria-label={label} />;
   }
   return (
     <svg

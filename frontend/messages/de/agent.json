@@ -230,7 +230,7 @@
   },
   "settings": {
     "title": "Chat",
-    "description": "Was sich dein Agent zwischen Chats merkt. Bitte ihn, sich etwas zu merken oder zu vergessen, oder entferne hier eine Notiz.",
+    "description": "Was sich dein Agent zwischen Chats merkt.",
     "memoryEmpty": "Noch nichts.",
     "forget": "Vergessen",
     "forgetFailed": "Die Notiz konnte nicht entfernt werden."

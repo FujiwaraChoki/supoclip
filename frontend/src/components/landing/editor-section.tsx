@@ -3,27 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import {
-  ArrowLeft,
-  AudioLines,
-  Captions,
-  Check,
-  ChevronDown,
-  Combine,
-  Crop,
-  Download,
-  History,
-  Palette,
-  Pause,
-  Play,
-  Redo2,
-  Scan,
-  Scissors,
-  SkipBack,
-  SkipForward,
-  SlidersHorizontal,
-  Type,
-  Undo2,
-} from "lucide-react";
+  ArrowLeftIcon, AudioIcon, CaptionsIcon, CheckIcon, ChevronDownIcon, ClipIcon, CombineIcon, CropIcon, DownloadIcon,
+  FitIcon, HistoryIcon, PaletteIcon, PauseIcon, PlayIcon, RedoIcon, SettingsIcon, SkipBackIcon, SkipForwardIcon,
+  TextIcon, UndoIcon,
+} from "@/components/icons";
 
 import { DEMO_CLIPS } from "@/lib/demo";
 import { cn } from "@/lib/utils";
@@ -32,10 +15,10 @@ import { Reveal, SectionHeading } from "./reveal";
 type Tab = "captions" | "framing" | "audio" | "effects";
 
 const TABS: { id: Tab; icon: React.ComponentType<{ className?: string }> }[] = [
-  { id: "captions", icon: Captions },
-  { id: "framing", icon: Crop },
-  { id: "audio", icon: AudioLines },
-  { id: "effects", icon: Palette },
+  { id: "captions", icon: CaptionsIcon },
+  { id: "framing", icon: CropIcon },
+  { id: "audio", icon: AudioIcon },
+  { id: "effects", icon: PaletteIcon },
 ];
 
 // Illustrative word timings for the transcript panel (words heard in clip 1).
@@ -166,7 +149,7 @@ export function StudioMock() {
         {/* Top bar */}
         <div className="flex items-center gap-3 border-b px-4 py-3">
           <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border text-muted-foreground">
-            <ArrowLeft className="size-4" />
+            <ArrowLeftIcon className="size-4" />
           </span>
           <div className="min-w-0 flex-1">
             <p className="text-[11px] text-muted-foreground">
@@ -175,19 +158,19 @@ export function StudioMock() {
             <p className="truncate text-sm font-semibold">{clip.hook}</p>
           </div>
           <span className="hidden items-center gap-1.5 text-xs text-muted-foreground md:flex">
-            <Check className="size-3.5" />
+            <CheckIcon className="size-3.5" />
             {t("status.saved")}
           </span>
           <span className="hidden items-center rounded-lg border sm:flex">
             <span className="flex size-8 items-center justify-center text-muted-foreground" title={t("workspace.undo")}>
-              <Undo2 className="size-4" />
+              <UndoIcon className="size-4" />
             </span>
             <span className="flex size-8 items-center justify-center border-l text-muted-foreground" title={t("workspace.redo")}>
-              <Redo2 className="size-4" />
+              <RedoIcon className="size-4" />
             </span>
           </span>
           <span className="flex items-center gap-1.5 rounded-lg bg-foreground px-3 py-1.5 text-xs font-medium text-background">
-            <Download className="size-3.5" />
+            <DownloadIcon className="size-3.5" />
             {t("workspace.export")}
           </span>
         </div>
@@ -241,7 +224,7 @@ export function StudioMock() {
                   safeArea ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                <Scan className="size-3.5" />
+                <FitIcon className="size-3.5" />
                 {t("preview.safeArea")}
               </button>
             </div>
@@ -277,16 +260,16 @@ export function StudioMock() {
             <div className="flex items-center justify-between border-b px-4 py-2 text-muted-foreground">
               <span className="font-mono text-[11px]">1×</span>
               <span className="flex items-center gap-3">
-                <SkipBack className="size-4" />
+                <SkipBackIcon className="size-4" />
                 <button
                   type="button"
                   onClick={togglePlay}
                   aria-label={playing ? t("preview.pause") : t("preview.play")}
                   className="flex size-8 items-center justify-center rounded-full bg-foreground text-background"
                 >
-                  {playing ? <Pause className="size-3.5" /> : <Play className="ml-0.5 size-3.5" />}
+                  {playing ? <PauseIcon className="size-3.5" /> : <PlayIcon className="ml-0.5 size-3.5" />}
                 </button>
-                <SkipForward className="size-4" />
+                <SkipForwardIcon className="size-4" />
               </span>
               <span className="font-mono text-[11px] tabular-nums text-foreground">
                 {format(time)} <span className="text-muted-foreground">/ {format(duration)}</span>
@@ -303,7 +286,7 @@ export function StudioMock() {
                   </span>
                 </p>
                 <span className="flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs">
-                  <Scissors className="size-3.5" />
+                  <ClipIcon className="size-3.5" />
                   <span className="hidden sm:inline">{t("timeline.split")}</span>
                 </span>
               </div>
@@ -396,7 +379,7 @@ export function StudioMock() {
                     <p className="mb-1.5 text-xs">{t("captions.font")}</p>
                     <span className="flex items-center justify-between rounded-lg border px-3 py-2 text-sm">
                       Montserrat
-                      <ChevronDown className="size-4 text-muted-foreground" />
+                      <ChevronDownIcon className="size-4 text-muted-foreground" />
                     </span>
                   </div>
                   <div>
@@ -407,7 +390,7 @@ export function StudioMock() {
                     <div className="divide-y rounded-xl border">
                       {WORDS.map((word, i) => (
                         <div key={word.word} className="flex items-center gap-2.5 px-3 py-1.5">
-                          <Play className="size-3 text-muted-foreground" />
+                          <PlayIcon className="size-3 text-muted-foreground" />
                           <span className={cn("flex-1 text-sm", i === 3 && "font-semibold")}>{word.word}</span>
                           <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
                             {word.start.toFixed(1)} → {word.end.toFixed(1)}
@@ -442,7 +425,7 @@ export function StudioMock() {
                   </div>
                   <Slider label={t("framing.zoom")} value={zoom} onChange={setZoom} min={100} max={160} />
                   <span className="flex items-center justify-center gap-1.5 rounded-lg border py-2 text-xs font-medium">
-                    <Scan className="size-3.5" />
+                    <FitIcon className="size-3.5" />
                     {t("framing.center")}
                   </span>
                 </>
@@ -497,14 +480,14 @@ export function StudioMock() {
 }
 
 const POINTS = [
-  { key: "timeline", icon: Scissors },
-  { key: "transcript", icon: Type },
-  { key: "captions", icon: Captions },
-  { key: "framing", icon: Crop },
-  { key: "audio", icon: SlidersHorizontal },
-  { key: "combine", icon: Combine },
-  { key: "drafts", icon: History },
-  { key: "export", icon: Download },
+  { key: "timeline", icon: ClipIcon },
+  { key: "transcript", icon: TextIcon },
+  { key: "captions", icon: CaptionsIcon },
+  { key: "framing", icon: CropIcon },
+  { key: "audio", icon: SettingsIcon },
+  { key: "combine", icon: CombineIcon },
+  { key: "drafts", icon: HistoryIcon },
+  { key: "export", icon: DownloadIcon },
 ] as const;
 
 export function EditorSection() {

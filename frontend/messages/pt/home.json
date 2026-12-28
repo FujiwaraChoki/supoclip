@@ -29,6 +29,8 @@
   "removeFile": "Remover arquivo",
   "youtubeUrl": "URL do YouTube",
   "urlPlaceholder": "Cole um link do YouTube ou solte um arquivo de vídeo",
+  "pasteLink": "Cole um link",
+  "orUpload": "ou envie um arquivo",
   "uploadFile": "Enviar um arquivo de vídeo",
   "upload": "Enviar",
   "defaultTemplate": "Padrão",
@@ -84,8 +86,6 @@
     "on": "Ativado",
     "off": "Desativado"
   },
-  "cleanupTitle": "Limpeza do clipe",
-  "cleanupBody": "Encurta os silêncios e corta sons de preenchimento na renderização.",
   "cleanupMore": "Mais opções",
   "shortenPauses": "Encurtar pausas longas",
   "shortenPausesHint": "Corta silêncios maiores que isso até sobrar uma respiração curta",
@@ -175,13 +175,6 @@
       "label": "Trailer",
       "hint": "Uma prévia curta que dá vontade de ver o vídeo inteiro"
     }
-  },
-  "subtitleByWorkflow": {
-    "highlights": "Solte um vídeo longo. Receba clipes legendados, prontos para publicar.",
-    "series": "Solte um vídeo longo. Receba uma série numerada que prende a atenção até o fim.",
-    "topic": "Solte um vídeo longo. Receba todos os momentos fortes sobre o seu tema.",
-    "recap": "Solte um vídeo longo. Receba um vídeo curto com os pontos principais.",
-    "trailer": "Solte um vídeo longo. Receba uma prévia curta que dá vontade de ver tudo."
   },
   "generateByWorkflow": {
     "highlights": "Gerar clipes",
@@ -283,7 +276,6 @@
   },
   "advanced": {
     "chip": "Avançado",
-    "title": "Avançado",
     "body": "Os padrões funcionam para a maioria dos vídeos. Mude apenas o que tiver motivo para mudar.",
     "auto": "Automático",
     "reset": "Restaurar padrões",
@@ -361,7 +353,6 @@
   "edits": {
     "section": "Edição",
     "title": "Intensidade da edição",
-    "body": "A IA marca os momentos que importam. Você escolhe com que força cada um bate.",
     "intensity": {
       "off": {
         "label": "Desligada",

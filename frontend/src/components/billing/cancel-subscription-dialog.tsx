@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { ArrowLeft, Check, ChevronRight, Loader2, Sparkles } from "lucide-react";
+import { ArrowLeftIcon, CheckIcon, ChevronRightIcon, LoadingIcon, SparklesIcon } from "@/components/icons";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -252,18 +252,18 @@ export function CancelSubscriptionDialog({
         {step === "offer" && offer && (
           <section
             aria-labelledby={`${ids}-offer`}
-            className="rounded-xl border border-emerald-600/25 bg-emerald-500/5 p-4"
+            className="rounded-xl bg-emerald-500/5 p-4"
           >
             <div className="flex gap-3">
-              <Sparkles aria-hidden className="mt-0.5 size-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <SparklesIcon aria-hidden className="mt-0.5 size-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
               <div className="min-w-0">
                 <p id={`${ids}-offer`} className="text-sm font-semibold">{offerText?.title}</p>
                 <p className="mt-1 text-sm text-muted-foreground">{offerText?.detail}</p>
                 <p className="mt-2 text-xs text-muted-foreground">{t("cancelFlow.offerNote")}</p>
                 <Button type="button" size="sm" className="mt-3" disabled={locked} onClick={reviewOffer}>
-                  {busy && <Loader2 aria-hidden className="size-4 animate-spin" />}
+                  {busy && <LoadingIcon aria-hidden className="size-4 animate-spin" />}
                   {busy ? t("openingCheckout") : t("reviewStripe")}
-                  {!busy && <ChevronRight aria-hidden className="size-4" />}
+                  {!busy && <ChevronRightIcon aria-hidden className="size-4" />}
                 </Button>
               </div>
             </div>
@@ -272,15 +272,15 @@ export function CancelSubscriptionDialog({
 
         {step === "confirm" && (
           <div className="space-y-4">
-            <ul className="space-y-2.5 rounded-xl border bg-muted/40 p-4 text-sm">
+            <ul className="space-y-2.5 rounded-xl bg-card shadow-surface p-4 text-sm">
               {[accessLine, t("cancelFlow.noRenewal"), t("cancelFlow.restart")].map((line) => (
                 <li key={line} className="flex gap-2.5">
-                  <Check aria-hidden className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <CheckIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
                   <span>{line}</span>
                 </li>
               ))}
             </ul>
-            <div className="rounded-xl border p-4">
+            <div className="rounded-xl bg-card shadow-surface p-4">
               <div className="flex items-center justify-between gap-3">
                 <p className="text-sm font-medium">{t("cancelFlow.yourFeedback")}</p>
                 <Button
@@ -299,7 +299,7 @@ export function CancelSubscriptionDialog({
               </p>
             </div>
             {failed && (
-              <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+              <p role="alert" className="rounded-lg bg-destructive/5 px-3 py-2 text-sm text-destructive">
                 {t("cancelFlow.failed")}
               </p>
             )}
@@ -319,14 +319,14 @@ export function CancelSubscriptionDialog({
               onClick={() => goTo(steps[index - 1])}
               className="sm:mr-auto"
             >
-              <ArrowLeft aria-hidden className="size-4" />
+              <ArrowLeftIcon aria-hidden className="size-4" />
               {t("cancelFlow.back")}
             </Button>
           )}
           {step === "feedback" && (
             <Button type="submit" form={`${ids}-feedback`}>
               {t("cancelFlow.next")}
-              <ChevronRight aria-hidden className="size-4" />
+              <ChevronRightIcon aria-hidden className="size-4" />
             </Button>
           )}
           {step === "offer" && (
@@ -336,7 +336,7 @@ export function CancelSubscriptionDialog({
           )}
           {step === "confirm" && (
             <Button type="button" variant="destructive" disabled={locked} aria-busy={submitting} onClick={() => void cancel()}>
-              {submitting && <Loader2 aria-hidden className="size-4 animate-spin" />}
+              {submitting && <LoadingIcon aria-hidden className="size-4 animate-spin" />}
               {submitting ? t("cancelFlow.cancelling") : failed ? t("cancelFlow.retry") : t("transferCancel")}
             </Button>
           )}

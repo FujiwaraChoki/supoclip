@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { BadgePercent, X } from "lucide-react";
+import { BadgePercentIcon, CloseIcon } from "@/components/icons";
 import { useLocale, useTranslations } from "next-intl";
 
 import { intlLocale } from "@/i18n/config";
@@ -73,7 +73,7 @@ export function SalePill() {
       data-testid="sale-pill"
       className="flex items-center gap-2 rounded-full border px-2.5 py-2 text-sm font-medium transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
-      <BadgePercent className="size-4 shrink-0 text-brand" aria-hidden />
+      <BadgePercentIcon className="size-4 shrink-0 text-brand" aria-hidden />
       <span>{t("sale.pill", { percent: sale.percentOff, date: lastDay })}</span>
     </a>
   );
@@ -148,7 +148,7 @@ export function SaleNote() {
         className="self-start rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
         aria-label={t("sale.dismiss")}
       >
-        <X className="size-4" />
+        <CloseIcon className="size-4" />
       </button>
     </div>
   );

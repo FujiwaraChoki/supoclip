@@ -2,15 +2,8 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import {
-  AlertCircle,
-  Check,
-  Cloud,
-  Download,
-  Loader2,
-  Monitor,
-  Save,
-  X,
-} from "lucide-react";
+  AlertIcon, CheckIcon, CloseIcon, CloudIcon, DownloadIcon, LoadingIcon, MonitorIcon, SaveIcon,
+} from "@/components/icons";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -351,14 +344,14 @@ export const ExportPanel = memo(function ExportPanel({
   const modes = [
     {
       id: "server",
-      Icon: Cloud,
+      Icon: CloudIcon,
       title: t("export.background"),
       detail: t("export.backgroundDetail"),
       disabled: busy,
     },
     {
       id: "browser",
-      Icon: Monitor,
+      Icon: MonitorIcon,
       title: t("export.onDevice"),
       detail: refusal
         ? refusalText(refusal)
@@ -466,7 +459,7 @@ export const ExportPanel = memo(function ExportPanel({
             ))}
           </ToggleGroup>
         </div>
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-3 rounded-lg border bg-muted/40 p-4 text-sm">
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-3 rounded-xl bg-muted p-4 text-sm">
           {summary.map(([label, value]) => (
             <div key={label}>
               <dt className="text-xs text-muted-foreground">{label}</dt>
@@ -483,8 +476,8 @@ export const ExportPanel = memo(function ExportPanel({
                 disabled={disabled}
                 aria-pressed={mode === id}
                 className={cn(
-                  "rounded-lg border p-3 text-left transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50",
-                  mode === id && "border-primary ring-1 ring-primary",
+                  "rounded-xl p-3 text-left transition-colors outline-none hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50",
+                  mode === id && "bg-accent hover:bg-accent",
                 )}
                 onClick={() => setMode(id)}
               >
@@ -502,7 +495,7 @@ export const ExportPanel = memo(function ExportPanel({
             </p>
           )}
           {mode === "server" && (
-            <div className="flex items-start gap-2.5 rounded-lg border bg-muted/30 p-3 text-sm">
+            <div className="flex items-start gap-2.5 rounded-xl bg-muted p-3 text-sm">
               <Checkbox
                 id="export-apply-to-clip"
                 checked={applyToClip}
@@ -523,15 +516,15 @@ export const ExportPanel = memo(function ExportPanel({
         </div>
         {error && (
           <Alert variant="destructive">
-            <AlertCircle />
+            <AlertIcon />
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         )}
         {busy ? (
-          <div className="space-y-2 rounded-lg border p-3">
+          <div className="space-y-2 rounded-xl bg-muted p-3">
             <div className="flex items-center justify-between text-sm">
               <span className="flex items-center gap-2">
-                <Loader2 className="size-4 animate-spin" />
+                <LoadingIcon className="size-4 animate-spin" />
                 {progress !== null
                   ? t("export.exporting", { progress })
                   : message || t("export.savingDraft")}
@@ -560,15 +553,15 @@ export const ExportPanel = memo(function ExportPanel({
               onClick={() => void start(false)}
               className="sm:flex-1"
             >
-              <Download />
+              <DownloadIcon />
               {t("export.exportClip")}
             </Button>
           </div>
         )}
         {jobs.length > 0 && (
-          <div className="space-y-2 border-t pt-4">
+          <div className="space-y-2 pt-2">
             <h3 className="text-sm font-semibold">{t("export.queue")}</h3>
-            <ul className="divide-y rounded-lg border">
+            <ul className="rounded-xl bg-muted">
               {jobs.map((job) => (
                 <li
                   key={`${job.endpoint}/${job.id}`}
@@ -617,7 +610,7 @@ export const ExportPanel = memo(function ExportPanel({
                     <div className="flex shrink-0 items-center gap-1.5">
                       {job.applied ? (
                         <Badge variant="secondary" className="gap-1">
-                          <Check className="size-3" />
+                          <CheckIcon className="size-3" />
                           {t("export.savedToClip")}
                         </Badge>
                       ) : (
@@ -628,9 +621,9 @@ export const ExportPanel = memo(function ExportPanel({
                           onClick={() => void applyJob(job)}
                         >
                           {applyingJobId === job.id ? (
-                            <Loader2 className="animate-spin" />
+                            <LoadingIcon className="animate-spin" />
                           ) : (
-                            <Save />
+                            <SaveIcon />
                           )}
                           {applyingJobId === job.id
                             ? t("export.savingToClip")
@@ -643,7 +636,7 @@ export const ExportPanel = memo(function ExportPanel({
                           download
                           onClick={() => { if (userId) void trackClipExport({ userId, surface: "editor_queue", format: "queued_render" }); }}
                         >
-                          <Download />
+                          <DownloadIcon />
                           {t("export.download")}
                         </a>
                       </Button>
@@ -669,7 +662,7 @@ export const ExportPanel = memo(function ExportPanel({
                           }
                         }}
                       >
-                        <X />
+                        <CloseIcon />
                       </Button>
                     )
                   )}

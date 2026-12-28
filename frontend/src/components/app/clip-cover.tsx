@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useEffect, useRef, useState } from "react";
-import { Film } from "lucide-react";
+import { LibraryIcon } from "@/components/icons";
 import { cn } from "@/lib/utils";
 
 const HOVER_PREVIEW_DELAY_MS = 120;
@@ -90,7 +90,7 @@ export const ClipCover = memo(function ClipCover({ src, poster, className, child
         />
       ) : (
         <div className="absolute inset-0 flex items-center justify-center bg-[radial-gradient(circle_at_30%_20%,oklch(0.35_0.02_50),oklch(0.18_0.005_50))]">
-          <Film className="size-6 text-white/30" aria-hidden />
+          <LibraryIcon large className="size-6 text-white/30" aria-hidden />
         </div>
       )}
       {previewing && canVideo && (
@@ -145,7 +145,7 @@ export function ScoreRing({ score, size = 36, className }: { score: number; size
           strokeLinecap="round"
           strokeDasharray={circumference}
           strokeDashoffset={circumference * (1 - clamped / 100)}
-          className={cn("transition-[stroke-dashoffset] duration-700", clamped >= 80 ? "stroke-brand" : clamped >= 60 ? "stroke-amber-400" : "stroke-current")}
+          className={cn("transition-[stroke-dashoffset] duration-700 [body:has([data-app-shell])_&]:stroke-current", clamped >= 80 ? "stroke-brand" : clamped >= 60 ? "stroke-amber-400" : "stroke-current")}
         />
       </svg>
       <span className="absolute text-[11px] font-semibold tabular-nums">{clamped}</span>

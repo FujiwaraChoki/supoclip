@@ -1,6 +1,6 @@
 "use client";
 
-import { Moon, Sun } from "lucide-react";
+import { MoonIcon, SunIcon } from "@/components/icons";
 import { useTranslations } from "next-intl";
 import { useTheme } from "next-themes";
 
@@ -25,8 +25,8 @@ export function ThemeToggle({ className, tooltipSide = "top" }: { className?: st
           aria-label={label}
           className={cn("rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground", className)}
         >
-          <Sun className="size-4 dark:hidden" />
-          <Moon className="hidden size-4 dark:block" />
+          <SunIcon className="size-4 dark:hidden" />
+          <MoonIcon className="hidden size-4 dark:block" />
         </button>
       </TooltipTrigger>
       <TooltipContent side={tooltipSide}>{label}</TooltipContent>

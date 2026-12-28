@@ -40,14 +40,14 @@ test("full-frame framing can be selected and submitted on mobile", async ({ page
   });
   await page.goto("/");
   await page.getByRole("button", { name: /^Settings:/ }).click();
-  await page.getByRole("tab", { name: /Framing/ }).click();
+  await page.getByRole("dialog", { name: "Settings", exact: true }).getByRole("button", { name: /^Framing/ }).click();
   const option = page.getByRole("radio", { name: /Full frame 9:16/ });
   await option.click();
   await expect(option).toHaveAttribute("aria-checked", "true");
   await page.screenshot({ path: "test-results/full-frame-framing-mobile.png" });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.keyboard.press("Escape");
-  await page.getByPlaceholder("Paste a YouTube, Twitch, or Kick VOD/clip link").fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+  await page.getByPlaceholder("Paste a link").fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
   await page.getByRole("button", { name: "Generate clips", exact: true }).click();
   await expect(page).toHaveURL(/\/tasks\/one$/);
   expect(submitted?.output_format).toBe("vertical_fit");
@@ -205,7 +205,8 @@ for (const path of ["/", "/tasks/one"]) {
     await page.goto(path);
     if (path === "/") {
       await page.getByRole("button", { name: /^Settings:/ }).click();
-      await page.getByRole("tab", { name: /Captions/ }).click();
+      await page.getByRole("dialog", { name: "Settings", exact: true }).getByRole("button", { name: /^Captions/ }).click();
+      await page.getByRole("button", { name: "Customize", exact: true }).click();
     } else {
       await page.getByRole("button", { name: "More actions", exact: true }).click();
       await page.getByRole("menuitem", { name: "Restyle", exact: true }).click();
@@ -288,6 +289,7 @@ for (const width of [390, 1280]) {
     const picker = page.getByRole("button", { name: /^Settings:/ });
     await expect(picker).toContainText("Medium (30–60s)");
     await picker.click();
+    await page.getByRole("dialog", { name: "Settings", exact: true }).getByRole("button", { name: /^Clip length/ }).click();
     await page.getByRole("radio", { name: "Long (1–2 min)", exact: true }).click();
     await expect(page.getByRole("radio", { name: "Long (1–2 min)", exact: true })).toHaveAttribute("aria-checked", "true");
     await expect.poll(() => preference).toBe("long");
@@ -296,7 +298,7 @@ for (const width of [390, 1280]) {
     await page.keyboard.press("Escape");
     await page.reload();
     await expect(picker).toContainText("Long (1–2 min)");
-    await page.getByPlaceholder("Paste a YouTube, Twitch, or Kick VOD/clip link").fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+    await page.getByPlaceholder("Paste a link").fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
     await page.getByRole("button", { name: "Generate clips", exact: true }).click();
     await expect(page).toHaveURL(/\/tasks\/one$/);
     expect(submitted?.clip_length).toBe("long");
@@ -314,7 +316,7 @@ for (const clipLength of ["auto", "long"]) {
     await page.route("**/api/broll/status", route => route.fulfill({ json: { configured: true, provider: "pexels" } }));
     await page.goto("/");
     await page.getByRole("button", { name: /^Settings:/ }).click();
-    await page.getByRole("tab", { name: /B-roll/ }).click();
+    await page.getByRole("dialog", { name: "Settings", exact: true }).getByRole("button", { name: /^B-roll/ }).click();
     await page.getByRole("switch", { name: "B-roll" }).click();
     await page.keyboard.press("Escape");
     const submit = page.getByRole("button", { name: "Generate clips", exact: true });
@@ -329,8 +331,9 @@ for (const clipLength of ["auto", "long"]) {
         expect(buttonBox).not.toBeNull();
         expect(uploadBox).not.toBeNull();
         const settingsBox = await page.getByRole("button", { name: /^Settings:/ }).boundingBox();
-        expect(Math.abs(buttonBox!.y - uploadBox!.y)).toBeLessThanOrEqual(4);
-        expect(Math.abs(settingsBox!.y - uploadBox!.y)).toBeLessThanOrEqual(4);
+        expect(Math.abs(buttonBox!.y - settingsBox!.y)).toBeLessThanOrEqual(4);
+        // Upload sits beside the link, above the send button.
+        expect(uploadBox!.y + uploadBox!.height).toBeLessThanOrEqual(buttonBox!.y);
         expect(buttonBox!.x).toBeGreaterThan(settingsBox!.x + settingsBox!.width);
         await expect(submit).toBeVisible();
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -356,14 +359,14 @@ test("captions turn off from the caption style menu and the composer stays on on
   });
   await page.goto("/");
   await page.getByRole("button", { name: /^Settings:/ }).click();
-  await page.getByRole("tab", { name: /Captions/ }).click();
+  await page.getByRole("dialog", { name: "Settings", exact: true }).getByRole("button", { name: /^Captions/ }).click();
   await page.getByRole("switch", { name: "Captions", exact: true }).click();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: /^Settings:/ })).toContainText("No captions");
   await page.getByLabel("YouTube, Twitch, or Kick URL", { exact: true }).fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
   const submit = page.getByRole("button", { name: "Generate clips", exact: true });
-  const uploadBox = await page.getByRole("button", { name: "Upload a video file", exact: true }).boundingBox();
-  expect(Math.abs((await submit.boundingBox())!.y - uploadBox!.y)).toBeLessThanOrEqual(4);
+  const settingsBox = await page.getByRole("button", { name: /^Settings:/ }).boundingBox();
+  expect(Math.abs((await submit.boundingBox())!.y - settingsBox!.y)).toBeLessThanOrEqual(4);
   await submit.click();
   await expect(page).toHaveURL(/\/tasks\/one$/);
   expect(submitted?.add_subtitles).toBe(false);
@@ -394,19 +397,19 @@ for (const width of [390, 1280]) {
     const picker = page.getByRole("radiogroup", { name: "What do you want to make?" });
     await expect(picker).toBeVisible();
     await page.getByRole("button", { name: /^Settings:/ }).click();
-    await page.getByRole("tab", { name: /B-roll/ }).click();
+    await page.getByRole("dialog", { name: "Settings", exact: true }).getByRole("button", { name: /^B-roll/ }).click();
     await page.getByRole("switch", { name: "B-roll" }).click();
     await page.keyboard.press("Escape");
     await page.getByLabel("YouTube, Twitch, or Kick URL", { exact: true }).fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
     const submitBox = await page.getByRole("button", { name: "Generate clips", exact: true }).boundingBox();
-    const uploadBox = await page.getByRole("button", { name: "Upload a video file", exact: true }).boundingBox();
+    const settingsBox = await page.getByRole("button", { name: /^Settings:/ }).boundingBox();
     // Highlights keeps the one-row desktop composer with the instructions chip added.
-    if (width >= 1280) expect(Math.abs(submitBox!.y - uploadBox!.y)).toBeLessThanOrEqual(4);
+    if (width >= 1280) expect(Math.abs(submitBox!.y - settingsBox!.y)).toBeLessThanOrEqual(4);
     await page.getByRole("radio", { name: /Series/ }).click();
     await page.getByRole("button", { name: /^Settings:/ }).click();
-    await page.getByRole("tab", { name: /Number of parts/ }).click();
+    await page.getByRole("dialog", { name: "Settings", exact: true }).getByRole("button", { name: /^Number of parts/ }).click();
     await page.getByRole("radio", { name: "4 parts", exact: true }).click();
-    await page.getByRole("tab", { name: /Part length/ }).click();
+    await page.getByRole("dialog", { name: "Settings", exact: true }).getByRole("button", { name: /^Part length/ }).click();
     await page.getByRole("radio", { name: "Short (30–60s)", exact: true }).click();
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Instructions", exact: true }).click();

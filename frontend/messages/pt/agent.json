@@ -230,7 +230,7 @@
   },
   "settings": {
     "title": "Chat",
-    "description": "O que seu agente lembra entre conversas. Peça para ele lembrar ou esquecer algo, ou remova uma anotação aqui.",
+    "description": "O que seu agente lembra entre conversas.",
     "memoryEmpty": "Nada ainda.",
     "forget": "Esquecer",
     "forgetFailed": "Não foi possível remover essa anotação."

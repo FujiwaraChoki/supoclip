@@ -3,18 +3,16 @@
 import { memo } from "react";
 import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
-import { AlertTriangle, Check, Loader2 } from "lucide-react";
-import { ClipCover, ScoreRing } from "@/components/app/clip-cover";
+import { CheckIcon, LoadingIcon, WarningIcon } from "@/components/icons";
+import { ClipCover } from "@/components/app/clip-cover";
 import { StatusBadge, ACTIVE_TASK_STATUSES } from "@/components/app/status-badge";
-import { VIDEO_SOURCE_LABELS, VideoSourceIcon, videoSourceKind } from "@/components/video-source-icon";
+import { VIDEO_SOURCE_LABELS, videoSourceKind } from "@/components/video-source-icon";
 import { coverClipUrl, coverThumbnailUrl, timeAgoLabel, type GenerationSummary } from "@/lib/generations";
 import { cn } from "@/lib/utils";
 import { SCORED, taskWorkflow } from "@/lib/workflows";
 
-export const GenerationCard = memo(function GenerationCard({ generation, selected, onToggle, onToggleId, selectionDisabled, showStatus, className }: {
+export const GenerationCard = memo(function GenerationCard({ generation, selected, onToggle, onToggleId, selectionDisabled, className }: {
   generation: GenerationSummary;
-  /** Always show the status badge (management views); otherwise only non-completed states. */
-  showStatus?: boolean;
   selected?: boolean;
   onToggle?: () => void;
   /** Stable id-based toggle callback so memoized grids avoid re-rendering every card on selection change. */
@@ -38,46 +36,46 @@ export const GenerationCard = memo(function GenerationCard({ generation, selecte
     : t(`card.workflow.${workflow}`, { count: generation.part_count ?? generation.clips_count });
 
   return (
-    <div className={cn("group relative [content-visibility:auto] [contain-intrinsic-size:auto_240px_320px]", className)}>
-      <Link href={`/tasks/${generation.id}`} className="block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
+    <div className={cn("group relative rounded-2xl [content-visibility:auto] [contain-intrinsic-size:auto_240px_320px]", className)}>
+      <Link href={`/tasks/${generation.id}`} className="block rounded-2xl focus-visible:-outline-offset-2 focus-visible:[&_h3]:underline">
         <ClipCover
           src={coverClipUrl(generation)}
           poster={coverThumbnailUrl(generation)}
           className={cn(
-            "aspect-[3/4] rounded-xl ring-1 ring-black/5 transition-all duration-200 group-hover:shadow-lg group-hover:ring-black/10",
-            selected && "ring-2 ring-foreground",
+            "aspect-[3/4] rounded-xl ring-1 ring-black/10 dark:ring-white/10",
+            selected && "after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:ring-[3px] after:ring-inset after:ring-foreground",
           )}
         >
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-black/0 to-black/20" />
           {active && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-stone-950/60 text-white">
-              <Loader2 className="size-5 animate-spin" aria-hidden />
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/60 text-white">
+              <LoadingIcon className="size-5 animate-spin" aria-hidden />
               <span className="text-xs font-medium">{generation.status === "queued" ? t("card.queued") : workflow === "highlights" ? t("card.finding") : t(`card.findingByWorkflow.${workflow}`)}</span>
               <div className="progress-sheen relative mt-1 h-0.5 w-24 overflow-hidden rounded-full bg-white/20" />
             </div>
           )}
           {failed && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-stone-950/70 text-white">
-              <AlertTriangle className="size-5 text-amber-300" aria-hidden />
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/70 text-white">
+              <WarningIcon className="size-5 text-white" aria-hidden />
               <span className="text-xs font-medium">{t("card.needsAttention")}</span>
             </div>
           )}
           {SCORED.has(workflow) && generation.top_virality_score ? (
-            <div className="absolute right-2 top-2 rounded-full bg-black/55 text-white backdrop-blur">
-              <ScoreRing score={generation.top_virality_score} size={34} />
-            </div>
+            <span className="absolute right-2.5 top-2.5 rounded-md bg-black/55 px-2 py-0.5 text-xs font-semibold tabular-nums text-white backdrop-blur-sm">
+              {Math.round(generation.top_virality_score)}
+            </span>
           ) : null}
-          <div className="absolute inset-x-3 bottom-2.5 flex items-center justify-between text-[11px] font-medium text-white/90">
-            <span className="flex items-center gap-1.5"><VideoSourceIcon source={source} className="size-3.5" aria-hidden labelled />{source === "upload" ? t("card.upload") : VIDEO_SOURCE_LABELS[source]}</span>
-            {generation.clips_count > 0 && <span className="tabular-nums">{outputs}</span>}
-          </div>
         </ClipCover>
-        <div className="mt-2.5 space-y-1 px-0.5">
-          <h3 className="line-clamp-2 text-sm font-semibold leading-snug">{generation.source_title ?? ""}</h3>
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <span>{timeAgoLabel(generation.created_at, locale)}</span>
-            {(showStatus || generation.status !== "completed") && <StatusBadge status={generation.status} />}
-          </div>
+        <div className="mt-3 space-y-1.5 px-0.5">
+          <h3 className="line-clamp-2 break-words text-[15px] font-semibold leading-5 tracking-[-0.02em] underline-offset-2 group-hover:underline">{generation.source_title ?? ""}</h3>
+          <p className="text-xs tabular-nums text-muted-foreground">
+            {[
+              generation.clips_count > 0 ? outputs : null,
+              source === "upload" ? t("card.upload") : VIDEO_SOURCE_LABELS[source],
+              timeAgoLabel(generation.created_at, locale),
+            ].filter(Boolean).join(" · ")}
+          </p>
+          {/* Working and failed generations say so on the cover; finished ones need no label. */}
+          {generation.status !== "completed" && !active && !failed && <StatusBadge status={generation.status} />}
         </div>
       </Link>
       {selectable && (
@@ -99,10 +97,10 @@ export const GenerationCard = memo(function GenerationCard({ generation, selecte
             aria-hidden
             className={cn(
               "flex size-6 items-center justify-center rounded-[7px] border-2 border-white shadow-[0_1px_3px_rgba(0,0,0,0.45)]",
-              selected ? "bg-white text-stone-950" : "bg-black",
+              selected ? "bg-white text-black" : "bg-black/50 hover:bg-black/80",
             )}
           >
-            <Check className={cn("size-3.5", selected ? "opacity-100" : "opacity-0")} strokeWidth={3} />
+            <CheckIcon className={cn("size-3.5", selected ? "opacity-100" : "opacity-0")} />
           </span>
         </button>
       )}

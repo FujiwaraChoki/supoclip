@@ -3,7 +3,7 @@
 import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { Check } from "lucide-react";
+import { CheckIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import type { DistortionWaveProps } from "distortion-waves";
 
@@ -60,9 +60,9 @@ export function UpgradeThankYou({ active, planName, minutes, resolution, onClose
       onFinish={(shown) => { if (!shown) onClose(); }}
       className="rounded-xl bg-background"
       revealedContent={
-        <div role="status" className="flex h-full flex-wrap items-center gap-x-4 gap-y-3 rounded-xl bg-muted/50 p-4">
+        <div role="status" className="flex h-full flex-wrap items-center gap-x-4 gap-y-3 rounded-xl bg-card shadow-surface p-4">
           <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-brand text-brand-foreground">
-            <Check className="size-5" strokeWidth={3} />
+            <CheckIcon className="size-5" />
           </span>
           <div className="min-w-0 flex-1">
             <p className="font-semibold">{t("title")}</p>

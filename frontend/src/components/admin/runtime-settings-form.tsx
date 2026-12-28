@@ -3,7 +3,7 @@
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { Save, Trash2 } from "lucide-react";
+import { SaveIcon, TrashIcon } from "@/components/icons";
 
 import { Badge } from "@/components/ui/badge";
 
@@ -185,7 +185,7 @@ export function RuntimeSettingsForm({ settings }: RuntimeSettingsFormProps) {
                 }
                 className="h-4 w-4 rounded border-border accent-foreground"
               />
-              <Trash2 className="h-4 w-4" aria-hidden="true" />
+              <TrashIcon className="h-4 w-4" aria-hidden="true" />
               {t("runtime.clearSaved")}
             </label>
           </div>
@@ -202,7 +202,7 @@ export function RuntimeSettingsForm({ settings }: RuntimeSettingsFormProps) {
           disabled={!hasChanges || isPending || isSaving}
           className="inline-flex h-9 items-center gap-2 rounded-lg bg-foreground px-4 text-sm font-medium text-background transition-colors hover:bg-foreground/90 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          <Save className="h-4 w-4" aria-hidden="true" />
+          <SaveIcon className="h-4 w-4" aria-hidden="true" />
           {isPending || isSaving ? t("runtime.saving") : t("runtime.save")}
         </button>
       </div>

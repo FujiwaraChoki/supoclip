@@ -1,7 +1,6 @@
 {
   "title": "Equipe e espaços de trabalho",
-  "personalIntro": "Crie um espaço compartilhado para reunir horas mensais de vídeo, edições com IA, clipes e canais sociais.",
-  "teamIntro": "Gerencie uso compartilhado, assentos, cobrança e membros da equipe.",
+  "personalIntro": "Compartilhe horas de vídeo, clipes e contas sociais com sua equipe.",
   "backToSettings": "Voltar para Configurações",
   "switchToPersonal": "Voltar para Pessoal",
   "signInRequired": {
@@ -20,14 +19,12 @@
   },
   "yourTeams": {
     "title": "Suas equipes",
-    "description": "Troque para um espaço de equipe para ver o uso compartilhado e gerenciar membros.",
     "open": "Abrir equipe"
   },
   "create": {
     "dialogTitle": "Criar espaço de equipe",
     "dialogDescription": "A partir de ${price}/mês com {seats} assentos e {hours} horas compartilhadas/mês. Cada assento extra adiciona +{extraHours} horas por +${extraPrice}/mês.",
     "cardTitle": "Criar uma nova equipe",
-    "cardDescription": "Compartilhe clipes, modelos, contas sociais e uma cota mensal conjunta com seu time.",
     "planSummary": "Inclui {seats} assentos e {hours} horas de vídeo compartilhado/mês. Adicione assentos quando quiser por +${extraPrice}/assento (+{extraHours} horas cada).",
     "nameLabel": "Nome da equipe",
     "namePlaceholder": "ex. Estúdio de Clipes",
@@ -131,8 +128,7 @@
     "subscribeToInvite": "Inicie o Plano Equipe para convidar colegas."
   },
   "general": {
-    "title": "Geral",
-    "description": "Atualize como esta equipe aparece no seletor e nos e-mails de convite."
+    "title": "Geral"
   },
   "danger": {
     "title": "Zona de perigo",

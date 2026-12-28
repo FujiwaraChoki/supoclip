@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight } from "lucide-react";
+import { ArrowRightIcon } from "@/components/icons";
 import { useLocale, useTranslations } from "next-intl";
 
 import { catalogKey } from "@/i18n/config";
@@ -38,7 +38,7 @@ export function RelatedGuides({ href, heading = "Continue exploring" }: { href: 
             <h3 className="mt-2 font-semibold text-foreground">{t(`links.${catalogKey(link.href)}.title`)}</h3>
             <p className="mt-2 text-sm leading-6 !text-muted-foreground">{t(`links.${catalogKey(link.href)}.description`)}</p>
             <span className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-foreground">
-              {t("related.read")} <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+              {t("related.read")} <ArrowRightIcon className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
             </span>
           </Link>
         ))}

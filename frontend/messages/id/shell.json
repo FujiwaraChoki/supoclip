@@ -11,6 +11,11 @@
     "newGeneration": "Generasi baru",
     "calendar": "Kalender"
   },
+  "groups": {
+    "publish": "Publikasikan",
+    "platform": "Platform",
+    "recent": "Terbaru"
+  },
   "search": {
     "generations": "Cari generasi",
     "label": "Cari",
@@ -86,7 +91,6 @@
   "account": {
     "menu": "Menu akun",
     "minutesLeft": "{count} mnt tersisa",
-    "planMinutesLeft": "{plan} · {count} mnt tersisa",
     "seatPaused": "Kursi dijeda",
     "usage": "Penggunaan",
     "usageThisMonth": "Penggunaan bulan ini",

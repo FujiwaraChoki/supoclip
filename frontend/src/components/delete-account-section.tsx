@@ -3,12 +3,13 @@
 import { useState } from "react";
 import { useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
-import { AlertCircle, Loader2, TriangleAlert } from "lucide-react";
+import { AlertIcon, LoadingIcon } from "@/components/icons";
 import { authClient } from "@/lib/auth-client";
 import { track } from "@/lib/datafast";
 import { resetAnalytics } from "@/lib/posthog";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { PageSection } from "@/components/app/page";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -79,24 +80,10 @@ export function DeleteAccountSection({ email, hasAppStoreSubscription = false }:
   };
 
   return (
-    <section className="rounded-2xl border border-red-200 bg-background dark:border-red-900/60">
-      <div className="flex items-start gap-3 border-b border-red-200 px-5 py-4 dark:border-red-900/60">
-        <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600 dark:bg-red-950/50">
-          <TriangleAlert className="size-4" />
-        </span>
-        <div>
-          <h2 className="text-sm font-semibold">{t("deleteAccount.title")}</h2>
-          <p className="text-xs text-muted-foreground">{t("deleteAccount.description")}</p>
-        </div>
-      </div>
-      <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <p className="text-sm font-medium">{t("deleteAccount.label")}</p>
-          <p className="text-xs text-muted-foreground">{t("deleteAccount.hint")}</p>
-        </div>
+    <PageSection title={t("deleteAccount.label")} description={t("deleteAccount.hint")} action={
         <Dialog open={open} onOpenChange={handleOpenChange}>
           <DialogTrigger asChild>
-            <Button type="button" variant="destructive">{t("deleteAccount.action")}</Button>
+            <Button type="button" variant="outline" className="text-destructive hover:bg-destructive/10 hover:text-destructive">{t("deleteAccount.action")}</Button>
           </DialogTrigger>
           <DialogContent>
             <form onSubmit={handleDelete} className="space-y-4">
@@ -107,7 +94,7 @@ export function DeleteAccountSection({ email, hasAppStoreSubscription = false }:
 
               {hasAppStoreSubscription && (
                 <Alert className="border-amber-200 bg-amber-50 dark:border-amber-900/60 dark:bg-amber-950/40">
-                  <AlertCircle className="h-4 w-4 text-amber-600" />
+                  <AlertIcon className="h-4 w-4 text-amber-600" />
                   <AlertDescription className="text-sm text-amber-800 dark:text-amber-200">
                     {t("deleteAccount.appStore")}
                   </AlertDescription>
@@ -144,7 +131,7 @@ export function DeleteAccountSection({ email, hasAppStoreSubscription = false }:
 
               {error && (
                 <Alert className="border-red-200 bg-red-50 dark:border-red-900/60 dark:bg-red-950/40">
-                  <AlertCircle className="h-4 w-4 text-red-500" />
+                  <AlertIcon className="h-4 w-4 text-red-500" />
                   <AlertDescription className="text-sm text-red-700 dark:text-red-300">{error}</AlertDescription>
                 </Alert>
               )}
@@ -154,13 +141,12 @@ export function DeleteAccountSection({ email, hasAppStoreSubscription = false }:
                   {common("cancel")}
                 </Button>
                 <Button type="submit" variant="destructive" disabled={!confirmed || !password || isDeleting}>
-                  {isDeleting ? <><Loader2 className="size-4 animate-spin" />{t("deleteAccount.deleting")}</> : t("deleteAccount.action")}
+                  {isDeleting ? <><LoadingIcon className="size-4 animate-spin" />{t("deleteAccount.deleting")}</> : t("deleteAccount.action")}
                 </Button>
               </DialogFooter>
             </form>
           </DialogContent>
         </Dialog>
-      </div>
-    </section>
+    } />
   );
 }

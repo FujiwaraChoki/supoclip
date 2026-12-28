@@ -11,6 +11,7 @@ import { toast } from "sonner";
 import { trackEvent } from "@/lib/analytics";
 import { useTaskProgress } from "@/hooks/use-task-progress";
 import { StatusBadge, ACTIVE_TASK_STATUSES } from "@/components/app/status-badge";
+import { PAGE, tabClass } from "@/components/app/page";
 import { getClipUrl, requestAction, EXPORT_PRESETS } from "@/lib/clip-actions";
 import { clipExportFilePath, pollClipExport, triggerFileDownload } from "@/lib/clip-export";
 import { followClipJob } from "@/lib/clip-job";
@@ -51,24 +52,9 @@ import { useBillingSummary } from "@/hooks/use-billing-summary";
 import { UpgradeDialog, upgradeReasonForError, type UpgradeReason } from "@/components/billing/upgrade-prompt";
 import { buildFontOptionsPayload, FONT_TEMPLATE_DEFAULT_VALUE } from "@/lib/font-options";
 import {
-  AlertCircle,
-  ArrowLeft,
-  Check,
-  Clapperboard,
-  Clock,
-  Edit2,
-  ExternalLink,
-  Link2Off,
-  Loader2,
-  MessageSquareText,
-  MoreHorizontal,
-  PauseCircle,
-  RotateCcw,
-  Settings2,
-  Share2,
-  Trash2,
-  X,
-} from "lucide-react";
+  AlertIcon, ArrowLeftIcon, CheckIcon, ClapperIcon, CloseIcon, EditIcon, ExternalIcon, LoadingIcon, MessageIcon,
+  MoreIcon, PausedIcon, RestartIcon, SettingsIcon, ShareIcon, TrashIcon, UnlinkIcon,
+} from "@/components/icons";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import Link from "next/link";
@@ -331,8 +317,8 @@ const TaskClipTile = memo(function TaskClipTile({
           editable={false}
         />
         <div className="pointer-events-none absolute inset-x-0 top-0 flex aspect-[9/16] items-center justify-center rounded-xl bg-background/60 backdrop-blur-[2px]">
-          <span className="flex items-center gap-1.5 rounded-full bg-background/90 px-2.5 py-1 text-xs font-medium shadow-sm">
-            <Loader2 className="size-3.5 animate-spin" />{renderingLabel}
+          <span className="flex items-center gap-1.5 rounded-md bg-background/90 px-2.5 py-1 text-xs font-medium shadow-sm">
+            <LoadingIcon className="size-3.5 animate-spin" />{renderingLabel}
           </span>
         </div>
       </div>
@@ -1106,9 +1092,9 @@ export default function TaskPage() {
   );
 
   return (
-    <main onCanPlayCapture={(event) => measureFirstClip(event.target)} className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-8 md:py-8">
+    <main onCanPlayCapture={(event) => measureFirstClip(event.target)} className={PAGE}>
       <Link href="/list" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-        <ArrowLeft className="size-3.5" />{t("back")}
+        <ArrowLeftIcon className="size-3.5" />{t("back")}
       </Link>
 
       {task && (
@@ -1124,13 +1110,13 @@ export default function TaskPage() {
                   aria-label={t("titleLabel")}
                   autoFocus
                 />
-                <Button type="submit" aria-label={t("saveTitle")} size="icon" disabled={!editedTitle.trim()}><Check className="size-4" /></Button>
-                <Button type="button" size="icon" variant="ghost" aria-label={t("cancelTitle")} onClick={() => { setIsEditing(false); setEditedTitle(task.source_title); }}><X className="size-4" /></Button>
+                <Button type="submit" aria-label={t("saveTitle")} size="icon" disabled={!editedTitle.trim()}><CheckIcon className="size-4" /></Button>
+                <Button type="button" size="icon" variant="ghost" aria-label={t("cancelTitle")} onClick={() => { setIsEditing(false); setEditedTitle(task.source_title); }}><CloseIcon className="size-4" /></Button>
               </form>
             ) : (
               <div className="group flex items-start gap-2">
                 <div className="min-w-0">
-                  <h1 className={cn("min-w-0 break-words font-display text-xl font-bold tracking-tight md:text-2xl", isActive && "title-sheen")}>{task.source_title}</h1>
+                  <h1 className={cn("min-w-0 break-words font-display text-2xl font-[620] tracking-[-0.035em] md:text-[28px] md:leading-tight", isActive && "title-sheen")}>{task.source_title}</h1>
                   {plan?.title && workflow !== "topic" && workflow !== "highlights" && (
                     <p className="mt-0.5 text-sm text-muted-foreground">{plan.title}</p>
                   )}
@@ -1138,26 +1124,26 @@ export default function TaskPage() {
                 {!readOnly && (
                   <Button size="icon-sm" variant="ghost" aria-label={t("editTitle")} className="mt-0.5 shrink-0 text-muted-foreground opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
                     onClick={() => { setIsEditing(true); setEditedTitle(task.source_title); }}>
-                    <Edit2 className="size-4" />
+                    <EditIcon className="size-4" />
                   </Button>
                 )}
               </div>
             )}
             <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-muted-foreground">
-              {!isActive && <StatusBadge status={task.status} />}
+              {!isActive && <StatusBadge status={task.status} className="app:text-sm" />}
               {workflowBadge && (
-                <span className="max-w-full truncate rounded-full border bg-background px-2.5 py-0.5 text-xs font-medium text-foreground">{workflowBadge}</span>
+                <span className="max-w-full truncate text-foreground">{workflowBadge}</span>
               )}
               {sourceVideoUrl ? (
                 <a href={sourceVideoUrl} target="_blank" rel="noopener noreferrer" title={t("originalVideo")} className="flex items-center gap-1.5 hover:text-foreground">
-                  <VideoSourceIcon source={videoSourceKind(task.source_type)} className="size-3.5" aria-hidden labelled />{sourceLabel(videoSourceKind(task.source_type), tLibrary("card.upload"))}<ExternalLink className="size-3" aria-hidden />
+                  <VideoSourceIcon source={videoSourceKind(task.source_type)} className="size-3.5" aria-hidden labelled />{sourceLabel(videoSourceKind(task.source_type), tLibrary("card.upload"))}<ExternalIcon className="size-3" aria-hidden />
                 </a>
               ) : (
                 <span className="flex items-center gap-1.5"><VideoSourceIcon source={videoSourceKind(task.source_type)} className="size-3.5" aria-hidden labelled />{sourceLabel(videoSourceKind(task.source_type), tLibrary("card.upload"))}</span>
               )}
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <span className="flex cursor-default items-center gap-1.5"><Clock className="size-3.5" />{timeAgoLabel(task.created_at, locale)}</span>
+                  <span className="cursor-default">{timeAgoLabel(task.created_at, locale)}</span>
                 </TooltipTrigger>
                 <TooltipContent>
                   {new Date(task.created_at).toLocaleString(intlLocale(locale), { year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" })}
@@ -1186,7 +1172,7 @@ export default function TaskPage() {
               {instructions && (
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <button type="button" className="flex items-center gap-1.5 hover:text-foreground"><MessageSquareText className="size-3.5" />{t("instructionsUsed")}</button>
+                    <button type="button" className="flex items-center gap-1.5 hover:text-foreground"><MessageIcon className="size-3.5" />{t("instructionsUsed")}</button>
                   </TooltipTrigger>
                   <TooltipContent className="max-w-sm whitespace-pre-line text-left">{instructions}</TooltipContent>
                 </Tooltip>
@@ -1215,23 +1201,23 @@ export default function TaskPage() {
             {/* Workflow failures and an unfinished series offer their own next step in the body. */}
             {((task.status === "cancelled" && !seriesIncomplete) || (task.status === "error" && !failureCode)) && (
               <Button size="sm" disabled={pendingAction !== null} onClick={handleResume}>
-                <RotateCcw className="size-4" />{t("retryGeneration")}
+                <RestartIcon className="size-4" />{t("retryGeneration")}
               </Button>
             )}
             {hasClips && (
               <>
                 <Button size="sm" variant="outline" onClick={handleCopyShareLink} disabled={shareState === "copying"} aria-live="polite">
-                  {shareState === "copied" ? <Check className="size-4" /> : <Share2 className="size-4" />}
+                  {shareState === "copied" ? <CheckIcon className="size-4" /> : <ShareIcon className="size-4" />}
                   <span className="max-sm:sr-only">{shareState === "copying" ? t("creatingLink") : shareState === "copied" ? t("linkCopied") : t("copyShare")}</span>
                 </Button>
                 {!lockedPreview && (
                   clipJobActive ? (
                     <Button size="sm" disabled>
-                      <Clapperboard className="size-4" />{t("openEditor")}
+                      <ClapperIcon className="size-4" />{t("openEditor")}
                     </Button>
                   ) : (
                     <Button size="sm" asChild>
-                      <Link href={`/tasks/${task.id}/edit`}><Clapperboard className="size-4" />{t("openEditor")}</Link>
+                      <Link href={`/tasks/${task.id}/edit`}><ClapperIcon className="size-4" />{t("openEditor")}</Link>
                     </Button>
                   )
                 )}
@@ -1240,25 +1226,25 @@ export default function TaskPage() {
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <Button size="icon-sm" variant="ghost" aria-label={t("moreActions")}>
-                  <MoreHorizontal className="size-4" />
+                  <MoreIcon className="size-4" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 {hasClips && (
                   <>
                     <DropdownMenuItem onSelect={() => setSettingsSheetOpen(true)} disabled={clipJobActive}>
-                      <Settings2 />{t("restyle")}
+                      <SettingsIcon />{t("restyle")}
                     </DropdownMenuItem>
                     {task.share_enabled && (
                       <DropdownMenuItem onSelect={() => void handleRevokeShareLink()} disabled={isRevokingShare}>
-                        <Link2Off />{isRevokingShare ? t("disabling") : t("disableShare")}
+                        <UnlinkIcon />{isRevokingShare ? t("disabling") : t("disableShare")}
                       </DropdownMenuItem>
                     )}
                     <DropdownMenuSeparator />
                   </>
                 )}
                 <DropdownMenuItem variant="destructive" onSelect={() => setShowDeleteDialog(true)}>
-                  <Trash2 />{t("deleteGeneration")}
+                  <TrashIcon />{t("deleteGeneration")}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -1274,20 +1260,20 @@ export default function TaskPage() {
         {reconnecting && <p role="status" className="mb-4 text-sm text-muted-foreground">{readOnly ? t("reconnectingOther") : t("reconnectingOwn")}</p>}
         {clipJob && (
           clipJob.error ? (
-            <div role="alert" className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/20 bg-destructive/5 p-4">
+            <div role="alert" className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-destructive/5 p-4">
               <p className="text-sm">{clipJob.error}</p>
               <span className="flex gap-2">
                 <Button size="sm" variant="ghost" onClick={dismissClipJob}>{t("cancel")}</Button>
                 {clipJob.retry && (
                   <Button size="sm" onClick={retryClipJob} disabled={isApplyingSettings || clipJobActive}>
-                    <RotateCcw className="size-4" />{t("fx.retry")}
+                    <RestartIcon className="size-4" />{t("fx.retry")}
                   </Button>
                 )}
               </span>
             </div>
           ) : (
-            <div role="status" className="mb-6 flex items-center gap-3 rounded-lg border bg-muted/40 p-3 text-sm">
-              <Loader2 className="size-4 shrink-0 animate-spin text-muted-foreground" />
+            <div role="status" className="mb-6 flex items-center gap-3 rounded-xl bg-card shadow-surface p-3 text-sm">
+              <LoadingIcon className="size-4 shrink-0 animate-spin text-muted-foreground" />
               <span className="min-w-0 flex-1">{t("fx.rendering")}</span>
               {clipJob.progress > 0 && <span className="tabular-nums text-muted-foreground">{Math.round(clipJob.progress * 100)}%</span>}
             </div>
@@ -1310,9 +1296,9 @@ export default function TaskPage() {
             </ProcessingSlots>
           </div>
         ) : !task ? (
-          <div className="flex min-h-[50vh] items-center justify-center"><Loader2 className="size-5 animate-spin text-muted-foreground" /></div>
+          <div className="flex min-h-[50vh] items-center justify-center"><LoadingIcon className="size-5 animate-spin text-muted-foreground" /></div>
         ) : task.status === "cancelled" && clips.length === 0 ? (
-          <EmptyState icon={<PauseCircle className="size-7" />} title={t("cancelledTitle")} body={t("cancelledBody")} />
+          <EmptyState icon={<PausedIcon className="size-7" />} title={t("cancelledTitle")} body={t("cancelledBody")} />
         ) : failureCode ? (
           <WorkflowFailure
             code={failureCode}
@@ -1328,12 +1314,12 @@ export default function TaskPage() {
             onResume={handleResume}
           />
         ) : task.status === "error" && clips.length === 0 ? (
-          <EmptyState tone="error" icon={<AlertCircle className="size-7" />} title={t("failedTitle")} body={failedBody}>
-            <Button asChild variant="outline"><Link href="/"><ArrowLeft className="size-4" />{t("backHome")}</Link></Button>
+          <EmptyState tone="error" icon={<AlertIcon className="size-7" />} title={t("failedTitle")} body={failedBody}>
+            <Button asChild variant="outline"><Link href="/"><ArrowLeftIcon className="size-4" />{t("backHome")}</Link></Button>
           </EmptyState>
         ) : clips.length === 0 ? (
-          <EmptyState icon={<AlertCircle className="size-7" />} title={t("noClipsTitle")} body={t("noClipsBody")}>
-            <Button asChild><Link href="/"><ArrowLeft className="size-4" />{t("tryAnother")}</Link></Button>
+          <EmptyState icon={<AlertIcon className="size-7" />} title={t("noClipsTitle")} body={t("noClipsBody")}>
+            <Button asChild><Link href="/"><ArrowLeftIcon className="size-4" />{t("tryAnother")}</Link></Button>
           </EmptyState>
         ) : isSeries ? (
           <SeriesView
@@ -1370,7 +1356,7 @@ export default function TaskPage() {
         ) : (
           <>
             {task.status === "error" && (
-              <div role="status" className="mb-6 rounded-lg border border-destructive/20 bg-destructive/5 p-4">
+              <div role="status" className="mb-6 rounded-xl bg-destructive/5 p-4">
                 <p className="font-medium">{t("failedTitle")}</p>
                 <p className="mt-1 text-sm text-muted-foreground">{failedBody}</p>
               </div>
@@ -1385,18 +1371,18 @@ export default function TaskPage() {
             )}
             <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
               {sortable ? (
-                <div className="inline-flex rounded-lg border bg-background p-0.5" role="tablist" aria-label={t("sortLabel")}>
+                <div className="inline-flex gap-0.5" role="tablist" aria-label={t("sortLabel")}>
                   {(["score", "timeline"] as const).map((value) => (
                     <button key={value} type="button" role="tab" aria-selected={sortBy === value} onClick={() => { sortChosen.current = true; setSortBy(value); }}
-                      className={cn("h-7 rounded-md px-3 text-xs font-medium transition-colors", sortBy === value ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground")}>
+                      className={tabClass(sortBy === value)}>
                       {t(`sort.${value}`)}
                     </button>
                   ))}
                 </div>
               ) : <span />}
               <div className="flex items-center gap-2">
-                <DownloadAllButton label={t("downloadAll")} hint={t("downloadAllHint")} busy={isDownloadingAll} onClick={() => void handleDownloadAll()} />
                 {formatSelect}
+                <DownloadAllButton label={t("downloadAll")} hint={t("downloadAllHint")} busy={isDownloadingAll} onClick={() => void handleDownloadAll()} />
               </div>
             </div>
             {lockedPreview && preview && (
@@ -1450,7 +1436,7 @@ export default function TaskPage() {
       <Sheet open={settingsSheetOpen} onOpenChange={setSettingsSheetOpen}>
         <SheetContent side="right" className="overflow-y-auto sm:max-w-md">
           <SheetHeader>
-            <SheetTitle className="flex items-center gap-2"><Settings2 className="size-4" />{t("settingsTitle")}</SheetTitle>
+            <SheetTitle className="flex items-center gap-2"><SettingsIcon className="size-4" />{t("settingsTitle")}</SheetTitle>
             <SheetDescription>{t("settingsBody")}</SheetDescription>
           </SheetHeader>
             <div className="space-y-5 px-4">
@@ -1534,7 +1520,7 @@ export default function TaskPage() {
               </div>
 
               {editsOffered && (
-                <div className="space-y-3 rounded-lg border bg-muted p-3">
+                <div className="space-y-3 rounded-xl bg-card shadow-surface p-3">
                   <div>
                     <label htmlFor="project-intensity" className="text-sm font-medium text-foreground">{t("fx.intensity")}</label>
                     <p className="text-xs text-muted-foreground">{t("fx.intensityHint")}</p>
@@ -1570,7 +1556,7 @@ export default function TaskPage() {
               )}
 
               {brollAvailable && (
-                <div className="rounded-lg border bg-muted p-3 space-y-2">
+                <div className="rounded-xl bg-card shadow-surface p-3 space-y-2">
                   <label className="flex items-start gap-2 text-sm text-foreground/80">
                     <input
                       type="checkbox"
@@ -1586,7 +1572,7 @@ export default function TaskPage() {
                 </div>
               )}
 
-              <div className="rounded-lg border bg-muted p-3 space-y-3">
+              <div className="rounded-xl bg-card shadow-surface p-3 space-y-3">
                 <div>
                   <div className="text-sm font-medium text-foreground">{t("cleanupTitle")}</div>
                   <div className="text-xs text-muted-foreground">{t("cleanupBody")}</div>

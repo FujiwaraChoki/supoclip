@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowRight, ChevronDown, Clapperboard, Loader2, X } from "lucide-react";
+import { ArrowRightIcon, ChevronDownIcon, ClapperIcon, CloseIcon, LoadingIcon } from "@/components/icons";
 
 import { AgentMark } from "@/components/agent/agent-mark";
 import { Spotlight, bringIntoView } from "@/components/feature-tour";
@@ -84,9 +84,9 @@ function MakingCard({ task }: { task: TaskRow | undefined }) {
   const progress = Math.max(4, Math.min(100, task?.progress ?? 0));
   const phase = phaseOf(progress);
   return (
-    <div className="rounded-2xl border bg-card p-3.5 shadow-[0_14px_40px_-28px_rgb(28_25_23/0.5)]">
+    <div className="rounded-2xl bg-card p-3.5 shadow-[0_14px_40px_-28px_rgb(28_25_23/0.5)]">
       <div className="flex items-center gap-2 text-[13px] font-medium">
-        <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
+        <LoadingIcon className="size-3.5 animate-spin text-muted-foreground" />
         <AnimatePresence mode="wait">
           <motion.span key={phase} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} className="shimmer-text">
             {t(`phase.${phase}`)}
@@ -104,7 +104,7 @@ function MakingCard({ task }: { task: TaskRow | undefined }) {
 function VideoCard({ look }: { look: LinkLook }) {
   const t = useTranslations("onboarding.dock.link");
   return (
-    <div className="flex items-center gap-3 rounded-2xl border bg-card p-2 pr-3 shadow-[0_14px_40px_-28px_rgb(28_25_23/0.5)]">
+    <div className="flex items-center gap-3 rounded-2xl bg-card p-2 pr-3 shadow-[0_14px_40px_-28px_rgb(28_25_23/0.5)]">
       <div className="relative aspect-video w-24 shrink-0 overflow-hidden rounded-xl bg-muted">
         {look.thumbnail_url && (
           // eslint-disable-next-line @next/next/no-img-element
@@ -399,7 +399,7 @@ export function PebbleDock({ status, userId, pathname, navigate }: { status: Onb
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.6 }}
             aria-label={t("open")}
-            className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] right-4 z-50 flex size-14 items-center justify-center rounded-full border bg-background shadow-[0_18px_40px_-16px_rgb(28_25_23/0.55)] md:bottom-6 md:right-6"
+            className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] right-4 z-50 flex size-14 items-center justify-center rounded-full bg-background shadow-[0_18px_40px_-16px_rgb(28_25_23/0.55)] md:bottom-6 md:right-6"
           >
             <AgentMark size="sm" mood={stage === "making" || stage === "paid" ? "thinking" : "idle"} />
             {(stage === "ready" || stage === "making") && <span className="absolute right-1 top-1 size-2.5 rounded-full bg-brand ring-2 ring-background" />}
@@ -413,19 +413,19 @@ export function PebbleDock({ status, userId, pathname, navigate }: { status: Onb
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 24, scale: 0.97 }}
             transition={{ type: "spring", stiffness: 300, damping: 30 }}
-            className="fixed inset-x-3 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-50 flex max-h-[min(34rem,62dvh)] flex-col overflow-hidden rounded-3xl border bg-background/95 shadow-[0_30px_80px_-30px_rgb(28_25_23/0.6)] backdrop-blur-xl md:inset-x-auto md:bottom-6 md:right-6 md:w-[24rem] md:max-h-[min(40rem,78dvh)]"
+            className="fixed inset-x-3 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-50 flex max-h-[min(34rem,62dvh)] flex-col overflow-hidden rounded-3xl bg-popover/95 shadow-[0_30px_80px_-30px_rgb(28_25_23/0.6)] backdrop-blur-xl md:inset-x-auto md:bottom-6 md:right-6 md:w-[24rem] md:max-h-[min(40rem,78dvh)]"
           >
-            <header className="flex items-center gap-2.5 border-b px-3.5 py-2.5">
+            <header className="flex items-center gap-2.5 px-3.5 py-2.5">
               <motion.span layoutId="pebble-guide"><AgentMark size="sm" mood={script.mood} /></motion.span>
               <span className="text-sm font-semibold">Agent</span>
               <span className="text-xs text-muted-foreground">{t(`steps.${stage}`)}</span>
               <span className="ml-auto flex items-center gap-0.5">
                 <button type="button" onClick={() => update({ minimized: true })} aria-label={t("minimize")} className="rounded-full p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground">
-                  <ChevronDown className="size-4" />
+                  <ChevronDownIcon className="size-4" />
                 </button>
                 {stage !== "done" && (
                   <button type="button" onClick={() => finish(true)} aria-label={t("skip")} title={t("skip")} className="rounded-full p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground">
-                    <X className="size-4" />
+                    <CloseIcon className="size-4" />
                   </button>
                 )}
               </span>
@@ -435,8 +435,8 @@ export function PebbleDock({ status, userId, pathname, navigate }: { status: Onb
               {chips.length > 0 && <PebbleChoices compact options={chips} onPick={onChip} />}
             </div>
             {stage === "ready" && taskPath && !onTaskPage && (
-              <button type="button" onClick={() => navigate(taskPath)} className="flex items-center justify-center gap-1.5 border-t py-2 text-xs font-medium text-muted-foreground hover:text-foreground">
-                <Clapperboard className="size-3.5" />{t("ready.open")}<ArrowRight className="size-3" />
+              <button type="button" onClick={() => navigate(taskPath)} className="flex items-center justify-center gap-1.5 py-2 text-xs font-medium text-muted-foreground hover:text-foreground">
+                <ClapperIcon className="size-3.5" />{t("ready.open")}<ArrowRightIcon className="size-3" />
               </button>
             )}
           </motion.section>

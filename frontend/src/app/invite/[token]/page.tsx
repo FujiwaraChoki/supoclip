@@ -6,15 +6,8 @@ import Link from "next/link";
 import Image from "next/image";
 import { useTranslations } from "next-intl";
 import {
-  AlertCircle,
-  ArrowRight,
-  CheckCircle2,
-  Clock,
-  Loader2,
-  LogOut,
-  Users,
-  XCircle,
-} from "lucide-react";
+  AlertIcon, ArrowRightIcon, ClockIcon, ErrorIcon, LoadingIcon, LogOutIcon, SuccessIcon, TeamIcon,
+} from "@/components/icons";
 import { toast } from "sonner";
 import { signOut, useSession } from "@/lib/auth-client";
 import { invalidateWorkspaces } from "@/hooks/use-workspace";
@@ -147,7 +140,7 @@ export default function AcceptInvitePage({
         ) : notFound ? (
           <div className="space-y-4">
             <div className="flex size-10 items-center justify-center rounded-xl bg-muted text-muted-foreground">
-              <XCircle className="size-5" />
+              <ErrorIcon className="size-5" />
             </div>
             <h1 className="font-display text-2xl font-bold tracking-tight">
               {t("invite.notFoundTitle")}
@@ -160,7 +153,7 @@ export default function AcceptInvitePage({
         ) : !data ? (
           <div className="space-y-4">
             <div className="flex size-10 items-center justify-center rounded-xl bg-destructive/10 text-destructive">
-              <AlertCircle className="size-5" />
+              <AlertIcon className="size-5" />
             </div>
             <h1 className="font-display text-2xl font-bold tracking-tight">
               {t("invite.errorTitle")}
@@ -175,7 +168,7 @@ export default function AcceptInvitePage({
         ) : data.invitation.status === "accepted" ? (
           <div className="space-y-4">
             <div className="flex size-10 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600">
-              <CheckCircle2 className="size-5" />
+              <SuccessIcon className="size-5" />
             </div>
             <h1 className="font-display text-2xl font-bold tracking-tight">
               {t("invite.acceptedTitle")}
@@ -190,7 +183,7 @@ export default function AcceptInvitePage({
         ) : data.invitation.status === "revoked" ? (
           <div className="space-y-4">
             <div className="flex size-10 items-center justify-center rounded-xl bg-muted text-muted-foreground">
-              <XCircle className="size-5" />
+              <ErrorIcon className="size-5" />
             </div>
             <h1 className="font-display text-2xl font-bold tracking-tight">
               {t("invite.revokedTitle")}
@@ -205,7 +198,7 @@ export default function AcceptInvitePage({
         ) : data.invitation.status === "expired" ? (
           <div className="space-y-4">
             <div className="flex size-10 items-center justify-center rounded-xl bg-amber-500/10 text-amber-600">
-              <Clock className="size-5" />
+              <ClockIcon className="size-5" />
             </div>
             <h1 className="font-display text-2xl font-bold tracking-tight">
               {t("invite.expiredTitle")}
@@ -220,7 +213,7 @@ export default function AcceptInvitePage({
         ) : (
           <div className="space-y-5">
             <div className="flex size-11 items-center justify-center rounded-xl bg-brand/15 text-brand">
-              <Users className="size-5" />
+              <TeamIcon className="size-5" />
             </div>
             <div>
               <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
@@ -252,7 +245,7 @@ export default function AcceptInvitePage({
 
             {errorMessage && (
               <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300">
-                <AlertCircle className="mt-0.5 size-4 shrink-0" />
+                <AlertIcon className="mt-0.5 size-4 shrink-0" />
                 <span>{errorMessage}</span>
               </div>
             )}
@@ -265,7 +258,7 @@ export default function AcceptInvitePage({
                 <Button asChild size="lg" className="w-full">
                   <Link href={`/sign-up?next=${encodeURIComponent(invitePath)}${emailQuery}`}>
                     {t("invite.createAccount")}
-                    <ArrowRight className="size-4" />
+                    <ArrowRightIcon className="size-4" />
                   </Link>
                 </Button>
                 <Button asChild variant="outline" size="lg" className="w-full">
@@ -290,9 +283,9 @@ export default function AcceptInvitePage({
                   className="w-full"
                 >
                   {signingOut ? (
-                    <Loader2 className="size-4 animate-spin" />
+                    <LoadingIcon className="size-4 animate-spin" />
                   ) : (
-                    <LogOut className="size-4" />
+                    <LogOutIcon className="size-4" />
                   )}
                   {t("invite.switchAccount")}
                 </Button>
@@ -305,7 +298,7 @@ export default function AcceptInvitePage({
                 disabled={accepting}
                 className="w-full"
               >
-                {accepting && <Loader2 className="size-4 animate-spin" />}
+                {accepting && <LoadingIcon className="size-4 animate-spin" />}
                 {accepting
                   ? t("invite.joining")
                   : t("invite.joinButton", { team: data.invitation.teamName })}

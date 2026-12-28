@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { motion } from "motion/react";
-import { Gamepad2, Mic, MonitorPlay, Presentation, Sparkles, Wand2, type LucideIcon } from "lucide-react";
+import { GameIcon, type Icon, MagicIcon, MicIcon, ScreenIcon, SlidesIcon, SparklesIcon } from "@/components/icons";
 
 import { AgentMark } from "@/components/agent/agent-mark";
 import { AppShell } from "@/components/app/app-shell";
@@ -13,7 +13,7 @@ import { trackEvent } from "@/lib/analytics";
 import { useSession } from "@/lib/auth-client";
 import { MAKES, saveMakes, type Makes, type OnboardingStatus } from "@/lib/onboarding";
 
-const MAKES_ICONS: Record<Makes, LucideIcon> = { podcasts: Mic, streams: Gamepad2, youtube: MonitorPlay, talks: Presentation, other: Sparkles };
+const MAKES_ICONS: Record<Makes, Icon> = { podcasts: MicIcon, streams: GameIcon, youtube: ScreenIcon, talks: SlidesIcon, other: SparklesIcon };
 type Beat = "makes" | "after" | "none";
 
 /**
@@ -101,7 +101,7 @@ export function PebbleIntro({ status, onStart, onSkip }: { status: OnboardingSta
             )}
             {beat === "after" && (
               <PebbleChoices
-                options={[{ id: "start", label: t(free ? "startFree" : "start"), icon: <Wand2 className="size-4" />, primary: true }]}
+                options={[{ id: "start", label: t(free ? "startFree" : "start"), icon: <MagicIcon className="size-4" />, primary: true }]}
                 onPick={() => void after()}
               />
             )}

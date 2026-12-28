@@ -230,7 +230,7 @@
   },
   "settings": {
     "title": "Chat",
-    "description": "What your agent remembers between chats. Ask it to remember or forget something, or remove a note here.",
+    "description": "What your agent remembers between chats.",
     "memoryEmpty": "Nothing yet.",
     "forget": "Forget",
     "forgetFailed": "Couldn't remove that note."

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useTranslations } from "next-intl";
-import { ExternalLink } from "lucide-react";
+import { ExternalIcon } from "@/components/icons";
 
 import { RESUME_RETURN_PATH, savePendingGeneration } from "@/lib/pending-generation";
 import { HOSTED_APP_URL } from "@/lib/site";
@@ -32,7 +32,7 @@ export function LinkField({ authEnabled, className }: { authEnabled: boolean; cl
   if (!authEnabled) {
     return (
       <a href={HOSTED_APP_URL} target="_blank" rel="noopener noreferrer" className={cn("inline-flex h-14 items-center gap-2 rounded-full px-7 font-semibold", CTA)}>
-        {t("ctaHosted")}<ExternalLink className="size-4" />
+        {t("ctaHosted")}<ExternalIcon className="size-4" />
       </a>
     );
   }

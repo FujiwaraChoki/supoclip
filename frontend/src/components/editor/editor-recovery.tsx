@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { AlertTriangle, HardDrive, Loader2, RefreshCw } from "lucide-react";
+import { DriveIcon, LoadingIcon, RefreshIcon, WarningIcon } from "@/components/icons";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -54,7 +54,7 @@ export function SourceIncompleteAlert({
   const locale = useLocale();
   return (
     <Alert className="border-0 bg-amber-500/10 py-2" data-testid="source-incomplete">
-      <AlertTriangle />
+      <WarningIcon />
       <AlertDescription className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <span className="mr-auto">
           {t("recovery.sourceIncomplete", {
@@ -63,7 +63,7 @@ export function SourceIncompleteAlert({
           })}
         </span>
         <Button size="sm" variant="outline" onClick={onRebuild}>
-          <RefreshCw />
+          <RefreshIcon />
           {t("recovery.rebuild")}
         </Button>
       </AlertDescription>
@@ -91,7 +91,7 @@ export function RebuildDialog({
           <DialogDescription>{t("recovery.rebuildDescription")}</DialogDescription>
         </DialogHeader>
         <Alert className="border-amber-500/30 bg-amber-500/5">
-          <AlertTriangle />
+          <WarningIcon />
           <AlertDescription>{t("recovery.rebuildWarning")}</AlertDescription>
         </Alert>
         <DialogFooter>
@@ -113,7 +113,7 @@ export function RebuildDialog({
               }
             }}
           >
-            {busy ? <Loader2 className="animate-spin" /> : <RefreshCw />}
+            {busy ? <LoadingIcon className="animate-spin" /> : <RefreshIcon />}
             {t("recovery.rebuildConfirm")}
           </Button>
         </DialogFooter>
@@ -154,9 +154,9 @@ export function BrowserBackupsDialog({
           <DialogDescription>{t("recovery.backupsDescription")}</DialogDescription>
         </DialogHeader>
         {shown && (
-          <div className="space-y-1 rounded-lg border bg-muted/40 p-3 text-sm" data-testid="browser-backups-summary">
+          <div className="space-y-1 rounded-lg bg-muted p-3 text-sm" data-testid="browser-backups-summary">
             <p className="flex items-center gap-2 font-medium">
-              <HardDrive className="size-4 text-muted-foreground" />
+              <DriveIcon className="size-4 text-muted-foreground" />
               {t("recovery.backupsSummary", {
                 entries: shown.entries,
                 size: formatStorageSize(shown.bytes, locale),

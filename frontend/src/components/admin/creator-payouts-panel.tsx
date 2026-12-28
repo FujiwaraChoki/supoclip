@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
-import { Loader2 } from "lucide-react";
+import { LoadingIcon } from "@/components/icons";
 
 import {
   AlertDialog,
@@ -89,7 +89,7 @@ export function CreatorPayoutsPanel() {
           <p className="text-xs text-muted-foreground">{t("description", { minimum: money(minimum || 2500, "usd") })}</p>
         </div>
         <Button size="sm" onClick={() => setConfirming(true)} disabled={payable.length === 0 || run.isPending}>
-          {run.isPending && <Loader2 className="size-4 animate-spin" />}
+          {run.isPending && <LoadingIcon className="size-4 animate-spin" />}
           {payable.length === 0 ? t("nothingToPay") : t("pay", { count: payable.length, total: totalLabel })}
         </Button>
       </div>
@@ -153,7 +153,7 @@ export function CreatorPayoutsPanel() {
               }}
               disabled={run.isPending}
             >
-              {run.isPending && <Loader2 className="size-4 animate-spin" />}
+              {run.isPending && <LoadingIcon className="size-4 animate-spin" />}
               {t("confirm")}
             </AlertDialogAction>
           </AlertDialogFooter>

@@ -3,25 +3,10 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "r
 import { QueryClientContext } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import {
-  AlertCircle,
-  ArrowLeft,
-  Check,
-  ChevronDown,
-  CloudOff,
-  Download,
-  Film,
-  HardDrive,
-  History,
-  Keyboard,
-  Layers,
-  Loader2,
-  MoreHorizontal,
-  RefreshCw,
-  Redo2,
-  RotateCcw,
-  Save,
-  Undo2,
-} from "lucide-react";
+  AlertIcon, ArrowLeftIcon, CheckIcon, ChevronDownIcon, CloudOffIcon, DownloadIcon, DriveIcon, HistoryIcon,
+  KeyboardIcon, LayersIcon, LibraryIcon, LoadingIcon, MoreIcon, RedoIcon, RefreshIcon, RestartIcon, SaveIcon,
+  UndoIcon,
+} from "@/components/icons";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -744,7 +729,7 @@ export function EditorWorkspace({
           aria-label={t("editPage.back")}
           onClick={() => void handleBack()}
         >
-          <ArrowLeft />
+          <ArrowLeftIcon />
         </Button>
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <h1 className="min-w-0 truncate text-sm font-semibold">{title}</h1>
@@ -764,7 +749,7 @@ export function EditorWorkspace({
                 <span className="text-muted-foreground tabular-nums">
                   {t("workspace.clipOf", { count: clips.length })}
                 </span>
-                <ChevronDown className="opacity-60" />
+                <ChevronDownIcon className="opacity-60" />
               </Button>
             </PopoverTrigger>
             <PopoverContent align="start" className="w-80 p-0">
@@ -825,7 +810,7 @@ export function EditorWorkspace({
               <div className="space-y-2 border-t p-3">
                 {selected.length >= 2 ? (
                   <Button size="sm" className="w-full" disabled={combining} onClick={() => void combine()}>
-                    {combining ? <Loader2 className="animate-spin" /> : <Layers />}
+                    {combining ? <LoadingIcon className="animate-spin" /> : <LayersIcon />}
                     {combining ? t("workspace.combining") : t("workspace.combine", { count: selected.length })}
                   </Button>
                 ) : null}
@@ -849,11 +834,11 @@ export function EditorWorkspace({
           )}
         >
           {saved ? (
-            <Check className="size-3.5" />
+            <CheckIcon className="size-3.5" />
           ) : saving ? (
-            <Loader2 className="size-3.5 animate-spin" />
+            <LoadingIcon className="size-3.5 animate-spin" />
           ) : editor.error ? (
-            <CloudOff className="size-3.5" />
+            <CloudOffIcon className="size-3.5" />
           ) : null}
           <span className="max-sm:sr-only">
             {editorStatus(t, editor.status)}
@@ -868,7 +853,7 @@ export function EditorWorkspace({
             disabled={!editor.canUndo}
             onClick={editor.undo}
           >
-            <Undo2 />
+            <UndoIcon />
           </ToolButton>
           <ToolButton
             label={t("workspace.redo")}
@@ -876,31 +861,31 @@ export function EditorWorkspace({
             disabled={!editor.canRedo}
             onClick={editor.redo}
           >
-            <Redo2 />
+            <RedoIcon />
           </ToolButton>
           <ToolButton
             label={t("workspace.shortcuts")}
             shortcut="?"
             onClick={() => setHelpOpen(true)}
           >
-            <Keyboard />
+            <KeyboardIcon />
           </ToolButton>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="icon" aria-label={t("workspace.more")}>
-                <MoreHorizontal />
+                <MoreIcon />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-64">
               <DropdownMenuItem disabled={!doc} onSelect={() => setRestoreOpen(true)}>
-                <RotateCcw />
+                <RestartIcon />
                 {t("workspace.restore")}
               </DropdownMenuItem>
               <DropdownMenuItem
                 disabled={asset?.status !== "ready"}
                 onSelect={() => setRebuildOpen(true)}
               >
-                <RefreshCw />
+                <RefreshIcon />
                 {t("recovery.rebuild")}
               </DropdownMenuItem>
               {asset?.draftBackup && (
@@ -911,12 +896,12 @@ export function EditorWorkspace({
                     )
                   }
                 >
-                  <History />
+                  <HistoryIcon />
                   {t("recovery.downloadPrevious")}
                 </DropdownMenuItem>
               )}
               <DropdownMenuItem onSelect={() => setBackupsOpen(true)}>
-                <HardDrive />
+                <DriveIcon />
                 {t("recovery.browserBackups")}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
@@ -935,11 +920,11 @@ export function EditorWorkspace({
                 onClick={() => void saveToClip()}
               >
                 {savingClip ? (
-                  <Loader2 className="animate-spin" />
+                  <LoadingIcon className="animate-spin" />
                 ) : !editor.hasUnappliedEdits ? (
-                  <Check />
+                  <CheckIcon />
                 ) : (
-                  <Save />
+                  <SaveIcon />
                 )}
                 {savingClip
                   ? savingClip.progress > 0
@@ -962,7 +947,7 @@ export function EditorWorkspace({
                 disabled={!doc || Boolean(savingClip)}
                 onClick={() => setExportOpen(true)}
               >
-                <Download />
+                <DownloadIcon />
                 {t("workspace.export")}
               </Button>
             </TooltipTrigger>
@@ -981,7 +966,7 @@ export function EditorWorkspace({
           )}
           {editor.error && (
             <Alert variant="destructive" className="border-0 bg-destructive/5 py-2">
-              <AlertCircle />
+              <AlertIcon />
               <AlertDescription className="flex flex-wrap items-center gap-x-4 gap-y-2">
                 <span className="mr-auto">{editorMessage(t, editor.error)}</span>
                 <span className="flex flex-wrap gap-1">
@@ -1038,11 +1023,11 @@ export function EditorWorkspace({
           )}
           {editor.storageError && (
             <Alert variant="destructive" className="border-0 bg-destructive/5 py-2">
-              <AlertCircle />
+              <AlertIcon />
               <AlertDescription className="flex flex-wrap items-center gap-x-4 gap-y-2">
                 <span className="mr-auto">{t("workspace.storageFull")}</span>
                 <Button size="sm" variant="outline" onClick={() => setBackupsOpen(true)}>
-                  <HardDrive />
+                  <DriveIcon />
                   {t("recovery.manageBackups")}
                 </Button>
               </AlertDescription>
@@ -1100,9 +1085,9 @@ export function EditorWorkspace({
           <Panel className="flex min-h-[420px] flex-1 flex-col items-center justify-center p-8 text-center">
             <div className="mb-5 flex size-14 items-center justify-center rounded-full bg-muted">
               {editor.error ? (
-                <AlertCircle className="size-6 text-destructive" />
+                <AlertIcon className="size-6 text-destructive" />
               ) : (
-                <Film className="size-6 text-muted-foreground" />
+                <LibraryIcon large className="size-6 text-muted-foreground" />
               )}
             </div>
             <h2 className="font-display text-xl font-bold">
@@ -1116,7 +1101,7 @@ export function EditorWorkspace({
                 : t("workspace.preparingDetail")}
             </p>
             {!editor.error && (
-              <Loader2 className="mt-5 size-5 animate-spin text-muted-foreground" />
+              <LoadingIcon className="mt-5 size-5 animate-spin text-muted-foreground" />
             )}
           </Panel>
         )}
@@ -1180,7 +1165,7 @@ export function EditorWorkspace({
               {t("workspace.shortcutsDescription")}
             </DialogDescription>
           </DialogHeader>
-          <dl className="divide-y rounded-lg border">
+          <dl className="rounded-xl bg-muted">
             {SHORTCUTS.map(([keys, label]) => (
               <div
                 key={label}
@@ -1242,7 +1227,7 @@ export function EditorWorkspace({
                 }
               }}
             >
-              {savingClip ? <Loader2 className="animate-spin" /> : <Save />}
+              {savingClip ? <LoadingIcon className="animate-spin" /> : <SaveIcon />}
               {savingClip
                 ? savingClip.progress > 0
                   ? t("workspace.savingClipProgress", { progress: savingClip.progress })

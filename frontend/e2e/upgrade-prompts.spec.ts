@@ -166,7 +166,7 @@ test("locked custom fonts open a font-specific prompt", async ({ page }) => {
   await mockApp(page, free);
   await page.goto("/");
   await page.getByRole("button", { name: /^Settings:/ }).click();
-  await page.getByRole("tab", { name: /Captions/ }).click();
+  await page.getByRole("dialog", { name: "Settings", exact: true }).getByRole("button", { name: /^Captions/ }).click();
   // Font, size and colours sit under Customize, which starts closed.
   await page.getByRole("button", { name: /^Customize/ }).click();
   await page.getByRole("button", { name: /Use your own fonts/ }).click();
