@@ -26,6 +26,8 @@ concurrency:
   group: desktop-release-${{ github.event.pull_request.number || 'main' }}
 
 env:
+  # The app only looks for newer versions if it comes from here.
+  SUPOCLIP_UPDATES: "1"
   HAYAI: --git https://github.com/yvescomputer/hayai --rev 2c809a7 hayai-cli
 
 jobs:
@@ -137,8 +139,9 @@ jobs:
 
   publish:
     needs: [plan, mac, build]
-    if: github.event_name != 'pull_request' && !inputs.try && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    environment: desktop-release
     permissions:
       contents: write
     env:
@@ -146,13 +149,28 @@ jobs:
       GH_REPO: ${{ github.repository }}
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          path: code
       - uses: actions/download-artifact@v4
         with:
           path: files
           merge-multiple: true
+      # Apps that are installed already take nothing else (desktop/src/update.rs).
+      - name: Sign the list of files
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+        working-directory: files
+        run: |
+          sha256sum SupoClip-mac.dmg SupoClip-windows.exe SupoClip-linux.tar.gz |
+            jq -Rn --arg version "$VERSION" '{version: $version, files: [inputs | split("  ") | {(.[1]): .[0]}] | add}' > update.json
+          cat update.json
+          openssl pkeyutl -sign -rawin -inkey <(printf '%s\n' "$UPDATE_KEY") -in update.json -out update.json.sig
+          openssl pkeyutl -verify -rawin -pubin -inkey ../code/desktop/update-key.pem -in update.json -sigfile update.json.sig
       # It only becomes public with all files in place. A pre-release never is the repository's "latest" release.
-      - run: >
+      - if: ${{ !inputs.try }}
+        run: >
           gh release create "desktop-v$VERSION" --target "$GITHUB_SHA" --prerelease
           --title "SupoClip for desktop $VERSION (alpha)"
           --notes "Which file to pick and how to open it the first time: https://www.supoclip.com/downloads"
-          files/SupoClip-mac.dmg files/SupoClip-windows.exe files/SupoClip-linux.tar.gz
+          files/SupoClip-mac.dmg files/SupoClip-windows.exe files/SupoClip-linux.tar.gz files/update.json files/update.json.sig

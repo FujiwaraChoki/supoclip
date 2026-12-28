@@ -16,6 +16,8 @@ name = "supoclip-desktop"
 path = "src/main.rs"
 
 [dependencies]
+# Checks the signature of updates. `ureq` brings it along anyway.
+aws-lc-rs = { version = "1", default-features = false }
 # Not on crates.io yet and its interface still changes, so it is pinned to one commit.
 hayai = { git = "https://github.com/yvescomputer/hayai", rev = "2c809a7", default-features = false, features = ["a11y", "images", "x11"] }
 base64 = "0.22"

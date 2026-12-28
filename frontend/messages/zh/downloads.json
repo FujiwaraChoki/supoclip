@@ -52,7 +52,7 @@
   "alpha": {
     "title": "关于 Alpha 版",
     "web": "Clip Studio、发布和日历会在浏览器中打开。",
-    "updates": "应用暂时不会自动更新。如有改动，新版本会在第二天发布在此页面。",
+    "updates": "应用会自动更新。新版本就绪后，重启应用即可。",
     "server": "可以使用你在这里的账号，也可以连接你自己的 SupoClip 服务器。登录在浏览器中完成。",
     "source": "应用的源代码<link>在 GitHub 上</link>。"
   }
