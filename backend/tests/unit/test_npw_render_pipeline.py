@@ -334,6 +334,7 @@ def test_inject_bounded_thread_args_scales_for_single_and_concurrent_renders(mon
     monkeypatch.delenv("FFMPEG_FILTER_THREADS", raising=False)
     monkeypatch.delenv("FFMPEG_ENCODE_THREADS", raising=False)
     monkeypatch.setattr(media_ffmpeg.os, "cpu_count", lambda: 32)
+    monkeypatch.setattr(media_ffmpeg.os, "sched_getaffinity", lambda pid: set(range(32)), raising=False)
     base_cmd = ["ffmpeg", "-y", "-i", "in.mp4", "-vf", "scale=1080:1920", "-c:v", "libx264", "-threads", "4", "out.mp4"]
 
     # 1..4 active encodes on 32 CPUs -> enc=8, filter=4, decoder=4.
@@ -359,6 +360,13 @@ def test_inject_bounded_thread_args_scales_for_single_and_concurrent_renders(mon
     assert media_ffmpeg.inject_bounded_thread_args(raw_cmd, active_encodes=4) == raw_cmd
     probe_cmd = ["ffprobe", "-v", "error", "in.mp4"]
     assert media_ffmpeg.inject_bounded_thread_args(probe_cmd, active_encodes=4) == probe_cmd
+
+    # A four-CPU cpuset on the same host reduces both filter and encoder budgets.
+    monkeypatch.setattr(media_ffmpeg.os, "sched_getaffinity", lambda pid: {0, 1, 2, 3})
+    pinned = media_ffmpeg.inject_bounded_thread_args(base_cmd, active_encodes=1)
+    assert pinned[pinned.index("-filter_threads") + 1] == "2"
+    assert pinned[pinned.index("-i") - 1] == "2"
+    assert pinned[-2] == "4"
 
     # Env override FFMPEG_FILTER_THREADS=0 disables injection.
     monkeypatch.setenv("FFMPEG_FILTER_THREADS", "0")

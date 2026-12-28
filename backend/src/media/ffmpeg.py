@@ -11,7 +11,7 @@ from typing import Optional
 from pathlib import Path
 from typing import Tuple
 from ..clip_source_map import normalize_source_ranges
-from ..config import get_config
+from ..config import get_config, render_cpu_count
 import json
 import os
 import re
@@ -298,7 +298,7 @@ def resolve_ffmpeg_threads(explicit: Optional[int] = None) -> int:
         return int(explicit)
     if FFMPEG_ENCODE_THREADS > 0:
         return int(FFMPEG_ENCODE_THREADS)
-    return max(2, min(4, (os.cpu_count() or 4) // 2))
+    return max(2, min(4, render_cpu_count() // 2))
 
 
 def resolve_ffmpeg_filter_threads(explicit: Optional[int] = None) -> int:
@@ -490,7 +490,7 @@ def inject_bounded_thread_args(
         return command
 
     raw_override = os.getenv("FFMPEG_FILTER_THREADS", "").strip()
-    cpus = os.cpu_count() or 4
+    cpus = render_cpu_count()
     enc_budget = max(2, min(8, cpus // max(1, int(active_encodes))))
     if raw_override:
         try:
