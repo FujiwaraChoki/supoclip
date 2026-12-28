@@ -12,6 +12,7 @@ import tempfile
 import threading
 import uuid
 
+from .brand_logo import LogoOverlay, overlay_filters
 from .caption_templates import get_template
 from .word_spacing import split_words
 from .workflows.language import is_no_space_char
@@ -231,8 +232,9 @@ def overlay_custom_captions(
     source_ranges: Optional[List[tuple[float, float]]] = None,
     position_y: Optional[float] = None,
     output_offsets: Optional[List[float]] = None,
+    logo: Optional[LogoOverlay] = None,
 ) -> Path:
-    """Burn edited captions onto ``input_path``.
+    """Burn edited captions onto ``input_path``, which has no logo yet, and ``logo`` over them.
 
     ``output_offsets`` are where each source range starts in the clip; planned
     workflow clips pass the offsets they were rendered with (fades, beats out
@@ -241,7 +243,12 @@ def overlay_custom_captions(
     output_dir.mkdir(parents=True, exist_ok=True)
     output_path = output_dir / _safe_name("caption")
     if not caption_text.strip():
-        _run(["ffmpeg", "-y", "-i", str(input_path), *_encode_args(), str(output_path)])
+        if logo is None:
+            _run(["ffmpeg", "-y", "-i", str(input_path), *_encode_args(), str(output_path)])
+            return output_path
+        with tempfile.TemporaryDirectory(prefix="logo_", dir=output_dir) as scratch:
+            drawn = overlay_filters(None, logo, *_ffprobe_size(input_path), Path(scratch), source=input_path)
+            _run(["ffmpeg", "-y", "-i", str(input_path), "-vf", str(drawn), *_encode_args(), str(output_path)])
         return output_path
 
     width, height = _ffprobe_size(input_path)
@@ -287,19 +294,10 @@ def overlay_custom_captions(
             font_family or get_template(caption_template)["font_family"]
         )
         fonts_dir = ass_fonts_dir(effective_font_family)
-        subtitle_filter = subtitles_filter_fragment(ass_path, fonts_dir)
-        _run(
-            [
-                "ffmpeg",
-                "-y",
-                "-i",
-                str(input_path),
-                "-vf",
-                subtitle_filter,
-                *_encode_args(),
-                str(output_path),
-            ]
-        )
+        with tempfile.TemporaryDirectory(prefix="logo_", dir=output_dir) as scratch:
+            drawn = overlay_filters(subtitles_filter_fragment(ass_path, fonts_dir), logo, width, height,
+                                    Path(scratch), source=input_path)
+            _run(["ffmpeg", "-y", "-i", str(input_path), "-vf", str(drawn), *_encode_args(), str(output_path)])
     finally:
         ass_path.unlink(missing_ok=True)
 

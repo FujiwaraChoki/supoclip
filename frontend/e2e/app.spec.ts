@@ -33,7 +33,7 @@ test("regular user can browse tasks, save preferences and see unconfigured socia
   await expect(preview).not.toBeVisible();
 
   await page.goto("/settings");
-  await page.getByRole("switch", { name: /completion emails/i }).click();
+  await page.getByRole("switch", { name: "Email me when a generation finishes" }).click();
   await page.getByRole("button", { name: /save preferences/i }).click();
   await expect(page.getByText(/preferences saved/i)).toBeVisible();
 

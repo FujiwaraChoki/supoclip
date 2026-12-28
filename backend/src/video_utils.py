@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 
+from .brand_logo import LogoOverlay
 from .clip_source_map import (
     save_clip_broll,
     save_clip_caption_settings,
@@ -130,6 +131,7 @@ def create_optimized_clip(
     caption_override: Optional[Dict[str, Any]] = None,
     max_short_side: Optional[int] = None,
     normalize_copied_audio: bool = False,
+    logo: Optional[LogoOverlay] = None,
 ) -> bool:
     """Create clip with optional subtitles. output_format: 'vertical' (9:16) or 'original' (keep source size).
 
@@ -151,6 +153,9 @@ def create_optimized_clip(
     ``face_track`` and ``fx_plan`` (the plan as rendered). ``caption_override``
     (``words``, ``highlight_words``, ``position_y``, ``font_size``) replaces the
     transcript captions and their placement (the FX caption edit).
+
+    ``logo`` is drawn over the finished picture. Unlike stock footage it is
+    never dropped to save a render: a clip without its logo is a failed clip.
     """
     try:
         labels_kwargs = {"point_labels": point_labels} if point_labels else {}
@@ -201,6 +206,7 @@ def create_optimized_clip(
             and not point_labels
             and not broll_overlays
             and not fx
+            and not logo
             and keep_original
             and not normalize_copied_audio
             and len(effective_keep_ranges) == 1
@@ -663,6 +669,7 @@ def create_optimized_clip(
                     layout_report=layout_report,
                     build_ass=build_ass,
                     max_short_side=max_short_side,
+                    logo=logo,
                 )
                 if not framed_ok:
                     raise RuntimeError("ffmpeg reframe render failed")
@@ -731,6 +738,7 @@ def create_optimized_clip(
                         broll_overlays=overlays,
                         **({"max_short_side": max_short_side} if max_short_side else {}),
                         **({"normalize_copied_audio": True} if normalize_copied_audio else {}),
+                        **({"logo": logo} if logo is not None else {}),
                         **extra_kw,
                     )[0]
 
@@ -1392,6 +1400,7 @@ def _render_fx_ladder(
     layout_report: Optional[Dict[str, Any]],
     build_ass,
     max_short_side: Optional[int] = None,
+    logo: Optional[LogoOverlay] = None,
 ) -> bool:
     """Render one FX clip down the fallback ladder (FINAL §6.6). Returns whether ``final_clip_path`` was written.
 
@@ -1400,7 +1409,7 @@ def _render_fx_ladder(
     2. safe: P1 → P3 with the ASS fallback captions, the original hook title and the audio FX;
     3. none: the legacy render, with Ken Burns restored and the original hook title.
 
-    ``FX_RUNTIME=legacy`` skips 1 and 2: every clip takes the legacy render.
+    ``FX_RUNTIME=legacy`` skips 1 and 2: every clip takes the legacy render. Every level draws ``logo``.
     """
     from .edit_fx import env as fx_env
     from .edit_fx.contracts import is_fx_template
@@ -1493,6 +1502,7 @@ def _render_fx_ladder(
             fx_request=request(current_plan, overlays),
             fx_report=options,
             **({"max_short_side": max_short_side} if max_short_side else {}),
+            **({"logo": logo} if logo is not None else {}),
         )[0]
         return ok, options.get("result")
 
@@ -1613,6 +1623,7 @@ def _render_fx_ladder(
                 vertical_plan=legacy_plan,
                 broll_overlays=current_overlays,
                 **({"max_short_side": max_short_side} if max_short_side else {}),
+                **({"logo": logo} if logo is not None else {}),
             )[0]
 
         ok = render(broll_overlays)
@@ -1856,6 +1867,7 @@ def create_clips_from_segments(
                 **({"output_offsets": output_offsets} if output_offsets is not None else {}),
                 **({"point_labels": point_labels} if point_labels else {}),
                 **({"fx": fx_input} if fx_input is not None else {}),
+                **({"logo": segment["logo"]} if segment.get("logo") else {}),
                 **({"max_short_side": max_short_side} if max_short_side else {}),
             )
 

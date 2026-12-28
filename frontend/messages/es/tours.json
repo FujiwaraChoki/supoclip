@@ -165,6 +165,20 @@
       "body": "Tus cambios se guardan como borrador mientras trabajas. Pulsa Guardar clip para pasarlos al clip de tu biblioteca. Exportar descarga una copia y deja tu clip como está."
     }
   },
+  "clip-presets": {
+    "intro": {
+      "title": "Dale a cada programa su propio estilo",
+      "body": "Guarda los subtítulos, el formato y el logo de un programa como preajuste y úsalo en cada episodio nuevo."
+    },
+    "logo": {
+      "title": "Tu logo en todos los clips",
+      "body": "Súbelo una vez y arrástralo adonde quieras. Aparece en todos los clips, y en el editor puedes moverlo o desactivarlo en uno solo."
+    },
+    "save": {
+      "title": "Guárdalo como preajuste",
+      "body": "Cuando los ajustes estén bien, guárdalos aquí con el nombre del programa. La próxima vez, elige el programa y genera."
+    }
+  },
   "skip": "Omitir",
   "live-clipping": {
     "intro": {

@@ -21,6 +21,7 @@ By default it talks to the **official hosted SupoClip API** at
 | `supoclip_billing_summary` | ✓ | Plan, usage and remaining quota |
 | `supoclip_list_workflows` | ✓ | What your account can make (highlights, series, topic, recap, trailer) and each one's limits |
 | `supoclip_list_edit_styles` | ✓ | Whether your account has dynamic edits (intensity, sound effects, music, animated captions) and their options |
+| `supoclip_list_presets` | ✓ | Your workspace's saved clip presets, each with its settings and show logo |
 | `supoclip_create_clip_task` | ✓ | Start clipping a video → returns a `task_id`; `workflow` picks what to make, `intensity` how hard it's edited |
 | `supoclip_list_tasks` | ✓ | List your tasks |
 | `supoclip_get_task` | ✓ | Task status, progress and clips |
@@ -272,6 +273,15 @@ to try instead), `source_too_short`, `no_story`, `recap_unsupported`,
 `analysis_incomplete`, `plan_failed` and `render_incomplete`
 (use `supoclip_resume_task`). Series clips carry `part_number`; every workflow
 clip carries `workflow_role` and `workflow_meta`.
+
+## Presets and show logos
+
+Save a preset per show on the SupoClip website (settings, caption style and the
+show's logo), then pass its id from `supoclip_list_presets` as `preset_id`. Every
+clip of the task gets the preset's look, with the logo drawn on it. An argument
+you pass wins over the preset; one left at its default follows the preset, so a
+preset without subtitles can't be given subtitles from here. `use_logo=false`
+makes the task without the logo.
 
 ## Dynamic edits
 

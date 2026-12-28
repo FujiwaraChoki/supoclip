@@ -297,6 +297,7 @@ class TaskRepository:
         edit_identity: Optional[tuple[Dict[str, Any], str]] = None,
         output_format: Optional[str] = None,
         team_id: Optional[str] = None,
+        logo: Optional[Dict[str, Any]] = None,
     ):
         """This workspace's queued or processing task for the same video, if any.
 
@@ -312,6 +313,9 @@ class TaskRepository:
         style and template is the same job. Without it the request has no dynamic
         edits, so an in-flight task that renders them is a different job and is
         passed over; with no such task the lookup is unchanged.
+
+        ``logo`` is the requested logo placement. The same video with another
+        logo (or none) belongs to another show, never to the same job.
         """
         if not user_id or not source_key:
             return None
@@ -322,6 +326,11 @@ class TaskRepository:
             render_filter = """
                 AND COALESCE(t.source_metadata->>'output_format', 'vertical') = :output_format
             """
+        if logo:
+            params["logo"] = json.dumps(logo)
+            render_filter += " AND t.source_metadata->'logo' = CAST(:logo AS JSONB)"
+        else:
+            render_filter += " AND t.source_metadata->'logo' IS NULL"
         if edit_identity is not None:
             return await TaskRepository._find_active_source_task_with_style(
                 db, user_id, source_key, edit_identity, team_id=team_id,
@@ -488,6 +497,8 @@ class TaskRepository:
         if not row:
             return None
 
+        metadata = getattr(row, "source_metadata", None)
+        metadata = json.loads(metadata) if isinstance(metadata, str) else metadata or {}
         return {
             "id": row.id,
             "user_id": row.user_id,
@@ -521,6 +532,8 @@ class TaskRepository:
             "workflow_plan": getattr(row, "workflow_plan", None),
             "edit_style": getattr(row, "edit_style", None),
             "preview": getattr(row, "preview", None),
+            # The logo this project's clips are made with: {id, x, y, size, opacity, enabled}.
+            **({"logo": metadata["logo"]} if isinstance(metadata.get("logo"), dict) else {}),
             "created_at": row.created_at,
             "updated_at": row.updated_at,
         }

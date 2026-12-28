@@ -16,6 +16,7 @@ import time
 
 import redis.asyncio as redis
 
+from ..brand_logo import LogoOverlay, LogoPlacement, clip_placement, stored_placement
 from ..clip_editor import (
     edited_caption_words,
     trim_clip_file,
@@ -74,6 +75,7 @@ from ..source_range import (
 from ..stream_source import download_stream_sections
 from .video_service import fx_lines_for_ranges, fx_words_for_ranges, resolve_upload_for_edit
 from ..config import get_config
+from ..repositories.branding_repository import BrandingRepository, Workspace
 from ..repositories.task_repository import KEEP_EDIT_STYLE
 from ..clip_source_map import (
     FX_LEVELS,
@@ -1047,6 +1049,7 @@ class ClipEditingMixin:
         # whether to reuse, re-resolve, re-anchor or plan. Legacy clips with a legacy target add nothing.
         style = read_edit_style(task.get("edit_style"))
         clips_with_fx = 0
+        logos = await self._clip_logos(task, clips)
         for clip in clips:
             fx_keys = await run_in_thread(self._segment_fx_keys, clip)
             clips_with_fx += bool(fx_keys)
@@ -1115,6 +1118,10 @@ class ClipEditingMixin:
                     **fx_keys,
                 }
             )
+
+        for clip, segment in zip(clips, segments):
+            if logo := logos.get(clip["id"]):
+                segment["logo"] = logo
 
         # Every clip goes through the FX planner when the target is FX-active or a clip carries edits: an FX → legacy
         # switch must reach rule 1 (render legacy, clear the keys). Otherwise the call is the legacy call unchanged.
@@ -1452,7 +1459,7 @@ class ClipEditingMixin:
         await self.clip_repo.make_room_for_clip(
             self.db, task_id, clip.get("clip_order", 1) + 1
         )
-        await self.clip_repo.create_clip(
+        second_id = await self.clip_repo.create_clip(
             self.db,
             task_id=task_id,
             filename=second_path.name,
@@ -1473,6 +1480,7 @@ class ClipEditingMixin:
             hook_title=clip.get("hook_title"),
             **workflow_fields,
         )
+        await self._copy_clip_logo(task_id, clip, second_id)
 
         await self.clip_repo.reorder_task_clips(self.db, task_id)
         return {"message": "Clip split successfully"}
@@ -1640,6 +1648,7 @@ class ClipEditingMixin:
                     raise ValueError("Could not prepare the clip for caption editing")
                 if not render_report.get("broll_applied"):
                     broll = []
+                logo = (await self._clip_logos(task, [clip])).get(clip_id)
                 output_path = await run_in_thread(
                     overlay_custom_captions,
                     clean_path, output_dir, caption_text, position, highlight_words,
@@ -1651,6 +1660,8 @@ class ClipEditingMixin:
                     source_ranges=local_ranges,
                     position_y=position_y,
                     output_offsets=output_offsets,
+                    # On the last pass only: the clean render under it has none.
+                    **({"logo": logo} if logo else {}),
                 )
                 if output_short_side:
                     try:
@@ -1749,6 +1760,7 @@ class ClipEditingMixin:
             else:
                 words = await run_in_thread(_transcript_fx_words, video_path, local_ranges, local_offsets)
             overlays = await broll_overlays_for(broll)
+            logo = (await self._clip_logos(task, [clip])).get(clip["id"])
             point_labels = point_labels_for(workflow_meta if workflow_meta is not None else clip.get("workflow_meta"))
             with tempfile.TemporaryDirectory(prefix="fx_clip_edit_", dir=output_dir) as scratch:
                 plan, reaction_files = await _reaction_files(plan, Path(scratch))
@@ -1769,6 +1781,7 @@ class ClipEditingMixin:
                     **({"point_labels": point_labels} if point_labels else {}),
                     fx=FxRenderInput(plan=plan, words=words, reaction_files=reaction_files, face_track=face_track),
                     **({"caption_override": override} if override else {}),
+                    **({"logo": logo} if logo else {}),
                 )
             if not rendered or not output_path.exists():
                 raise ValueError("Could not render the edited clip")
@@ -1978,7 +1991,7 @@ class ClipEditingMixin:
             **({"fx_meta": first["fx_meta"]} if first["fx_meta"] else {}),
         )
         await self.clip_repo.make_room_for_clip(self.db, task_id, clip.get("clip_order", 1) + 1)
-        await self.clip_repo.create_clip(
+        second_id = await self.clip_repo.create_clip(
             self.db,
             task_id=task_id,
             filename=second["path"].name,
@@ -2000,6 +2013,7 @@ class ClipEditingMixin:
             **workflow_fields,
             **({"fx_meta": second["fx_meta"]} if second["fx_meta"] else {}),
         )
+        await self._copy_clip_logo(task_id, clip, second_id)
         await self.clip_repo.reorder_task_clips(self.db, task_id)
         return {"message": "Clip split successfully"}
 
@@ -2173,6 +2187,24 @@ class ClipEditingMixin:
             fx_meta=render.fx_meta,
         )
         return (await self.clip_repo.get_clip_by_id(self.db, clip["id"])) or {}
+
+    async def _clip_logos(self, task: Dict[str, Any], clips: list[Dict[str, Any]]) -> Dict[str, LogoOverlay]:
+        """The logo each clip is rendered with, by clip id. Clips without one are left out."""
+        logos: Dict[str, LogoOverlay] = {}
+        loaded: Dict[LogoPlacement, LogoOverlay] = {}
+        for clip in clips:
+            placement = clip_placement(task.get("logo"), clip.get("logo"))
+            if placement is None:
+                continue
+            if placement not in loaded:
+                loaded[placement] = await BrandingRepository.overlay(self.db, Workspace.of_task(task), placement)
+            logos[clip["id"]] = loaded[placement]
+        return logos
+
+    async def _copy_clip_logo(self, task_id: str, clip: Dict[str, Any], new_clip_id: str) -> None:
+        """A clip cut from another keeps its logo, also when that one was changed or switched off."""
+        if clip.get("logo") is not None:
+            await BrandingRepository.set_clip_logo(self.db, task_id, new_clip_id, stored_placement(clip["logo"]))
 
     async def _edit_source_video(
         self,

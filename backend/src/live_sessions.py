@@ -54,7 +54,7 @@ FINAL_PART_WAIT = timedelta(hours=2)
 PART_OPTION_KEYS = (
     "font_options", "caption_template", "include_broll", "processing_mode", "output_format",
     "add_subtitles", "clip_length", "cut_long_pauses", "pause_threshold_ms", "remove_filler_words",
-    "filtered_words", "edit_style", "instructions", "workflow", "workflow_options",
+    "filtered_words", "edit_style", "instructions", "workflow", "workflow_options", "logo",
 )
 ACTIVE = "active"
 PUBLIC_COLUMNS = (

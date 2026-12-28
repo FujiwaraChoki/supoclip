@@ -899,3 +899,45 @@ test("marking and cancelling on a narrow screen leaves the draft unchanged", asy
   await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeDisabled();
   expect(documents.get("clip1")!.revision).toBe(0);
 });
+
+test("intermittent logo keeps its custom position and follows the clip clock", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const logo = { id: "abc", x: 0.06, y: 0.06, size: 0.32, opacity: 1, enabled: true };
+  const image = execFileSync("ffmpeg", [
+    "-v", "error", "-f", "lavfi", "-i", "color=c=0xff44aa:s=120x60", "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-",
+  ]);
+  await page.route("**/api/logos/abc**", route => route.fulfill({ body: image, contentType: "image/png" }));
+  const docs = await setup(page, false, undefined, { ...draft, logo });
+  await page.getByRole("tab", { name: "Effects" }).click();
+  const move = page.getByRole("button", { name: "Move logo" });
+  await expect(move).toBeVisible();
+  const box = (await move.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 47, box.y + box.height / 2 + 55);
+  await page.mouse.up();
+  const moved = (await move.boundingBox())!;
+  expect(Math.abs(moved.x - box.x - 47)).toBeLessThan(1);
+  expect(Math.abs(moved.y - box.y - 55)).toBeLessThan(1);
+  const toggle = page.getByRole("switch", { name: "Show intermittently" });
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  const visible = page.getByLabel("Visible (s)");
+  const hidden = page.getByLabel("Hidden (s)");
+  await expect(visible).toHaveValue("3");
+  await expect(hidden).toHaveValue("7");
+  await visible.fill("1");
+  await hidden.fill("1");
+  await hidden.blur();
+  const seek = (seconds: number) => page.locator("video").evaluate((video, t) => { (video as HTMLVideoElement).currentTime = t; }, seconds);
+  await seek(1.3);
+  await expect(move).toBeHidden();
+  await seek(2.2);
+  await expect(move).toBeVisible();
+  expect((await move.boundingBox())!.x).toBeCloseTo(moved.x);
+  await expect.poll(() => docs.get("clip1")?.document.logo?.timing).toEqual({ show_seconds: 1, hide_seconds: 1 });
+  await page.screenshot({ path: info.outputPath("intermittent-logo.png") });
+  await toggle.click();
+  await seek(1.3);
+  await expect(move).toBeVisible();
+});

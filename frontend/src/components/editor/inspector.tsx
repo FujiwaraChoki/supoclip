@@ -49,6 +49,8 @@ import { isFxTemplate } from "@/lib/fx/core/types";
 import { offeredFxTemplates } from "@/lib/fx/edit-style-request";
 import { cn } from "@/lib/utils";
 import { useEditStylesInfo } from "@/components/edit-intensity";
+import { LogoControls } from "@/components/branding/logo-controls";
+import type { LogoPlacement } from "@/lib/brand-logo";
 import { editorMessage, Field, Panel, Range, Section } from "./studio-ui";
 import { BRollPanel } from "./broll-panel";
 import { CaptionTemplatePicker } from "./caption-template-picker";
@@ -433,6 +435,10 @@ interface Props {
   seek: (value: number, end?: number) => void;
   update: (change: (doc: EditDocument) => EditDocument, group?: string) => void;
   applyAll: (style: CaptionStyle) => Promise<void>;
+  /** Put this logo on the project's other clips too. */
+  applyLogoToAll?: (logo: LogoPlacement) => Promise<void>;
+  /** Whose workspace the logo is in. */
+  taskId?: string;
   endpoint: string;
   brollId: string | null;
   selectBroll: (id: string | null) => void;
@@ -460,6 +466,8 @@ function areInspectorPropsEqual(prev: Props, next: Props): boolean {
     prev.seek !== next.seek ||
     prev.update !== next.update ||
     prev.applyAll !== next.applyAll ||
+    prev.applyLogoToAll !== next.applyLogoToAll ||
+    prev.taskId !== next.taskId ||
     prev.timeRef !== next.timeRef
   ) {
     return false;
@@ -506,11 +514,14 @@ export const Inspector = memo(function Inspector({
   seek,
   update,
   applyAll,
+  applyLogoToAll,
+  taskId,
   endpoint,
   brollId,
   selectBroll,
 }: Props) {
   const t = useTranslations("editor");
+  const tHome = useTranslations("home");
   const changeTab = onTabChange ?? setTab;
   const editStyles = useEditStylesInfo();
   const fxEditor = useFxEditor({ endpoint, doc, update, save });
@@ -1174,6 +1185,30 @@ export const Inspector = memo(function Inspector({
             </Section>
           </TabsContent>
           <TabsContent value="effects" className="space-y-6 p-4">
+            <Section title={tHome("logo.title")} description={tHome("logo.studioHint")}>
+              <div data-tour="studio-logo" className="space-y-4">
+                <LogoControls logo={doc.logo ?? null} taskId={taskId} onChange={(logo, group) => update((d) => ({ ...d, logo }), group)} />
+                {doc.logo && applyLogoToAll && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="w-full"
+                    disabled={applying}
+                    onClick={async () => {
+                      if (!doc.logo) return;
+                      setApplying(true);
+                      try {
+                        await applyLogoToAll(doc.logo);
+                      } finally {
+                        setApplying(false);
+                      }
+                    }}
+                  >
+                    {applying ? t("captions.applying") : tHome("logo.applyAll")}
+                  </Button>
+                )}
+              </div>
+            </Section>
             <Section
               title={t("effects.title")}
               description={t("effects.description")}

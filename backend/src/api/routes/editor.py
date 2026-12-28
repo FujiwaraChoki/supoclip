@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...analytics import capture_clip_export
+from ...brand_logo import clip_placement
 from ...database import get_db
 from ...editor_document import EditDocument, RevisionConflict, document_fx_on, turns_fx_on
 from ...feature_flags import DYNAMIC_EDITS, client_platform, is_enabled as feature_enabled
@@ -26,6 +27,7 @@ from ...editor_state import (
     reap_jobs,
     render_job_id,
 )
+from ...repositories.branding_repository import BrandingRepository, Workspace
 from ...services.editor_service import caption_looks, upgrade_document
 from ...services.task_service import TaskService
 from ...services.ai_edit_allowance_service import (
@@ -75,6 +77,30 @@ async def acting_context(request, db, task_id, clip_id):
     await db.close()
     session = await open_session(service.config.temp_dir, task_id, clip)
     return actor, task, clip, session
+
+
+def _keep_logo(raw_document, stored: dict):
+    """A client that leaves ``logo`` out doesn't know logos, so the draft keeps the one it has. An explicit
+    null (undoing the logo) switches it off instead: without it, the clip's own logo would be seeded again."""
+    if not isinstance(raw_document, dict) or raw_document.get("logo") is not None or not stored.get("logo"):
+        return raw_document
+    logo = stored["logo"] if "logo" not in raw_document else {**stored["logo"], "enabled": False}
+    return {**raw_document, "logo": logo}
+
+
+async def _check_logo(db: AsyncSession, task: dict, document: EditDocument, stored: dict | None) -> None:
+    """A draft may only show a logo of the project's own workspace. Unchanged ones were checked before."""
+    if document.logo is None or document.logo.id == ((stored or {}).get("logo") or {}).get("id"):
+        return
+    try:
+        known = await BrandingRepository.logo_info(db, Workspace.of_task(task), document.logo.id)
+    finally:
+        await db.close()
+    if known is None:
+        raise HTTPException(422, {
+            "code": "LOGO_NOT_FOUND",
+            "message": "That logo isn't in this project's workspace. Upload it again.",
+        })
 
 
 async def owned_context(request, db, task_id, clip_id):
@@ -191,8 +217,11 @@ async def get_editor(
         fx_sidecar = (
             await run_in_thread(_clip_edit_fx, clip) if _needs_fx_seed(draft["document"], state["original"]) else None
         )
-        draft["document"] = upgrade_document(draft["document"], clip, task, placements, state["duration"], fx_sidecar)
-        state["original"] = upgrade_document(state["original"], clip, task, placements, state["duration"], fx_sidecar)
+        logo = clip_placement(task.get("logo"), clip.get("logo"))
+        draft["document"] = upgrade_document(
+            draft["document"], clip, task, placements, state["duration"], fx_sidecar, logo)
+        state["original"] = upgrade_document(
+            state["original"], clip, task, placements, state["duration"], fx_sidecar, logo)
         from ...edit_fx.contracts import is_fx_template
 
         kept_looks = tuple(sorted({
@@ -373,8 +402,10 @@ async def save(
         if isinstance(raw_document, dict) and raw_document.get("fx") is None and stored.get("fx") is not None:
             # A client that does not know dynamic edits never drops them (tested on the raw JSON, AI-H1).
             raw_document = {**raw_document, "fx": stored["fx"]}
+        raw_document = _keep_logo(raw_document, stored)
         document = EditDocument.model_validate(raw_document)
         document.validate_duration(state["duration"])
+        await _check_logo(db, task, document, stored)
         if document_fx_on(document):
             await _check_fx_write(db, request, actor.user_id, task, clip, state, document)
         saved = await get_store().save_draft(session.key, document.model_dump(), revision)
@@ -448,12 +479,14 @@ async def start_export(
     if preset not in {"tiktok", "reels", "shorts"}:
         raise HTTPException(400, "Unknown export preset")
     apply_to_clip = bool(payload.get("apply_to_clip", False))
+    stored = (state.get("draft") or {}).get("document") or {}
     try:
-        document = EditDocument.model_validate(
-            payload.get("document")
-        ).validate_duration(state["duration"])
+        raw_document = payload.get("document")
+        raw_document = _keep_logo(raw_document, stored)
+        document = EditDocument.model_validate(raw_document).validate_duration(state["duration"])
     except ValueError as exc:
         raise HTTPException(400, str(exc))
+    await _check_logo(db, task, document, stored)
     if document_fx_on(document):
         # The job renders this document, not the saved draft: check both the flag and freeze-frame budget.
         await _check_fx_write(db, request, actor.user_id, task, clip, state, document)
@@ -639,6 +672,7 @@ async def combine(task_id: str, request: Request, db: AsyncSession = Depends(get
         fx_sidecar = (
             await run_in_thread(_clip_edit_fx, clip) if _needs_fx_seed(state["draft"]["document"]) else None
         )
+        logo = clip_placement(task.get("logo"), clip.get("logo"))
         from ...clip_source_map import load_clip_output_offsets
         source_ranges = await run_in_thread(service._get_clip_source_ranges, clip)
         meta_path = await run_in_thread(MediaStorage().local_path, clip["file_path"], metadata_only=True)
@@ -648,7 +682,7 @@ async def combine(task_id: str, request: Request, db: AsyncSession = Depends(get
                 "id": clip_id,
                 "filename": clip["filename"],
                 "document": upgrade_document(
-                    state["draft"]["document"], clip, task, placements, state["duration"], fx_sidecar
+                    state["draft"]["document"], clip, task, placements, state["duration"], fx_sidecar, logo
                 ),
                 "state": {k: state[k] for k in ("width", "height", "hasAudio", "hasLayout", "mediaVersion") if k in state},
                 "ranges": source_ranges,

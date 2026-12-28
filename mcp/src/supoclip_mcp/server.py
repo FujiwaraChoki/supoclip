@@ -407,6 +407,13 @@ async def supoclip_billing_summary() -> str:
 # --------------------------------------------------------------------------- #
 # Authenticated tools — task lifecycle
 # --------------------------------------------------------------------------- #
+# What supoclip_create_clip_task sends for arguments nobody passed.
+CREATE_DEFAULTS = {
+    "processing_mode": "fast", "clip_length": "auto", "output_format": "vertical", "add_subtitles": True,
+    "caption_template": "default", "include_broll": False, "cut_long_pauses": True, "remove_filler_words": True,
+}
+
+
 @write_tool("Create Clipping Task")
 async def supoclip_create_clip_task(
     url: str = "",
@@ -432,6 +439,8 @@ async def supoclip_create_clip_task(
     end_seconds: Optional[float] = None,
     live_minutes: int = 0,
     keep_clipping: bool = False,
+    preset_id: str = "",
+    use_logo: bool = True,
 ) -> str:
     """Create a SupoClip task that downloads a video and generates viral short clips.
 
@@ -482,6 +491,12 @@ async def supoclip_create_clip_task(
     Creator plan this fails with 402 LIVE_REQUIRES_CREATOR. Only the minutes of
     stream clipped are charged.
 
+    Presets: ``preset_id`` makes the clips with a preset the user saved on
+    SupoClip: its captions, format, edits and the show's logo, drawn on every
+    clip. ``supoclip_list_presets`` lists them. An argument you pass wins over the
+    preset; one left at its default follows it. ``use_logo=False`` leaves the
+    preset's logo off for this task.
+
     Workflows other than plain highlights may not be enabled for every account
     (403 WORKFLOW_NOT_AVAILABLE); ``supoclip_list_workflows`` tells you first.
     A failed workflow task ends with ``status: error`` and an ``error_code``
@@ -519,6 +534,8 @@ async def supoclip_create_clip_task(
         live_minutes: Live streams only: clip the newest N minutes (1-360; 0 = not live,
             or 30 with keep_clipping).
         keep_clipping: Live streams only: keep clipping every 30 minutes until the stream ends.
+        preset_id: Optional id of a saved preset, from supoclip_list_presets.
+        use_logo: Set to false to make this task without the preset's logo.
 
     Returns:
         str: JSON ``{"task_id": str, "job_id": str, "message": str}`` on success.
@@ -579,6 +596,12 @@ async def supoclip_create_clip_task(
 
     body["cut_long_pauses"] = bool(cut_long_pauses)
     body["remove_filler_words"] = bool(remove_filler_words)
+    if cleaned_preset := preset_id.strip():
+        # A default is not a choice: sent along, it would overrule what the preset says.
+        body = {key: value for key, value in body.items() if CREATE_DEFAULTS.get(key) != value}
+        body["preset_id"] = cleaned_preset[:36]
+        if not use_logo:
+            body["logo"] = None
     body.update(workflow_fields)
     body.update(edit_fields)
 
@@ -616,6 +639,23 @@ async def supoclip_list_workflows() -> str:
         scales with the video).
     """
     data = await _client().request("GET", "/tasks/workflows")
+    return _json(data)
+
+
+@read_tool("List Presets")
+async def supoclip_list_presets() -> str:
+    """List the clip presets saved in this account's workspace, one per show for many users.
+
+    Pass a preset's ``id`` as ``preset_id`` to ``supoclip_create_clip_task``.
+    Presets and their logos are made on the SupoClip website. Requires
+    authentication.
+
+    Returns:
+        str: JSON ``{"presets": [{"id", "name", "settings": {...}, "logo":
+        {"id", "x", "y", "size", "opacity", "enabled"} | null}]}``.
+        ``settings`` are fields of the create-task request.
+    """
+    data = await _client().request("GET", "/presets")
     return _json(data)
 
 

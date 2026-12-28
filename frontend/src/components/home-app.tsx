@@ -54,6 +54,11 @@ import { startUpgrade } from "@/lib/start-upgrade";
 import { track, trackTillyGoal } from "@/lib/datafast";
 import { taskPathFromCreate } from "@/lib/task-create";
 import { formatSupportMessage, parseApiError, type ApiErrorInfo } from "@/lib/api-error";
+import { ComposerPresets } from "@/components/branding/composer-presets";
+import { LogoControls } from "@/components/branding/logo-controls";
+import { LogoLayer } from "@/components/branding/logo-layer";
+import { logoUrl, type LogoPlacement } from "@/lib/brand-logo";
+import { fetchPresets, lookFromPreset, presetKeys, type ClipPreset, type PresetLook } from "@/lib/clip-presets";
 import { buildFontOptionsPayload, FONT_TEMPLATE_DEFAULT_VALUE, savedCaptionDefaults, STOCK_FONT_DEFAULTS } from "@/lib/font-options";
 import type { GenerationSummary } from "@/lib/generations";
 import { createOptionKeys, fetchBrollProvider, fetchFonts } from "@/lib/queries/create-options";
@@ -220,6 +225,9 @@ export default function HomeApp({ agentMoved = false, preview }: {
   const [pauseThresholdMs, setPauseThresholdMs] = useState("1200");
   const [removeFillerWords, setRemoveFillerWords] = useState(true);
   const [filteredWords, setFilteredWords] = useState("");
+  // The show's logo, and the saved preset the settings came from (with the version applied, so a teammate's change is picked up).
+  const [logo, setLogo] = useState<LogoPlacement | null>(null);
+  const [presetRef, setPresetRef] = useState<CreateSettings["preset"] | null>(null);
 
   // What to make. Hidden, and always plain highlights, unless the server enables workflows.
   const router = useRouter();
@@ -510,6 +518,8 @@ export default function HomeApp({ agentMoved = false, preview }: {
     unlessChanged(setRemoveFillerWords, true, saved.removeFillerWords);
     unlessChanged(setFilteredWords, "", saved.filteredWords);
     unlessChanged<EditStyle>(setEditStyle, DEFAULT_EDIT_STYLE, saved.editStyle && { ...DEFAULT_EDIT_STYLE, ...saved.editStyle });
+    unlessChanged<LogoPlacement | null>(setLogo, null, saved.logo);
+    unlessChanged<CreateSettings["preset"] | null>(setPresetRef, null, saved.preset);
     if (saved.lengths) setWorkflowLengths((current) => ({ ...saved.lengths, ...current }));
     if (saved.advanced) setAdvancedByWorkflow((current) => ({ ...saved.advanced, ...current }));
     setSettingsLoaded(true);
@@ -531,7 +541,58 @@ export default function HomeApp({ agentMoved = false, preview }: {
     setEditStyle(DEFAULT_EDIT_STYLE);
     setWorkflowLengths({});
     setAdvancedByWorkflow({});
+    setLogo(null);
+    setPresetRef(null);
   }
+
+  const look: PresetLook = {
+    clipLength, captionTemplate, addSubtitles, fontFamily, fontSize, fontColor, outputFormat, includeBroll,
+    cutLongPauses, pauseThresholdMs, removeFillerWords, filteredWords, editStyle, logo,
+  };
+  const presetsQuery = useQuery({ queryKey: presetKeys.all, queryFn: fetchPresets, enabled: Boolean(session?.user?.id) });
+  const presets = presetsQuery.data;
+  const selectedPreset = presets?.find((preset) => preset.id === presetRef?.id) ?? null;
+
+  /** Show a preset in the form. Leaving presets keeps the settings but takes the show's logo off. */
+  function selectPreset(preset: ClipPreset | null, keepLook = false) {
+    setPresetRef(preset ? { id: preset.id, version: preset.updated_at } : null);
+    if (keepLook) return;
+    if (!preset) { setLogo(null); return; }
+    const next = lookFromPreset(preset);
+    if (next.clipLength !== clipLength) chooseClipLength(next.clipLength);
+    setCaptionTemplate(next.captionTemplate);
+    setAddSubtitles(next.addSubtitles);
+    setFontFamily(next.fontFamily);
+    setFontSize(next.fontSize);
+    setFontColor(next.fontColor);
+    setOutputFormat(next.outputFormat);
+    setIncludeBroll(next.includeBroll);
+    setCutLongPauses(next.cutLongPauses);
+    setPauseThresholdMs(next.pauseThresholdMs);
+    setRemoveFillerWords(next.removeFillerWords);
+    setFilteredWords(next.filteredWords);
+    setEditStyle(next.editStyle);
+    setLogo(next.logo);
+  }
+  // Remembered settings can name a preset that was changed since, or one of another workspace.
+  useEffect(() => {
+    if (!settingsLoaded || !presets || !presetRef || presetsQuery.isFetching) return;
+    const current = presets.find((preset) => preset.id === presetRef.id);
+    if (!current) selectPreset(null);
+    else if (current.updated_at !== presetRef.version) selectPreset(current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- selectPreset only sets state
+  }, [settingsLoaded, presets, presetRef, presetsQuery.isFetching]);
+  // Likewise a remembered logo: one this workspace doesn't have can't be used here.
+  const checkedLogo = useRef(false);
+  useEffect(() => {
+    if (!settingsLoaded || checkedLogo.current) return;
+    checkedLogo.current = true;
+    if (!logo) return;
+    const { id } = logo;
+    void fetch(logoUrl(id)).then((response) => {
+      if (response.status === 404) setLogo((current) => (current?.id === id ? null : current));
+    }).catch(() => {});
+  }, [settingsLoaded, logo]);
 
   function chooseClipLength(value: ClipLength) {
     clipLengthEdited.current = true;
@@ -982,6 +1043,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
     ...(addSubtitles && shownTemplate === "default" ? [] : [captionSummary]),
     ...(outputFormat === "vertical" ? [] : [t(`framingOptions.${outputFormat}.label`)]),
     ...(editsActive ? [`${t("edits.section")}: ${t(`edits.intensity.${editStyle.intensity}.label`)}`] : []),
+    ...(logo?.enabled && !selectedPreset ? [t("logo.title")] : []),
   ].join(" · ");
 
   // Only what is valid is remembered, so a half-typed number never comes back to block the form.
@@ -1002,6 +1064,8 @@ export default function HomeApp({ agentMoved = false, preview }: {
       })),
       // Kept while the feature is off for this account, so it comes back when the flag does.
       ...(Object.keys(editStylePreference(editStyle)).length ? { editStyle: editStylePreference(editStyle) } : {}),
+      ...(logo ? { logo } : {}),
+      ...(presetRef ? { preset: presetRef } : {}),
       ...(Number.isInteger(Number(pauseThresholdMs)) && Number(pauseThresholdMs) >= 250 && Number(pauseThresholdMs) <= 3000 ? { pauseThresholdMs: Number(pauseThresholdMs) } : {}),
     },
     // Back to the template's own look is stored as the stock defaults, which read back as "not customized".
@@ -1151,6 +1215,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
         filtered_words: normalizedFilteredWords,
         // Only when intensity isn't off: an off request stays exactly today's.
         ...(fxFields.edit_style && !freePreview ? { edit_style: fxFields.edit_style } : {}),
+        ...(logo?.enabled ? { logo } : {}),
         ...(freePreview ? { preview: true } : {}),
       };
       // Plain highlights without instructions sends exactly the request it always has.
@@ -1561,9 +1626,11 @@ export default function HomeApp({ agentMoved = false, preview }: {
               {/* Once open, the row above has the text and its own way to remove it. */}
               {instructionsOffered && !instructionsOpen && (
                 <Button type="button" variant="secondary" size="sm" data-tour="instructions" onClick={openInstructions} disabled={controlsDisabled}>
-                  <PlusIcon className="size-3.5" />{t("instructions.chip")}
+                  <PlusIcon className="size-3.5" /><span className={cn(selectedPreset && "max-sm:sr-only")}>{t("instructions.chip")}</span>
                 </Button>
               )}
+
+              <ComposerPresets presets={presets} failed={presetsQuery.isError} selected={selectedPreset} look={look} disabled={controlsDisabled} onSelect={selectPreset} />
 
               <ComposerSettings
                 label={t("composerSettings.chip")}
@@ -1735,6 +1802,25 @@ export default function HomeApp({ agentMoved = false, preview }: {
                     ))}
                   </div>
                     </>
+                  ) },
+                  { id: "logo", label: t("logo.title"), value: logo?.enabled ? t("composerSettings.on") : t("composerSettings.off"), action: logo && <Switch aria-label={t("logo.show")} checked={logo.enabled} onCheckedChange={(enabled) => setLogo({ ...logo, enabled })} disabled={controlsDisabled} />, content: (
+                    <div data-tour="composer-logo" className="space-y-3">
+                      <p className="text-xs text-muted-foreground">{t("logo.hint")}</p>
+                      <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_auto]">
+                        <LogoControls showSwitch={false} logo={logo} disabled={controlsDisabled} onChange={setLogo} onRemove={() => setLogo(null)} />
+                        <div className={cn("relative mx-auto overflow-hidden rounded-xl bg-stone-800", outputFormat === "original" ? "aspect-video w-48 self-start" : "aspect-[9/16] w-36")}>
+                          {youtubeThumbnailUrl
+                            ? <div className="absolute inset-0 scale-110 bg-cover bg-center blur-[2px]" style={{ backgroundImage: `url(${youtubeThumbnailUrl})` }} />
+                            : <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_30%,oklch(0.55_0.05_50),oklch(0.22_0.01_50))]" />}
+                          {/* Where the hook title and the captions go, so the logo can be kept clear of them. */}
+                          {outputFormat !== "original" && <p aria-hidden className="absolute inset-x-2 top-[12%] text-center text-[9px] font-bold leading-tight text-white/60">{t("previewHook")}</p>}
+                          {outputFormat !== "original" && addSubtitles && <span aria-hidden className="absolute inset-x-6 top-[76%] h-2 rounded-full bg-white/35" />}
+                          {logo?.enabled && (
+                            <LogoLayer logo={logo} frame={outputFormat === "original" ? { width: 1920, height: 1080 } : { width: 1080, height: 1920 }} disabled={controlsDisabled} onChange={setLogo} />
+                          )}
+                        </div>
+                      </div>
+                    </div>
                   ) },
                   { id: "cleanup", label: t("cleanup"), value: cleanupCount > 0 ? t("composerSettings.on") : t("composerSettings.off"), content: (
                     <div className="space-y-4">

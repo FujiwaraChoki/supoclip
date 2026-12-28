@@ -1,3 +1,4 @@
+import { parseLogo, type LogoPlacement } from "@/lib/brand-logo";
 import { isClipLength, type ClipLength } from "@/lib/clip-duration";
 import { isWorkflow, type Workflow, type WorkflowSettingValue } from "@/lib/workflows";
 import { parseEditStylePreference } from "@/lib/fx/edit-style-request";
@@ -23,6 +24,10 @@ export type CreateSettings = {
   advanced?: Partial<Record<Workflow, Record<string, WorkflowSettingValue>>>;
   /** Dynamic edits: the choices that differ from the defaults (intensity included when off), see `editStylePreference`. */
   editStyle?: Partial<EditStyle>;
+  /** The show's logo on new clips. */
+  logo?: LogoPlacement;
+  /** The saved preset these settings came from, and the version (`updated_at`) that was applied. */
+  preset?: { id: string; version: string };
 };
 
 const MAX_ADVANCED_SETTINGS = 40;
@@ -68,5 +73,11 @@ export function parseCreateSettings(value: unknown): CreateSettings {
   }
   const editStyle = parseEditStylePreference(value.editStyle);
   if (editStyle) parsed.editStyle = editStyle;
+  const logo = parseLogo(value.logo);
+  if (logo) parsed.logo = logo;
+  if (isRecord(value.preset)) {
+    const { id, version } = value.preset;
+    if (typeof id === "string" && id && id.length <= 36 && typeof version === "string" && version.length <= 64) parsed.preset = { id, version };
+  }
   return parsed;
 }

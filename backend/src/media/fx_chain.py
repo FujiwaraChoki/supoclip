@@ -38,6 +38,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Literal, Sequence
 
+from ..brand_logo import LogoOverlay, overlay_filters
 from ..edit_fx import env as fx_env
 from ..edit_fx.censor import censored_words
 from ..edit_fx.compat import known_fields, log_dropped
@@ -840,13 +841,15 @@ def run_fx_chain(*, input_path: Path, output_path: Path, head: str, head_label: 
                  on_progress: Callable[[float], None] | None = None,
                  max_short_side: int | None = None,
                  analysis_head: str | None = None,
-                 analysis_head_label: str | None = None) -> FxResult:
+                 analysis_head_label: str | None = None,
+                 logo: LogoOverlay | None = None) -> FxResult:
     """Render ``input_path`` through P1 → P2 → P3 (or P1 → P3 for ``mode="safe"``) into ``output_path``.
 
     head: the complete P1 head ending in [head_label]. Generation: the framing head (no subs). Studio: its full graph
     up to after B-roll with broll_overlays=[] (its B-roll inputs still go in ``broll_inputs``).
     tail: composited()'s tail (e.g. "setsar=1" for `original`), applied in P1 before fps/format.
     encode_args: P3 video encode args; None ⇒ build_final_video_encode_args().
+    logo: drawn in P3 over the finished frame, above the effects and the ASS, so no zoom or shake moves it.
     voice_fragment: a filter_complex fragment producing [fxa_voice0] from input index 1 (== input_path in P3).
     Blocking; call it through ``run_in_thread`` like every render. Never raises for a failed render.
     """
@@ -989,6 +992,9 @@ def run_fx_chain(*, input_path: Path, output_path: Path, head: str, head_label: 
             from .ffmpeg import subtitles_filter_fragment
 
             subs = subtitles_filter_fragment(subtitle_ass_path, fonts_dir)
+        if logo is not None:
+            # P3 reads RGB frames, so the logo is composited before they become BT.709 video.
+            subs = overlay_filters(subs, logo, out_w, out_h, work)
 
         chain_mode = fx_env.fx_chain_mode() if full else "pipe"
         raw_input = ["-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{out_w}x{out_h}", "-r", str(FPS), "-i", "pipe:0"]

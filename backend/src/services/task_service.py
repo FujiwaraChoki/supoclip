@@ -20,8 +20,10 @@ from time import perf_counter
 
 from arq.constants import job_key_prefix, in_progress_key_prefix, expires_extra_ms
 from ..analytics import capture_event, elapsed_seconds, source_kind
+from ..brand_logo import stored_placement
 from ..broll import BRollSession
 from ..workers.job_queue import JobQueue
+from ..repositories.branding_repository import BrandingRepository, Workspace
 from ..repositories.task_repository import TaskRepository
 from ..repositories.task_idempotency_repository import TaskIdempotencyReplay
 from ..repositories.minute_usage_repository import charged_duration
@@ -618,9 +620,12 @@ class TaskService(ClipEditingMixin):
             # Reduced-resolution plans download at their output quality and get
             # a final downscale; 1080p plans keep the renderer's output.
             download_quality, output_short_side = reduced_media_limits(billing)
-            source_range = SourceRange.from_metadata(
-                await self.task_repo.load_source_metadata(self.db, task_id)
-            )
+            source_metadata = await self.task_repo.load_source_metadata(self.db, task_id)
+            source_range = SourceRange.from_metadata(source_metadata)
+            # Loaded before any slow work, so a logo that is gone fails here and not after the analysis.
+            logo = await BrandingRepository.overlay(
+                self.db, Workspace.of_task(task_row), stored_placement(source_metadata.get("logo"))
+            ) if (source_metadata or {}).get("logo") else None
             media_key = self._build_cache_key(
                 url, source_type, processing_mode, download_quality, source_range
             )
@@ -915,6 +920,8 @@ class TaskService(ClipEditingMixin):
                 # A partial download is a concatenated timeline. Render against
                 # local timestamps, then store the clip against the source.
                 render_segment = localize_segment(seg, time_map) if time_map else seg
+                if logo:
+                    render_segment = {**render_segment, "logo": logo}
                 if seg.get("use_source_title"):
                     # A task's title can be edited. Keep it out of the shared source cache.
                     title = task_row.get("source_title")

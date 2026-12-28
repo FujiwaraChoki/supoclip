@@ -146,7 +146,11 @@ before a task is created or minutes are charged. Example body:
 {"source": {"url": "https://www.youtube.com/watch?v=VIDEO_ID"}, "clip_length": "long"}
 ```
 
-The preset controls AI selection and the render cap, and is kept for resume and
+Optional `preset_id` fills in every field the request leaves out from a saved
+preset, and optional `logo` puts a logo on every clip (see
+[Presets and logos](#presets-and-logos)).
+
+`clip_length` controls AI selection and the render cap, and is kept for resume and
 styling regeneration. Pause and filler removal may shorten the result; a source
 shorter than the requested duration can only produce a shorter clip. Existing
 clients that omit the field keep Auto behavior. The web app passes the account's
@@ -578,6 +582,47 @@ Source file:
   - Whether B-roll integration is configured
 - `POST /upload`
   - Upload a source video
+
+### Presets and logos
+
+Source files: `backend/src/api/routes/branding.py`, `backend/src/clip_presets.py`, `backend/src/brand_logo.py`
+
+Presets and logos belong to the caller's active workspace: a person's own, or a
+team's, where every member can use and change them. Sessions and API keys both work.
+
+- `POST /logos`
+  - Upload a logo: multipart field `logo`, PNG, JPEG or WebP, up to 5 MB. Returns `{"logo": {"id", "width", "height"}}`. The file is decoded, stripped of metadata and stored as a PNG of at most 1024 pixels; anything else, SVG included, returns 422 `INVALID_LOGO`
+- `GET /logos/{logo_id}`
+  - The stored PNG
+- `GET /presets`
+  - List presets
+- `POST /presets`
+  - Save `{"name", "settings", "logo"}`. A name already in use returns 409 `PRESET_NAME_TAKEN`
+- `PATCH /presets/{preset_id}`
+  - Change any of the three; `"logo": null` takes the logo off
+- `DELETE /presets/{preset_id}`
+  - Delete a preset. Clips already made keep their look and logo
+
+`settings` takes these create-task fields: `clip_length`, `caption_template`,
+`add_subtitles`, `font_options`, `output_format`, `include_broll`,
+`cut_long_pauses`, `pause_threshold_ms`, `remove_filler_words`,
+`filtered_words` and `edit_style`. Anything else returns 422 `INVALID_PRESET`.
+
+A logo placement is `{"id", "x", "y", "size", "opacity", "enabled"}`. `x` and `y`
+(0 to 1) place it within the free space: 0 is the left or top edge, 0.5 the
+middle, 1 the right or bottom edge. `size` is the logo's longer side as a share
+of the frame's shorter side. An enabled logo stays visible throughout the clip
+unless you add `"timing": {"show_seconds": 3, "hide_seconds": 7}` inside the logo
+object. Both values are whole seconds from 1 to 600. Each finished clip starts
+with the logo visible, then hides it and repeats the cycle across cuts.
+
+```json
+{"source": {"url": "https://www.youtube.com/watch?v=VIDEO_ID"}, "preset_id": "PRESET_ID"}
+```
+
+- Fields in the request win over the preset. `"logo": null` makes this project without the preset's logo.
+- The project keeps a copy of the look and the placement, so changing or deleting the preset later never changes existing clips.
+- An unknown preset returns 404 `PRESET_NOT_FOUND`, and another workspace's logo 422 `LOGO_NOT_FOUND`, before anything is charged.
 
 ### Dynamic edits assets
 

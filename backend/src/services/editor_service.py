@@ -17,7 +17,9 @@ import threading
 import uuid
 from typing import get_args
 
+from ..brand_logo import LogoOverlay, LogoPlacement, clip_placement
 from ..media.render_ranges import burned_hook_title
+from ..repositories.branding_repository import BrandingRepository, Workspace
 from ..editor_document import (
     CaptionStyle,
     EditDocument,
@@ -663,6 +665,20 @@ async def document_footage(document: EditDocument) -> dict:
     return files
 
 
+async def document_logo(task_id: str, document: EditDocument) -> LogoOverlay | None:
+    """The logo a draft shows, with its pixels, from the workspace the project belongs to."""
+    from ..database import AsyncSessionLocal
+    from ..repositories.task_repository import TaskRepository
+
+    if document.logo is None or not document.logo.enabled:
+        return None
+    async with AsyncSessionLocal() as db:
+        task = await TaskRepository.get_task_by_id(db, task_id)
+        if not task:
+            raise ValueError("Task no longer exists")
+        return await BrandingRepository.overlay(db, Workspace.of_task(task), document.logo)
+
+
 def upgrade_document(
     document: dict,
     clip: dict,
@@ -670,6 +686,7 @@ def upgrade_document(
     broll_placements: list | None = None,
     duration: float | None = None,
     fx_sidecar: dict | None = None,
+    logo: LogoPlacement | None = None,
 ) -> dict:
     """Fill fields that drafts saved by older editor versions don't have.
 
@@ -678,8 +695,12 @@ def upgrade_document(
     key, or null) of a clip generated with them (``fx_sidecar`` is the clip's
     ``load_clip_edit_fx``) is seeded from its plan, the original included.
     A draft whose ``fx`` the user set, even to the inert "removed" state, keeps it.
+    ``logo`` is the clip's logo; a draft that has its own, also one switched off, keeps it.
     """
     from ..caption_templates import get_template
+
+    if document.get("logo") is None and logo is not None:
+        document = {**document, "logo": logo.model_dump()}
 
     if document.get("fx") is None:
         seeded = doc_fx_from_sidecar(fx_sidecar, duration or 0.0) if fx_sidecar and duration else None
@@ -1022,6 +1043,7 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
                 await run_in_thread(storage.local_path, cache["video_path"]) if cache and cache.get("video_path") else None
             )
             source_settings = await service._load_task_source_settings(task_id)
+            logo = clip_placement(task.get("logo"), clip.get("logo"))
             caption_path = await run_in_thread(storage.local_path, clip["file_path"], metadata_only=True)
             caption_settings = load_clip_caption_settings(caption_path) or {}
             from ..clip_source_map import load_clip_broll, load_clip_edit_fx
@@ -1160,6 +1182,7 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
                         ],
                         **({"fx": seeded_fx} if seeded_fx is not None else {}),
                         **({"captionRows": caption_rows} if caption_rows is not None else {}),
+                        **({"logo": logo.model_dump()} if logo is not None else {}),
                     }
                 )
                 .validate_duration(duration)
@@ -1384,6 +1407,9 @@ async def apply_rendered_export_to_clip(
                     fx_meta=fx_meta,
                     hook_title=hook_title,
                 )
+                # Later re-renders of this clip start from the source again and draw the same logo once.
+                if document.logo is not None:
+                    await BrandingRepository.set_clip_logo(db, task_id, clip_id, document.logo)
                 # Move job rows atomically in the same transaction so polling/downloads never 404.
                 await store.migrate_jobs(old_key, new_key, db=db)
                 if reference != str(clip_path):
@@ -1456,6 +1482,7 @@ async def export_editor(ctx, task_id: str, clip_id: str, filename: str, job_id: 
                 raise ValueError("Clip no longer exists")
         payload = job["request"]
         document = EditDocument.model_validate(payload["document"])
+        logo = await document_logo(task_id, document)
         apply_to_clip = bool(payload.get("apply_to_clip"))
         draft_revision = payload.get("draft_revision")
         job_result: dict = {}
@@ -1478,6 +1505,7 @@ async def export_editor(ctx, task_id: str, clip_id: str, filename: str, job_id: 
                     broll_files,
                     should_cancel=render.stop.is_set,
                     on_progress=render.report,
+                    **({"logo": logo} if logo else {}),
                 )
             if document_needs_fx(document):
                 fx_level, applied_warp = fx_render_outcome(outcome)
@@ -1946,6 +1974,7 @@ async def combine_editor(ctx, task_id: str, clip_id: str, filename: str, job_id:
             initial["fx"] = fx
         document = EditDocument.model_validate(initial).validate_duration(cursor)
         fx_render = document_needs_fx(document)
+        logo = await document_logo(task_id, document)
         with tempfile.TemporaryDirectory(prefix="combine_", dir=directory) as temp:
             work = Path(temp)
             commands += [
@@ -1992,6 +2021,7 @@ async def combine_editor(ctx, task_id: str, clip_id: str, filename: str, job_id:
                         broll_files,
                         should_cancel=render.stop.is_set,
                         on_progress=lambda percent: render.report(50 + percent // 2),
+                        **({"logo": logo} if logo else {}),
                     )
                 fx_sidecar = combined_fx_sidecar(document, all_words, outcome) if fx_render else None
                 await cap_export_for_plan(task_id, work / f"export-{job_id}.mp4")
@@ -2065,6 +2095,8 @@ async def combine_editor(ctx, task_id: str, clip_id: str, filename: str, job_id:
                                 "template": document.captions.template,
                             }} if fx_sidecar is not None else {}),
                         )
+                        if document.logo is not None:
+                            await BrandingRepository.set_clip_logo(db, task_id, new_id, document.logo)
                         if reference != str(clip_path):
                             from ..repositories.media_repository import queue_delete
                             await queue_delete(db, str(clip_path))
