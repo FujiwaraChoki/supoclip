@@ -50,20 +50,24 @@ hayai build
 
 The packages it makes are not signed.
 
-## Release
+## Releases
 
-1. Set the new `version` in `Cargo.toml`, run `cargo check` so `Cargo.lock` follows, and merge.
-2. Push the tag `desktop-v<version>` on that commit. The `Desktop release` workflow builds for Windows and Linux into a draft release.
-3. On a Mac with the certificate, make the signed file for both kinds of Mac and add it to the draft:
+They make themselves. The `Desktop release` workflow runs every night and does nothing unless the app, or a font built into it,
+changed since the last release; texts and tests don't count. Otherwise it builds for Mac, Windows and Linux, signs the Mac app, has
+Apple notarise it and publishes all three files as `desktop-v<version>`. [/downloads](https://www.supoclip.com/downloads) offers the
+newest release within 15 minutes. If one system fails, nothing is published and the next run tries again.
 
-   ```bash
-   SIGN_IDENTITY="Developer ID Application" NOTARY_PROFILE=supoclip ./package-mac.sh
-   gh release upload desktop-v<version> target/dist/SupoClip-mac.dmg
-   ```
+- **Version:** the last number goes up by itself (`next-version.sh`). For 0.2.0, write that into `Cargo.toml` and `Cargo.lock` with
+  `./set-version.sh 0.2.0`.
+- **Not waiting for the night:** `gh workflow run desktop-release.yml`. With `-f try=true` it builds and signs even without a change, and
+  publishes nothing.
+- **Secrets:** they belong to the environment `desktop-release`, which only `main` can use. `MAC_CERTIFICATE` is a "Developer ID
+  Application" certificate with its key (a `.p12` in base64), `MAC_CERTIFICATE_PASSWORD` opens it. `NOTARY_KEY`, `NOTARY_KEY_ID` and
+  `NOTARY_ISSUER` are an App Store Connect API key with the role Developer.
+- **By hand:** `./package-mac.sh` makes the Mac file. `SIGN_IDENTITY` and `NOTARY_PROFILE`, explained in the script, have it signed and
+  notarised.
 
-   `NOTARY_PROFILE` is the name given to `xcrun notarytool store-credentials` once. Without it Apple does not check the app, and
-   macOS warns whoever opens it.
-4. Try the files, then publish the draft. Keep it a pre-release.
+Windows and Linux files are not signed, so Windows warns whoever opens the app for the first time.
 
 ## The pictures on the sign-in screen
 

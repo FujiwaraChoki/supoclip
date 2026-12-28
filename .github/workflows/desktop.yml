@@ -8,12 +8,12 @@ on:
     paths:
       - desktop/**
       - "!desktop/**.md"
-      - "!desktop/package-mac.sh"
+      - "!desktop/*.sh"
   pull_request:
     paths:
       - desktop/**
       - "!desktop/**.md"
-      - "!desktop/package-mac.sh"
+      - "!desktop/*.sh"
       - .github/workflows/desktop.yml
 
 permissions:
