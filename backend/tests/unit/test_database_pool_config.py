@@ -1,4 +1,5 @@
 import pytest
+from asyncpg.exceptions import InternalClientError
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from src import database
@@ -54,3 +55,19 @@ def test_unbounded_pool_settings_are_rejected(monkeypatch, name, value):
     monkeypatch.setenv(name, value)
     with pytest.raises(ValueError):
         _build_engine("postgresql+asyncpg://localhost/test")
+
+
+def test_a_connection_that_does_not_answer_is_replaced():
+    dialect = _build_engine("postgresql+asyncpg://localhost/test").sync_engine.dialect
+
+    class Connection:
+        def __init__(self, error=None):
+            self.error = error
+
+        def ping(self):
+            if self.error:
+                raise self.error
+
+    assert dialect.do_ping(Connection())
+    # PostgreSQL has said goodbye to an idle session, but the connection does not count as closed yet.
+    assert not dialect.do_ping(Connection(InternalClientError("cannot switch to state 15; another operation (2) is in progress")))
