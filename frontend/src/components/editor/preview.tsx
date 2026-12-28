@@ -57,6 +57,8 @@ import { storedCueId } from "@/lib/fx/studio-scene";
 import type { InspectorTab } from "./inspector";
 import { cn } from "@/lib/utils";
 import { Panel, ToolButton } from "./studio-ui";
+import { logoVisibleAt } from "@/lib/brand-logo";
+import { LogoLayer } from "@/components/branding/logo-layer";
 import { TextLayers } from "./text-layers";
 import { usePreviewResolution } from "./use-preview-resolution";
 
@@ -147,6 +149,8 @@ interface Props {
   doc: EditDocument;
   asset: EditorState;
   endpoint: string;
+  /** Whose workspace the logo is in. */
+  taskId?: string;
   segmentIndex: number;
   select: (index: number) => void;
   time: number;
@@ -170,6 +174,7 @@ export const Preview = memo(function Preview({
   doc,
   asset,
   endpoint,
+  taskId,
   segmentIndex,
   select,
   time,
@@ -189,6 +194,7 @@ export const Preview = memo(function Preview({
   const stageRef = useRef<HTMLDivElement>(null);
   const pictureRef = useRef<HTMLDivElement>(null);
   const [previewWidth, setPreviewWidth] = useState(270);
+  const logoLayer = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null),
     audioRef = useRef<{ context: AudioContext; gain: GainNode } | null>(null);
   // One hidden, muted player per stock video, kept in step with the clip.
@@ -566,6 +572,12 @@ export const Preview = memo(function Preview({
             };
         }
         const editTime = outputTime(currentDoc, index, video.currentTime);
+        // Use the same clock as the picture, even during a hold or a cut. Keep the image decoded between appearances.
+        const logo = currentDoc.logo;
+        if (logoLayer.current && logo) {
+          const hidden = !!logo.timing && !logoVisibleAt(logo, o ?? toOutput(warp, editTime));
+          if (logoLayer.current.hidden !== hidden) logoLayer.current.hidden = hidden;
+        }
         const editClock = warped && o !== undefined ? toEdit(warp, Math.min(o, warp.outDuration - 1e-6)) : editTime;
         const fxFrame: EditorFxFrame | undefined = needsFx ? {
           o: warped ? o ?? toOutput(warp, editTime) : undefined,
@@ -640,6 +652,8 @@ export const Preview = memo(function Preview({
     asset.height,
     asset.width,
     doc.segments,
+    doc.logo?.enabled,
+    doc.logo?.timing,
     doc.framing,
     doc.effects,
     doc.broll,
@@ -861,6 +875,17 @@ export const Preview = memo(function Preview({
             }}
           />
           <TextLayers doc={doc} asset={asset} time={time} index={segmentIndex} playing={playing} videoRef={videoRef} update={update} resolution={resolution} timelineDraft={textDraft} fxSession={session} pause={pausePlayback} onPreviewDraft={setPreviewTextDraft} />
+          {doc.logo?.enabled && (
+            <div ref={logoLayer}>
+              <LogoLayer
+                logo={doc.logo}
+                frame={size}
+                taskId={taskId}
+                onBegin={pausePlayback}
+                onChange={(logo, gesture) => update((d) => ({ ...d, logo }), gesture)}
+              />
+            </div>
+          )}
           {guides && (
             <div className="pointer-events-none absolute inset-x-[8%] top-[10%] bottom-[20%] rounded-lg border border-dashed border-white/60">
               <span className="absolute -top-5 text-[10px] text-white/70">

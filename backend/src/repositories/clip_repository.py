@@ -57,6 +57,13 @@ def _fx_meta(row: Any) -> Dict[str, Any]:
     return {"fx_meta": value} if isinstance(value, dict) and value else {}
 
 
+def _clip_logo(row: Any) -> Dict[str, Any]:
+    """``{"logo": …}`` for a clip whose logo differs from its project's (``enabled: false`` = taken off)."""
+    value = getattr(row, "logo", None)
+    value = json.loads(value) if isinstance(value, str) else value
+    return {"logo": value} if isinstance(value, dict) else {}
+
+
 def _with_fx_meta(statement: str) -> str:
     """The newest clip INSERT with ``fx_meta`` added (column, value and upsert)."""
     out = statement.replace(
@@ -71,8 +78,9 @@ def _with_fx_meta(statement: str) -> str:
     return out
 
 
+# ``logo`` is read through ``to_jsonb`` so a worker that starts before the column exists reads none.
 _CLIP_COLUMNS = """id, task_id, filename, file_path, start_time, end_time, duration,
-       text, relevance_score, reasoning, clip_order, created_at"""
+       text, relevance_score, reasoning, clip_order, created_at, to_jsonb(generated_clips)->'logo' AS logo"""
 _SCORE_COLUMNS = """virality_score, hook_score, engagement_score, value_score, shareability_score, hook_type,
        hook_title"""
 _WORKFLOW_COLUMNS = "workflow_role, part_number, workflow_meta"
@@ -314,6 +322,7 @@ class ClipRepository:
                     "part_number": getattr(row, "part_number", None),
                     "workflow_meta": _workflow_meta(getattr(row, "workflow_meta", None)),
                     **_fx_meta(row),
+                    **_clip_logo(row),
                 }
             )
 
@@ -406,6 +415,7 @@ class ClipRepository:
             "video_url": f"/tasks/{row.task_id}/clips/{row.id}/file",
             "thumbnail_url": clip_thumbnail_url(row.task_id, row.id, row.filename),
             **_fx_meta(row),
+            **_clip_logo(row),
         }
 
     @staticmethod

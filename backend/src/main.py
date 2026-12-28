@@ -243,6 +243,7 @@ def create_app(
     from .api.routes.admin_feedback import router as admin_feedback_router
     from .api.routes.billing import router as billing_router
     from .api.routes.api_keys import router as api_keys_router
+    from .api.routes.branding import router as branding_router
     from .api.routes.account import router as account_router
     from .api.routes.social import router as social_router
     from .api.routes.agent import router as agent_router
@@ -263,6 +264,7 @@ def create_app(
     app.include_router(admin_feedback_router)
     app.include_router(billing_router)
     app.include_router(api_keys_router)
+    app.include_router(branding_router)
     app.include_router(account_router)
     app.include_router(social_router)
     app.include_router(agent_router)

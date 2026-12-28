@@ -1085,3 +1085,21 @@ def test_download_errors_keep_their_wording():
 
     assert user_facing_error(StreamSourceError("This VOD is private")) == "This VOD is private"
     assert user_facing_error(YouTubeGeoRestrictedError()) == str(YouTubeGeoRestrictedError())
+
+
+@pytest.mark.asyncio
+async def test_every_clip_of_a_project_is_rendered_with_its_logo(monkeypatch):
+    """The pixels travel with the render: a worker on another machine has no copy of the upload."""
+    from src.brand_logo import LogoOverlay
+    from src.repositories.branding_repository import BrandingRepository, Workspace
+
+    service = build_task_service()
+    placement = {"id": "00000000-0000-4000-8000-000000000001", "x": 1, "y": 0, "size": 0.3, "opacity": 1, "enabled": True}
+    service.task_repo.get_task_by_id = AsyncMock(return_value={"status": "queued", "user_id": "user-1", "team_id": "team-1"})
+    service.task_repo.load_source_metadata = AsyncMock(return_value={"logo": placement})
+    load = AsyncMock(return_value=b"png")
+    monkeypatch.setattr(BrandingRepository, "logo_png", load)
+    await service.process_task("task-1", "https://www.youtube.com/watch?v=demo", "youtube")
+    segment = service.video_service.create_single_clip.await_args.args[1]
+    assert segment["logo"] == LogoOverlay(b"png", 1, 0, 0.3)
+    assert load.await_args.args[1] == Workspace("user-1", "team-1")

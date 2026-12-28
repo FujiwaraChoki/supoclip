@@ -14,11 +14,13 @@ import hashlib
 import json
 import os
 import subprocess
+import tempfile
 import time
 import uuid
 
 from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
+from .brand_logo import LogoOverlay, LogoPlacement, overlay_filters
 from .edit_fx.contracts import (Beat, EditStyle, FxCue, FxKind, GradeId, Mood, MusicBed, Sensitivity, Timing)
 from .edit_fx.contracts import EDIT_FX_VERSION, is_fx_template
 
@@ -244,6 +246,8 @@ class EditDocument(Model):
     fx: Optional[DocFx] = None           # None ⇔ key absent. NEVER serialised as null (see rules)
     # Interview caption rows (S). None <=> the key is absent, like ``fx``: drafts without them stay byte-identical.
     captionRows: Optional[CaptionRows] = None
+    # The show's logo. None <=> the key is absent, like ``fx``: drafts without one stay byte-identical.
+    logo: Optional[LogoPlacement] = None
 
     @model_serializer(mode="wrap")
     def _omit_unset_fx(self, handler):   # VERBATIM: keeps every non-FX document byte-identical to today (AI-H1)
@@ -252,6 +256,8 @@ class EditDocument(Model):
             data.pop("fx", None)
         if data.get("captionRows") is None:
             data.pop("captionRows", None)
+        if data.get("logo") is None:
+            data.pop("logo", None)
         return data
 
     def validate_duration(self, duration: float):
@@ -889,6 +895,7 @@ class RenderDocumentContext:
     - ``segments``: ``(id, s_start, s_end)`` play order, continuous-merged (the E mapping, matte and face track).
     - ``base_video``: ``"layout"`` or ``"clean"`` (a session face track is used only on its own base).
     - ``run_render_hooks``: ``RenderHooks(should_cancel, on_progress)``.
+    - ``logo``: the logo drawn over the finished frame, or None.
 
     ``render_document_fx`` returns its render outcome (an object or dict with ``level`` and ``applied_warp``);
     ``render_document`` passes it back to its caller.
@@ -909,6 +916,7 @@ class RenderDocumentContext:
     base_video: Literal["layout", "clean"]
     session_dir: Path
     run_render_hooks: RenderHooks
+    logo: LogoOverlay | None = None
 
 
 def fx_render_outcome(result: Any) -> tuple[str, list[dict]]:
@@ -937,7 +945,8 @@ def _voice_fragment(segments: list[tuple[str, float, float]]) -> str:
 def _fx_render_context(document: EditDocument, *, source: Path, output: Path, ass: Path, fonts: Path | None,
                        overlays: list[dict], geometry: str, effect_filters: str, width: int, height: int,
                        audio: bool, encode_args: list[str], base_video: Literal["layout", "clean"],
-                       directory: Path, hooks: RenderHooks) -> RenderDocumentContext:
+                       directory: Path, hooks: RenderHooks,
+                       logo: LogoOverlay | None = None) -> RenderDocumentContext:
     """The studio's P1 head (cuts, framing, ``doc.effects``, B-roll; no subtitles) and the rest of the context."""
     from .media.broll_overlay import broll_input_args, broll_overlay_graph
 
@@ -977,6 +986,7 @@ def _fx_render_context(document: EditDocument, *, source: Path, output: Path, as
         base_video=base_video,
         session_dir=directory,
         run_render_hooks=hooks,
+        logo=logo,
     )
 
 
@@ -989,9 +999,11 @@ def render_document(
     *,
     should_cancel=None,
     on_progress=None,
+    logo: LogoOverlay | None = None,
 ):
     """Render a draft. ``broll_files`` maps footage keys to local files; B-roll
     whose footage is missing is left out rather than failing the export.
+    ``logo`` is the draft's logo with its pixels, drawn over everything else.
 
     A draft with dynamic edits (``document_needs_fx``) renders through
     ``editor_fx_render.render_document_fx`` and returns its outcome; any other
@@ -1079,7 +1091,7 @@ def render_document(
         ctx = _fx_render_context(
             document, source=source, output=output, ass=ass, fonts=fonts, overlays=overlays, geometry=geometry,
             effect_filters=effect_filters, width=width, height=height, audio=audio, encode_args=video_encode,
-            base_video=base_video, directory=directory, hooks=RenderHooks(should_cancel, on_progress),
+            base_video=base_video, directory=directory, hooks=RenderHooks(should_cancel, on_progress), logo=logo,
         )
         try:
             return editor_fx_render.render_document_fx(document, ctx)   # ctx: RenderDocumentContext (dataclass, WP15a)
@@ -1103,6 +1115,10 @@ def render_document(
     )
     write_ass(ass, document, width, height)
     subtitles = subtitles_filter_fragment(ass, fonts or Path("fonts"))
+    logo_scratch = None
+    if logo is not None:
+        logo_scratch = tempfile.TemporaryDirectory(prefix=".logo-", dir=directory)
+        subtitles = overlay_filters(subtitles, logo, width, height, Path(logo_scratch.name), source=source)
     if overlays:
         # Footage fills the output frame over the framed, graded picture and
         # under the captions, as in the preview.
@@ -1157,3 +1173,5 @@ def render_document(
         raise
     finally:
         ass.unlink(missing_ok=True)
+        if logo_scratch is not None:
+            logo_scratch.cleanup()

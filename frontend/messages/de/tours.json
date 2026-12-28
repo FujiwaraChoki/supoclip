@@ -165,6 +165,20 @@
       "body": "Während du arbeitest, bleiben deine Änderungen ein Entwurf. Drück auf Clip speichern, um sie in den Clip in deiner Bibliothek zu übernehmen. Exportieren lädt eine Kopie herunter und lässt deinen Clip, wie er ist."
     }
   },
+  "clip-presets": {
+    "intro": {
+      "title": "Gib jeder Show ihren eigenen Look",
+      "body": "Speichere Untertitel, Format und Logo einer Show als Vorlage und nutze sie für jede neue Folge."
+    },
+    "logo": {
+      "title": "Dein Logo in jedem Clip",
+      "body": "Lade es einmal hoch und zieh es an die gewünschte Stelle. Es liegt in jedem Clip, und im Editor kannst du es für einzelne Clips verschieben oder ausschalten."
+    },
+    "save": {
+      "title": "Als Vorlage speichern",
+      "body": "Wenn die Einstellungen passen, speichere sie hier unter dem Namen der Show. Beim nächsten Mal wählst du nur noch die Show aus."
+    }
+  },
   "skip": "Überspringen",
   "live-clipping": {
     "intro": {

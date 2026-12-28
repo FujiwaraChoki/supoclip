@@ -181,6 +181,8 @@ PostgreSQL 15. Schema in `init.sql`. Mixed naming conventions:
 | `src/segment_edges.py` | A segment's stored reviewed edges (`edge_seconds`): when they can be trusted, and the record of their move onto the source's timeline |
 | `src/media/scene_context.py`, `src/media/screen_text.py`, `src/media/source_captions.py` | Fill-first 9:16 plan, local OCR, text the source burns in |
 | `src/clip_editor.py` | Clip trim, split, merge, export presets |
+| `src/brand_logo.py` | Show logos: upload checks, placement, the overlay every renderer draws last |
+| `src/clip_presets.py` | Presets per workspace (create-task fields + logo), filled in when a task is created |
 | `src/editor_document.py` | Clip studio draft model (segments, words, captions, framing, B-roll) and server render |
 | `src/workflows/` | Workflows (series, topic, recap, trailer): contracts, options/gate, units, outline, planners, solvers |
 | `src/services/ai_edit_service.py` | Studio AI editing: Sonnet 5.5 plans typed operations, applied and validated here |

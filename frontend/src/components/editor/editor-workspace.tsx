@@ -43,6 +43,7 @@ import {
   type EditDocument,
 } from "@/lib/editor/document";
 import { DEFAULT_EDIT_STYLE, isFxTemplate } from "@/lib/fx/core/types";
+import type { LogoPlacement } from "@/lib/brand-logo";
 import { cn } from "@/lib/utils";
 import type { TextDraft } from "@/lib/editor/render";
 import { editorRequest, useEditor } from "./use-editor";
@@ -141,6 +142,7 @@ export function EditorWorkspace({
   const queryClient = useContext(QueryClientContext);
   const tourNavigate = useCallback(() => {}, []);
   const t = useTranslations("editor");
+  const tHome = useTranslations("home");
   const endpoint = `/api/tasks/${taskId}/clips/${clip.id}/editor`;
   const editor = useEditor(endpoint),
     doc = editor.document,
@@ -471,7 +473,11 @@ export function EditorWorkspace({
     }
     onSelect(id);
   };
-  const applyAll = useCallback(async (style: CaptionStyle) => {
+  /** Changes the drafts of the project's other clips; `change` gets each clip's draft and its endpoint. */
+  const changeOthers = useCallback(async (
+    change: (document: EditDocument, url: string, signal: AbortSignal) => EditDocument | Promise<EditDocument>,
+    done: string,
+  ) => {
     applyAllControlRef.current?.abort();
     const control = new AbortController();
     applyAllControlRef.current = control;
@@ -484,46 +490,45 @@ export function EditorWorkspace({
         const url = `/api/tasks/${taskId}/clips/${c.id}/editor`;
         const state = await readyEditor(url, control.signal);
         control.signal.throwIfAborted();
-        const baseDoc = state.draft.document;
-        let nextDoc: EditDocument = remapCaptionTransforms(baseDoc, {
-          ...baseDoc,
-          captions: style,
-        });
-        // Resolve FX caption templates on the server when applying an animated template to another clip.
-        if (isFxTemplate(style.template) || nextDoc.fx) {
-          try {
-            const resolved = await editorRequest<{ document: EditDocument }>(
-              `${url}/fx/resolve`,
-              "POST",
-              { document: nextDoc, style: nextDoc.fx?.style ?? DEFAULT_EDIT_STYLE },
-              control.signal,
-            );
-            nextDoc = resolved.document;
-          } catch {
-            if (control.signal.aborted) throw control.signal.reason;
-            /* Fall back to saving the caption style directly when FX isn't planned or enabled on that clip. */
-          }
-        }
+        const document = await change(state.draft.document, url, control.signal);
         await editorRequest(
           url,
           "PATCH",
-          {
-            basis: state.basis,
-            revision: state.draft.revision,
-            document: nextDoc,
-          },
+          { basis: state.basis, revision: state.draft.revision, document },
           control.signal,
         );
-        // Drop any stale browser cache for the updated clip so opening it loads the applied style.
+        // Drop any stale browser cache for the updated clip so opening it loads the change.
         removeDraft(draftCacheKey(url));
       }
-      if (!control.signal.aborted) toast.success(t("workspace.styleApplied"));
+      if (!control.signal.aborted) toast.success(done);
     } catch (e) {
       if (!control.signal.aborted) toast.error(editorMessage(t, (e as Error).message));
     } finally {
       if (applyAllControlRef.current === control) applyAllControlRef.current = null;
     }
   }, [clip.id, clips, saveEditor, t, taskId]);
+  const applyAll = useCallback((style: CaptionStyle) => changeOthers(async (baseDoc, url, signal) => {
+    const nextDoc: EditDocument = remapCaptionTransforms(baseDoc, { ...baseDoc, captions: style });
+    // Resolve FX caption templates on the server when applying an animated template to another clip.
+    if (!isFxTemplate(style.template) && !nextDoc.fx) return nextDoc;
+    try {
+      const resolved = await editorRequest<{ document: EditDocument }>(
+        `${url}/fx/resolve`,
+        "POST",
+        { document: nextDoc, style: nextDoc.fx?.style ?? DEFAULT_EDIT_STYLE },
+        signal,
+      );
+      return resolved.document;
+    } catch {
+      if (signal.aborted) throw signal.reason;
+      /* Fall back to saving the caption style directly when FX isn't planned or enabled on that clip. */
+      return nextDoc;
+    }
+  }, t("workspace.styleApplied")), [changeOthers, t]);
+  const applyLogoToAll = useCallback(
+    (logo: LogoPlacement) => changeOthers((document) => ({ ...document, logo }), tHome("logo.appliedToAll")),
+    [changeOthers, tHome],
+  );
   const combine = async () => {
     combineControlRef.current?.abort();
     const control = new AbortController();
@@ -1043,6 +1048,7 @@ export function EditorWorkspace({
                 doc={doc}
                 asset={asset}
                 endpoint={endpoint}
+                taskId={taskId}
                 segmentIndex={index}
                 select={setSegmentIndex}
                 time={time}
@@ -1073,6 +1079,8 @@ export function EditorWorkspace({
                 seek={seekSource}
                 update={updateEditor}
                 applyAll={applyAll}
+                applyLogoToAll={clips.length > 1 ? applyLogoToAll : undefined}
+                taskId={taskId}
                 endpoint={endpoint}
                 brollId={brollId}
                 selectBroll={selectBroll}

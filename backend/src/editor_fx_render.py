@@ -41,6 +41,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Iterable, Sequence
 
+from .brand_logo import overlay_filters
 from .edit_fx import env as fx_env
 from .edit_fx.caption_style import fx_caption_style_from_document
 from .edit_fx.censor import censored_words
@@ -728,10 +729,14 @@ def _legacy_render(document, ctx, *, head: str, head_label: str, broll_inputs: l
 
     filters = [head]
     label = head_label
-    if ass is not None:
-        # render_document's legacy graph falls back to ./fonts the same way.
-        fonts = getattr(ctx, "fonts_dir", None) or Path("fonts")
-        filters.append(f"{label}{subtitles_filter_fragment(ass, fonts)}[fxs_subs]")
+    # render_document's legacy graph falls back to ./fonts the same way.
+    fonts = getattr(ctx, "fonts_dir", None) or Path("fonts")
+    burned = overlay_filters(
+        subtitles_filter_fragment(ass, fonts) if ass is not None else None, getattr(ctx, "logo", None),
+        int(ctx.out_w), int(ctx.out_h), output.parent, source=Path(ctx.input_path),
+    )
+    if burned:
+        filters.append(f"{label}{burned}[fxs_subs]")
         label = "[fxs_subs]"
     filters.append(f"{label}fps=30[fxs_out]")
     voice = getattr(ctx, "voice_fragment", None)
@@ -866,6 +871,7 @@ def render_document_fx(document, ctx) -> dict:
                 scratch_dir=work, encode_args=encode_args, has_audio=has_audio,
                 should_cancel=should_cancel, on_progress=progress,
                 analysis_head=analysis_head, analysis_head_label=analysis_head_label,
+                **({"logo": ctx.logo} if getattr(ctx, "logo", None) is not None else {}),
             )
 
         head, head_label, head_inputs = ctx.head, ctx.head_label, broll_inputs

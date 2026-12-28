@@ -2693,8 +2693,11 @@ def render_reframed_clip_ffmpeg(
     input_ranges: Optional[List[Tuple[float, float]]] = None,
     input_output_offsets: Optional[List[float]] = None,
     normalize_copied_audio: bool = False,
+    logo: Optional[Any] = None,
 ) -> Tuple[bool, int, int]:
     """Render the final framed clip and (optionally) burn subtitles in one pass.
+
+    ``logo`` (``brand_logo.LogoOverlay``) is drawn over everything else, captions included.
 
     Collapsing reframing + subtitle burn + optional short-side cap into a single
     encode avoids extra generations of re-encode loss. When ``input_start`` and
@@ -2759,6 +2762,16 @@ def render_reframed_clip_ffmpeg(
         if subtitle_ass_path and fx_request is None
         else None
     )
+    captioned = subs is not None
+
+    def with_logo(frame_width: int, frame_height: int) -> Optional[str]:
+        """The subtitles and the logo, for frames of this size at the end of a chain."""
+        if logo is None:
+            return subs
+        from ..brand_logo import overlay_filters
+
+        return overlay_filters(subs, logo, frame_width, frame_height, Path(output_path).parent, source=input_path)
+
     clip_dur_for_broll = (
         float(input_duration)
         if direct_slice
@@ -2859,11 +2872,11 @@ def render_reframed_clip_ffmpeg(
                 input_path, output_path, head, head_label, out_w, out_h, overlays,
                 subtitle_ass_path, fonts_dir, fx_request, fx_report, tail=tail,
                 encode_args=build_final_video_encode_args(**encode), has_audio=has_audio,
-                max_short_side=max_short_side,
+                max_short_side=max_short_side, logo=logo,
             )
         graph, label = broll_overlay_graph(head_label, overlays, out_w, out_h)
         cap_scale = short_side_scale_filter(out_w, out_h, max_short_side)
-        post = ",".join(part for part in (hdr_tonemap, subs, tail, cap_scale) if part)
+        post = ",".join(part for part in (hdr_tonemap, with_logo(out_w, out_h), tail, cap_scale) if part)
         if post:
             graph = f"{graph};{label}{post}[v]"
             label = "[v]"
@@ -2902,7 +2915,8 @@ def render_reframed_clip_ffmpeg(
             return ok, out_w, out_h
         # A source already within 1080p/60 SDR (and any plan short-side cap) can be copied.
         cap_scale = short_side_scale_filter(out_w, out_h, max_short_side)
-        if not direct_slice and not direct_multi and not subs and not needs_scale and not needs_fps and not cap_scale and not is_hdr:
+        burned = with_logo(out_w, out_h)
+        if not direct_slice and not direct_multi and not burned and not needs_scale and not needs_fps and not cap_scale and not is_hdr:
             if normalize_copied_audio and has_audio:
                 # The intermediate has edge fades but no loudness adjustment. Studio uses it
                 # for playback and applies the user's volume to it on export.
@@ -2923,15 +2937,15 @@ def render_reframed_clip_ffmpeg(
             filters.append(f"scale={out_w}:{out_h}:flags=lanczos,setsar=1")
         if hdr_tonemap:
             filters.append(hdr_tonemap)
-        if needs_fps and not subs:
+        if needs_fps and not captioned:
             filters.append(f"fps={MAX_OUTPUT_FPS}")
-        if subs:
-            filters.append(subs)
+        if burned:
+            filters.append(burned)
         if cap_scale:
             filters.append(cap_scale)
         elif not needs_scale:
             filters.append("setsar=1")
-        if subs:
+        if captioned:
             encode_fps: int | str = OUTPUT_FPS
             encode_level = "4.1"
         elif needs_fps or source_fps is None:
@@ -2986,7 +3000,6 @@ def render_reframed_clip_ffmpeg(
     if plan and plan["mode"] == "split":
         left = plan["regions"]["left"]
         right = plan["regions"]["right"]
-        vstack_tail = f",{subs}" if subs else ""
         stacked = (
             f"[0:v]split=2[l][r];"
             f"[l]crop={left['tile_w']}:{left['tile_h']}:{left['tile_x']}:{left['tile_y']},"
@@ -2997,7 +3010,8 @@ def render_reframed_clip_ffmpeg(
         )
         if overlays or fx_request is not None:
             return composited(f"{stacked}[base]", "[base]", 1080, 1920), 1080, 1920
-        video_filter = f"{stacked}{vstack_tail}{_cap_suffix(1080, 1920)}[v]"
+        burned = with_logo(1080, 1920)
+        video_filter = f"{stacked}{f',{burned}' if burned else ''}{_cap_suffix(1080, 1920)}[v]"
         command = [
             "ffmpeg", "-y", "-i", str(input_path),
             "-filter_complex", video_filter,
@@ -3014,8 +3028,8 @@ def render_reframed_clip_ffmpeg(
         encode = {} if fx_request is not None else _pan_encode_settings(input_path, video_filter)
         if overlays or fx_request is not None:
             return composited(f"[0:v]{video_filter}[base]", "[base]", 1080, 1920, **encode), 1080, 1920
-        if subs:
-            video_filter = f"{video_filter},{subs}"
+        if burned := with_logo(1080, 1920):
+            video_filter = f"{video_filter},{burned}"
         video_filter = f"{video_filter}{_cap_suffix(1080, 1920)}"
         command = [
             "ffmpeg", "-y", "-i", str(input_path),
@@ -3063,7 +3077,9 @@ def render_reframed_clip_ffmpeg(
         )
         effective_complex = native_complex if native_complex is not None else video_filter
         post_cap = None if native_complex is not None else cap_scale
-        post = ",".join(part for part in (hdr_tonemap, subs, post_cap) if part)
+        # A native cap already composes the smaller frame.
+        burned = with_logo(1080, 1920) if native_complex is None else with_logo(final_w, final_h)
+        post = ",".join(part for part in (hdr_tonemap, burned, post_cap) if part)
         if post:
             graph = f"{effective_complex};[vout]{post}[v]"
             map_label = "[v]"
@@ -3109,8 +3125,8 @@ def render_reframed_clip_ffmpeg(
         )
         if hdr_tonemap:
             video_filter = f"{video_filter},{hdr_tonemap}"
-        if subs:
-            video_filter = f"{video_filter},{subs}"
+        if burned := with_logo(final_w, final_h):
+            video_filter = f"{video_filter},{burned}"
     elif direct_kb_capped:
         video_filter = (
             video_filter
@@ -3121,13 +3137,13 @@ def render_reframed_clip_ffmpeg(
         )
         if hdr_tonemap:
             video_filter = f"{video_filter},{hdr_tonemap}"
-        if subs:
-            video_filter = f"{video_filter},{subs}"
+        if burned := with_logo(final_w, final_h):
+            video_filter = f"{video_filter},{burned}"
     else:
         if hdr_tonemap:
             video_filter = f"{video_filter},{hdr_tonemap}"
-        if subs:
-            video_filter = f"{video_filter},{subs}"
+        if burned := with_logo(1080, 1920):
+            video_filter = f"{video_filter},{burned}"
         if cap_scale:
             video_filter = f"{video_filter},{cap_scale}"
     if direct_multi:
@@ -3163,6 +3179,7 @@ def _render_fx_chain(
     encode_args: List[str],
     has_audio: bool,
     max_short_side: Optional[int] = None,
+    logo: Optional[Any] = None,
 ) -> bool:
     """One ``run_fx_chain`` render of a ``composited()`` branch. Per-render files go next to the output."""
     from .fx_chain import run_fx_chain
@@ -3187,6 +3204,7 @@ def _render_fx_chain(
         has_audio=has_audio,
         should_cancel=options.get("should_cancel"),
         max_short_side=max_short_side,
+        **({"logo": logo} if logo is not None else {}),
     )
     options["result"] = result
     return bool(result.ok)

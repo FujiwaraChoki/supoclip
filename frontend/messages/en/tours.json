@@ -165,6 +165,20 @@
       "body": "Your edits are kept as a draft while you work. Press Save clip to put them into the clip in your library. Export downloads a copy and leaves your clip as it is."
     }
   },
+  "clip-presets": {
+    "intro": {
+      "title": "Give each show its own look",
+      "body": "Save a show's captions, format and logo as a preset, then use it for every new episode."
+    },
+    "logo": {
+      "title": "Your logo on every clip",
+      "body": "Upload it once, then drag it where you want it. It's drawn on every clip, and you can move it or switch it off for one clip in the editor."
+    },
+    "save": {
+      "title": "Save it as a preset",
+      "body": "When the settings look right, save them here under the show's name. Next time, pick the show and generate."
+    }
+  },
   "skip": "Skip",
   "live-clipping": {
     "intro": {

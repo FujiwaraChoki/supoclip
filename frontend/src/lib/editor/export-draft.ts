@@ -24,6 +24,7 @@ import {
   type EditDocument,
   type EditorState,
 } from "./document";
+import { drawLogo, loadLogoImage } from "@/lib/brand-logo";
 import { drawEditorFrame, loadEditorFont, loadEditorFxResources, type BRollLayer, type EditorFxSession } from "./render";
 
 /** Dynamic-edit documents export at a fixed 30 fps on the F clock, like the server's P2 (non-warped: E == F). */
@@ -91,7 +92,7 @@ export async function exportDraft(
   preset: string,
   signal: AbortSignal,
   progress: (value: number) => void,
-  mixOptions: OfflineMixOptions = {},
+  { taskId, ...mixOptions }: OfflineMixOptions & { /** Whose workspace the logo is in. */ taskId?: string } = {},
 ) {
   assertBrowserExportable(doc);
   signal.throwIfAborted();
@@ -124,6 +125,7 @@ export async function exportDraft(
       throw new Error("Could not load the edit fonts. Use background export.");
     }
   }
+  const logo = doc.logo?.enabled ? { placement: doc.logo, image: await loadLogoImage(doc.logo.id, taskId, signal) } : null;
   const useLayout = !!asset.hasLayout && doc.framing.fit === "auto" && doc.framing.aspect === "vertical";
   const mediaUrl = useLayout ? url.replace(/clean\.mp4$/, "layout.mp4") : url;
   // Behind-the-speaker text and reactions are refused above, so no matte or GIF is needed here.
@@ -249,6 +251,7 @@ export async function exportDraft(
             } finally {
               brollSample?.close();
             }
+            if (logo) drawLogo(ctx, logo.image, logo.placement, at);
             await videoSource.add(at, end - start);
             progress(
               Math.min(99, Math.round(((at + end - start) / duration) * 100)),
@@ -304,6 +307,7 @@ export async function exportDraft(
             } finally {
               brollSample?.close();
             }
+            if (logo) drawLogo(ctx, logo.image, logo.placement, frame.at);
             await videoSource.add(frame.at, 1 / FX_EXPORT_FPS);
             done += 1;
             progress(Math.min(99, Math.round((done / total) * 100)));

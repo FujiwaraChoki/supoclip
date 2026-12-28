@@ -207,6 +207,17 @@ export const FEATURE_TOURS: readonly FeatureTour[] = [
     ],
   },
   {
+    // Saved looks for a show, and its logo on every clip.
+    // Placeholder: set to the day this reaches users.
+    id: "clip-presets",
+    releasedAt: "2026-12-29T00:00:00Z",
+    steps: [
+      { target: "composer-presets", message: "intro", side: "top", intro: true },
+      { target: "composer-logo", message: "logo", side: "right", settingsSection: "logo" },
+      { target: "composer-presets", message: "save", side: "top" },
+    ],
+  },
+  {
     id: "composer-settings",
     releasedAt: "2026-11-06T00:00:00Z",
     steps: [{ target: "composer-settings", message: "settings", side: "top" }],

@@ -165,6 +165,20 @@
       "body": "Suas edições ficam como rascunho enquanto você trabalha. Clique em Salvar clipe para colocá-las no clipe da sua biblioteca. Exportar baixa uma cópia e deixa seu clipe como está."
     }
   },
+  "clip-presets": {
+    "intro": {
+      "title": "Dê a cada programa seu próprio visual",
+      "body": "Salve as legendas, o formato e o logo de um programa como predefinição e use em cada episódio novo."
+    },
+    "logo": {
+      "title": "Seu logo em todos os clipes",
+      "body": "Envie uma vez e arraste para onde quiser. Ele aparece em todos os clipes, e no editor você pode movê-lo ou desligá-lo em um clipe só."
+    },
+    "save": {
+      "title": "Salve como predefinição",
+      "body": "Quando os ajustes estiverem bons, salve aqui com o nome do programa. Da próxima vez, escolha o programa e gere."
+    }
+  },
   "skip": "Pular",
   "live-clipping": {
     "intro": {

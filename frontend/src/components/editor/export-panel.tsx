@@ -280,6 +280,7 @@ export const ExportPanel = memo(function ExportPanel({
           preset,
           control.signal,
           setProgress,
+          { taskId },
         );
         if (userId) void trackClipExport({ userId, surface: "editor", format: preset });
         toast.success(t("export.exported"));

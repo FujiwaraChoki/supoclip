@@ -147,7 +147,9 @@ export function useEditor(endpoint: string) {
   const assetRef = useRef<EditorState | null>(null);
   const revision = useRef(0),
     saved = useRef(""),
-    originalKey = useRef("");
+    originalKey = useRef(""),
+    // Whether the server's draft has a logo. Taking it out again (undo) must then be said, not left out.
+    hasLogo = useRef(false);
   const conflictRef = useRef(false);
   const rebuildingRef = useRef(false);
   const inFlight = useRef<Promise<void> | null>(null);
@@ -271,7 +273,7 @@ export function useEditor(endpoint: string) {
       if (!h || !a) return;
       const key = docKey(h.present);
       if (key === saved.current) return;
-      const document = h.present;
+      const document = h.present.logo || !hasLogo.current ? h.present : { ...h.present, logo: null };
       if (mounted.current) setStatus("Saving…");
       const operation = (async () => {
         try {
@@ -282,6 +284,7 @@ export function useEditor(endpoint: string) {
           );
           revision.current = result.revision;
           saved.current = key;
+          hasLogo.current ||= Boolean(document.logo);
           conflictRef.current = false;
           if (result.basis && assetRef.current && result.basis !== assetRef.current.basis) {
             assetRef.current = { ...assetRef.current, basis: result.basis };
@@ -345,6 +348,8 @@ export function useEditor(endpoint: string) {
         revision.current = state.draft.revision;
         setSavedRevision(state.draft.revision);
         saved.current = docKey(state.draft.document);
+    hasLogo.current = Boolean(state.draft.document.logo);
+        hasLogo.current = Boolean(state.draft.document.logo);
         originalKey.current = docKey(state.original);
         let h: History = {
           past: [],

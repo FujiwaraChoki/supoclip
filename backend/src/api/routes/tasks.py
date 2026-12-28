@@ -29,6 +29,7 @@ from ... import clip_archive
 
 from ...repositories.generation_allowance_guard import generation_allowance_guard, GenerationAllowanceBusy
 from ...repositories.task_run_guard import task_run_guard, TaskRunBusy
+from ...repositories.branding_repository import Workspace
 from ...repositories.task_repository import TaskRepository
 from ...repositories.task_idempotency_repository import (
     TaskIdempotencyConflict,
@@ -99,6 +100,7 @@ from ...stream_source import (
 from ...source_status import POST_LIVE, detail_for_state, live_source_detail, live_state
 from ...font_registry import is_font_accessible
 from ...clip_duration import normalize_clip_length, validate_clip_length
+from ...clip_presets import PresetError, apply_preset
 from ...clip_cleanup import (
     new_task_cleanup_settings,
     normalize_clip_cleanup_settings,
@@ -1305,6 +1307,13 @@ async def _create_task(
     live_request = _parse_live_request(raw_source)
     if auth_ctx is None:
         auth_ctx = await _get_auth_context(request, db)
+    try:
+        # Filled in once here, so a whole video's or a stream's later parts repeat this branding.
+        data = await apply_preset(db, Workspace(auth_ctx.user_id, auth_ctx.team_id), data)
+    except PresetError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.to_detail()) from None
+    logo: Optional[Dict[str, Any]] = data.get("logo")
+    logo_kwargs = {"logo": logo} if logo else {}
     if raw_source.get("parts") is not None:
         if raw_source.get("parts") != PARTS_ALL:
             raise HTTPException(status_code=422, detail='source.parts must be "all"')
@@ -1442,6 +1451,8 @@ async def _create_task(
         upload_options["workflow_options"] = workflow_options
     if edit_style_json:
         upload_options["edit_style"] = edit_style_json
+    if logo:
+        upload_options["logo"] = logo
     if requested_range is not None:
         # Two parts of one upload are two jobs. Whole-video keys are unchanged.
         upload_options["source_range"] = requested_range.key()
@@ -1474,7 +1485,7 @@ async def _create_task(
         if source_key:
             existing = await TaskRepository.find_active_source_task(
                 db, user_id, source_key, team_id=team_id,
-                output_format=output_format, **edit_identity,
+                output_format=output_format, **edit_identity, **logo_kwargs,
             )
             if existing is not None:
                 return await _bind_existing_task(
@@ -1613,7 +1624,7 @@ async def _create_task(
                 if source_key:
                     existing = await TaskRepository.find_active_source_task(
                         db, user_id, source_key, team_id=team_id,
-                        output_format=output_format, **edit_identity,
+                        output_format=output_format, **edit_identity, **logo_kwargs,
                     )
                     if existing is not None:
                         return await _bind_existing_task(
@@ -1644,6 +1655,7 @@ async def _create_task(
                             "source_key": source_key,
                             "output_format": output_format,
                             "clip_length": clip_length,
+                            **logo_kwargs,
                         }} if source_key else {}),
                     )
                 except TaskIdempotencyReplay:
@@ -1669,6 +1681,7 @@ async def _create_task(
                             "clip_length": clip_length,
                             "enqueued_at": datetime.now(timezone.utc).isoformat(),
                             **({"source_key": source_key} if source_key else {}),
+                            **logo_kwargs,
                             **_stream_resolution_metadata(stream_metadata),
                             **({SOURCE_RANGE_KEY: source_range.to_metadata()} if source_range else {}),
                             **({"live": live_capture.metadata()} if live_capture is not None else {}),
@@ -1733,6 +1746,7 @@ async def _create_task(
                     "output_format": output_format,
                     "clip_length": clip_length,
                     **({"edit_intensity": edit_style.intensity} if edit_style.active else {}),
+                    **({"logo": True} if logo else {}),
                     **({"preview": True} if preview else {}),
                 },
             )

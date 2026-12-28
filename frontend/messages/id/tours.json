@@ -165,6 +165,20 @@
       "body": "Editanmu disimpan sebagai draf selama kamu bekerja. Tekan Simpan klip untuk memasukkannya ke klip di pustakamu. Ekspor mengunduh salinan dan membiarkan klipmu seperti semula."
     }
   },
+  "clip-presets": {
+    "intro": {
+      "title": "Beri setiap acara tampilannya sendiri",
+      "body": "Simpan teks, format, dan logo acara sebagai preset, lalu pakai untuk setiap episode baru."
+    },
+    "logo": {
+      "title": "Logo kamu di setiap klip",
+      "body": "Unggah sekali, lalu seret ke tempat yang kamu mau. Logo tampil di setiap klip, dan di editor kamu bisa memindahkan atau mematikannya untuk satu klip."
+    },
+    "save": {
+      "title": "Simpan sebagai preset",
+      "body": "Kalau pengaturannya sudah pas, simpan di sini dengan nama acaranya. Lain kali, tinggal pilih acaranya dan buat klip."
+    }
+  },
   "skip": "Lewati",
   "live-clipping": {
     "intro": {

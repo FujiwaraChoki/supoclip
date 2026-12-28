@@ -27,7 +27,18 @@ caption styling, framing, audio gain, and video effects separately from the medi
 - Drag the preview vertically to position captions. Use **Framing** to drag the
   subject, choose fit/fill, zoom, and select vertical, square, or original format.
 - **Audio** controls exported gain/muting. Playback speed changes preview only.
-- **Effects** affect the video independently of the caption layer.
+- **Effects** affect the video independently of the caption layer. The **Logo**
+  section lets you add, replace or hide the logo. In Create and Studio, drag it
+  anywhere in the preview or pick one of nine positions. Drag a corner to resize it.
+  Turn on **Show intermittently** to alternate between visible and hidden intervals.
+  By default the logo appears for 3 seconds, hides for 7 seconds and repeats.
+  You can change both durations and save them in a preset. Studio playback shows
+  the result after cuts and speed changes.
+  **Use on all clips** changes the other clips' drafts, which still
+  need saving. The logo is drawn last, over captions and effects, and only in the
+  finished video: the studio works on media without it, so saving again never
+  stacks a second one. `document.logo` is the clip's own placement, and saving it to
+  the clip keeps it in `generated_clips.logo`; a clip without one follows its project.
 - Undo/redo covers draft changes. **Restore original** resets the editing baseline
   and is itself undoable. Original generated files remain on the results page.
 - Caption styles can be saved on the current device and applied to all task clips.

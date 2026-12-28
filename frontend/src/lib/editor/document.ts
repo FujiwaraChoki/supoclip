@@ -1,3 +1,4 @@
+import type { LogoPlacement } from "@/lib/brand-logo";
 import { censoredWords } from "@/lib/fx/core/censor";
 import { joinWords, splitWords } from "@/lib/fx/core/spacing";
 import { mappedBeats, mappedCues } from "@/lib/fx/core/mapping";
@@ -133,6 +134,8 @@ export interface EditDocument {
   fx?: DocFx | null;
   /** Interview caption rows (source seconds), seeded with the session; absent on other clips. See CaptionRows. */
   captionRows?: CaptionRows | null;
+  /** The show's logo, drawn over everything. Absent when the clip never had one; switched off keeps it with `enabled: false`. */
+  logo?: LogoPlacement | null;
 }
 /**
  * Per-shot caption rows of an interview clip (mirror of `editor_document.CaptionRows`): the look captions sit on the
