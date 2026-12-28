@@ -1409,6 +1409,8 @@ class _Planner:
     def music(self, cues: Sequence[FxCue]) -> Optional[MusicBed]:
         if not (self.style.active and self.style.music):
             return None
+        if self.style.music_mood == "auto" and self.beats_meta.source == "heuristic":
+            return None     # nobody judged the mood (nothing is spoken, or the model failed): a guess can be cruel
         if self.serious:
             mood = None if self.style.music_mood == "auto" else "inspiring"
         else:

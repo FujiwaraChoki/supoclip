@@ -573,3 +573,28 @@ async def test_export_binds_the_session_fx_inputs_around_a_dynamic_edits_render(
         assert (await editor_store.job(key, job))["status"] == "completed"
         assert bound == ([{"status": "ready", **asset}] if expect_bound else [])
     assert rendered == [(True, False), (False, False)]
+
+
+def test_a_clip_that_came_without_a_song_gets_none_from_another_change():
+    """Its video plays music already, or nobody could judge the mood (see ``video_service._without_second_song``)."""
+    on = resolve_document_fx(doc([(0, 60)], fx=planned()), BOLD, seed=1, layout_has_zoompan=True)
+    assert on.fx.music is not None
+    quiet = doc([(0, 60)], fx={**on.fx.model_dump(), "music": None})
+    assert resolve_document_fx(quiet, EditStyle(intensity="max"), seed=1, layout_has_zoompan=True).fx.music is None
+    # Asked for by hand: a mood, or the switch off and on again.
+    picked = resolve_document_fx(quiet, EditStyle(intensity="bold", music_mood="chill"), seed=1, layout_has_zoompan=True)
+    assert picked.fx.music.mood == "chill"
+    off = resolve_document_fx(quiet, EditStyle(intensity="bold", music=False), seed=1, layout_has_zoompan=True)
+    assert resolve_document_fx(off, BOLD, seed=1, layout_has_zoompan=True).fx.music is not None
+
+
+def test_edits_turned_on_in_the_studio_leave_a_videos_own_music_alone():
+    draft = doc([(0, 60)], fx=planned())
+    resolve = lambda d, style: resolve_document_fx(  # noqa: E731
+        d, style, seed=1, layout_has_zoompan=True, has_music=True)
+    assert resolve(draft, BOLD).fx.music is None
+    assert resolve(draft, EditStyle(intensity="bold", music_mood="chill")).fx.music.mood == "chill"
+    # Switched off and on again: that is somebody asking for a song.
+    off = resolve(resolve(draft, BOLD), EditStyle(intensity="bold", music=False))
+    on = resolve(off, BOLD)
+    assert on.fx.music is not None and resolve(on, EditStyle(intensity="max")).fx.music is not None

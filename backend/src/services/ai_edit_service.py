@@ -537,8 +537,12 @@ def _apply_fx_setting(doc: dict, setting: str, value: str, seed: int) -> Optiona
     else:
         new = text
     fx = _fx(doc, seed)
+    chosen = {key: new}
+    if key == "music" and new and fx.get("music") is None and fx["style"].get("music_mood", "auto") == "auto":
+        # Asked for: "auto" may leave the draft without a song (the video has its own, or its mood is not known).
+        chosen["music_mood"] = fx.get("mood") or "chill"
     try:
-        fx["style"] = EditStyle.model_validate({**fx["style"], key: new}).model_dump()
+        fx["style"] = EditStyle.model_validate({**fx["style"], **chosen}).model_dump()
     except ValidationError:
         return f"{setting}: {value!r} isn't one of the choices"
     return None
@@ -833,6 +837,7 @@ async def apply_plan(
     fx_allowed: bool = False,
     fx_seed: int = 0,
     layout_has_zoompan: bool = False,
+    has_music: bool = False,
     fx_flag: bool = True,
     fx_baseline: Optional[dict] = None,
 ) -> tuple[EditDocument, list[str]]:
@@ -1023,7 +1028,8 @@ async def apply_plan(
         style = result.fx.style if result.fx else EditStyle()
         try:
             result = resolve_document_fx(
-                result, style, seed=result.fx.seed if result.fx else fx_seed, layout_has_zoompan=layout_has_zoompan
+                result, style, seed=result.fx.seed if result.fx else fx_seed, layout_has_zoompan=layout_has_zoompan,
+                has_music=has_music,
             ).validate_duration(duration)
         except NeedsPlan:
             notes.append("Press Plan edits to tag beats first")
@@ -1224,6 +1230,7 @@ async def ai_edit_job(ctx: dict, job_id: str) -> None:
                 document, plan, duration, width, height, fx_allowed=True,
                 fx_seed=int(request.get("fx_seed") or 0),
                 layout_has_zoompan=bool(request.get("layout_has_zoompan")),
+                has_music=bool(request.get("has_music")),
                 fx_flag=bool(request.get("fx_flag", True)),
                 fx_baseline=request.get("fx_baseline"),
             )

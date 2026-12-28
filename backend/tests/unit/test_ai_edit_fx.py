@@ -141,6 +141,10 @@ async def test_setting_the_intensity_re_resolves_the_automatic_effects():
     toggled, _ = await apply_fx(draft(fx=planned(style={"intensity": "bold"})),
                                 {"type": "set", "setting": "fx.music", "value": "off"})
     assert toggled.fx.style.music is False and toggled.fx.music is None
+    # A draft that came without a song gets one when somebody asks for it.
+    asked, _ = await apply_fx(draft(fx=planned(style={"intensity": "bold"}, mood="funny")),
+                              {"type": "set", "setting": "fx.music", "value": "on"})
+    assert asked.fx.music is not None and asked.fx.music.mood == "funny"
 
 
 async def test_fx_templates_are_accepted_and_resolve_style_only():

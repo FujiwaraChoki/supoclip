@@ -872,6 +872,7 @@ async def start_ai_edit(
             },
             "fx_seed": _draft_fx_seed(document, task_id, clip_id),
             "layout_has_zoompan": _layout_has_zoompan(state, document),
+            "has_music": bool(state.get("hasMusic")),
         }
 
     pool = await JobQueue.get_pool()
@@ -1067,7 +1068,7 @@ async def fx_resolve(task_id: str, clip_id: str, request: Request, db: AsyncSess
     try:
         resolved = await run_in_thread(
             resolve_document_fx, document, style, seed=seed,
-            layout_has_zoompan=_layout_has_zoompan(state, document),
+            layout_has_zoompan=_layout_has_zoompan(state, document), has_music=bool(state.get("hasMusic")),
         )
         resolved.validate_duration(state["duration"])
     except NeedsPlan:

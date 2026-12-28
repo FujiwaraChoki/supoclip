@@ -169,8 +169,20 @@ def make_assets(directory: Path):
         "fps": fps or 30,
         "duration": duration,
         "hasAudio": audio,
+        "hasMusic": audio and _plays_music(source, duration),
         "waveform": waveform,
     }
+
+
+def _plays_music(source: Path, duration: float) -> bool:
+    """Whether the clip has music or an audience of its own, so that dynamic edits lay no song over it."""
+    from ..media.source_music import needs_no_song
+
+    try:
+        return needs_no_song(source, [(0.0, duration)])
+    except Exception as exc:  # noqa: BLE001 - never costs the session; a missing song is the smaller mistake
+        logging.getLogger(__name__).warning("source_music_failed error=%s", type(exc).__name__)
+        return True
 
 
 EDITOR_FONTS = set(get_args(CaptionStyle.model_fields["font"].annotation))
