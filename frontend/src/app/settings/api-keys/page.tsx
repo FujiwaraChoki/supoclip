@@ -18,6 +18,7 @@ import { useCopyText } from "@/lib/copy-text";
 import { GITHUB_URL } from "@/lib/site";
 import { KeyClientSetup } from "@/components/mcp-setup";
 import { AssistantConnect } from "@/components/assistant-connect";
+import { DesktopSessions } from "@/components/settings/desktop-sessions";
 import { apiKeyKeys, useApiKeys, type ApiKey } from "@/lib/queries/settings-api-keys";
 
 const DOCS = [
@@ -265,6 +266,8 @@ export default function ApiKeysPage() {
           )}
         </div>
       </section>
+
+      <DesktopSessions userId={session.user.id} />
 
       <Dialog open={createOpen} onOpenChange={handleCreateOpenChange}>
         <DialogContent className="sm:max-w-lg">

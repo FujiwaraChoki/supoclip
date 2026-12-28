@@ -17,6 +17,7 @@ endpoints in ``api/routes/mcp_oauth.py``, which use this service:
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
@@ -31,10 +32,12 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..config import get_config
 from ..models import User
 from ..repositories.api_key_repository import ApiKeyRepository
 from ..repositories.mcp_oauth_repository import McpOAuthClientRepository
 from .api_key_service import MAX_KEYS_PER_USER, ApiKeyLimitExceeded, ApiKeyService
+from .desktop_session_service import DesktopSessionService
 
 SCOPE = "supoclip"
 REQUEST_TTL_SECONDS = 1800
@@ -52,7 +55,18 @@ RATE_LIMITS: Dict[str, Tuple[int, int]] = {
     "register:global": (1000, 3600),
     "token": (60, 600),
     "token:global": (3000, 600),
+    # The desktop app's own sign-in (api/routes/desktop_oauth.py), start and token together.
+    "desktop": (60, 600),
+    "desktop:global": (3000, 600),
+    # Every running app swaps its tokens about once an hour.
+    "desktop_refresh": (120, 600),
+    "desktop_refresh:global": (20000, 600),
 }
+
+# The desktop app is a public client built into every server: it is not registered, holds no secret,
+# and may only send the browser back to a port on the computer it runs on.
+DESKTOP_CLIENT_ID = "supoclip-desktop"
+DESKTOP_CLIENT_NAME = "SupoClip Desktop"
 
 _LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
@@ -90,6 +104,19 @@ def redirect_uri_allowed(uri: str) -> bool:
         return ip_address(host).is_loopback
     except ValueError:
         return False
+
+
+def loopback_redirect(uri: str) -> bool:
+    """Plain http to this computer, where only a program on it can listen."""
+    try:
+        return urlsplit(uri).scheme == "http" and redirect_uri_allowed(uri)
+    except ValueError:
+        return False
+
+
+def pkce_challenge(verifier: str) -> str:
+    digest = hashlib.sha256(verifier.encode("utf-8")).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
 
 def clean_client_name(name: Optional[str]) -> str:
@@ -137,6 +164,9 @@ class McpOAuthService:
         )
 
     async def get_client(self, client_id: str) -> Optional[Dict[str, Any]]:
+        if client_id == DESKTOP_CLIENT_ID:
+            # Never handed to the MCP server: desktop sign-in has routes of its own.
+            return None
         row = await McpOAuthClientRepository.get_client(self.db, client_id)
         if row is None:
             return None
@@ -154,6 +184,19 @@ class McpOAuthService:
         if redirect_uri not in (client.get("redirect_uris") or []):
             raise McpOAuthError("invalid_redirect_uri", "redirect_uri is not registered for this client.")
         challenge = str(params.get("code_challenge") or "")
+        return await self._store_request(client, redirect_uri, challenge, params)
+
+    async def create_desktop_request(
+        self, redirect_uri: str, code_challenge: str, state: Optional[str], device: str
+    ) -> str:
+        if len(redirect_uri) > 2000 or not loopback_redirect(redirect_uri):
+            raise McpOAuthError("invalid_redirect_uri", "The desktop app must return to this computer.")
+        client = {"client_id": DESKTOP_CLIENT_ID, "client_name": DESKTOP_CLIENT_NAME}
+        return await self._store_request(client, redirect_uri, code_challenge, {"state": state, "device": device})
+
+    async def _store_request(
+        self, client: Dict[str, Any], redirect_uri: str, challenge: str, params: Dict[str, Any]
+    ) -> str:
         if not 43 <= len(challenge) <= 128:
             raise McpOAuthError("invalid_request", "A PKCE S256 code_challenge is required.")
         request_id = secrets.token_urlsafe(24)
@@ -166,6 +209,7 @@ class McpOAuthService:
             "state": params.get("state"),
             "scopes": [SCOPE],
             "resource": params.get("resource"),
+            "device": params.get("device"),
             "created_at": time.time(),
         }
         await self.redis.set(_REQUEST_KEY.format(request_id), json.dumps(payload), ex=REQUEST_TTL_SECONDS)
@@ -191,16 +235,25 @@ class McpOAuthService:
         keys = await ApiKeyRepository.list_api_keys(self.db, user_id)
         return sum(1 for key in keys if not key.get("revoked"))
 
+    @staticmethod
+    def _may_connect(user: User, request: Dict[str, Any]) -> bool:
+        """Connecting needs a verified address, except the desktop app on a self-hosted server: those often
+        cannot send mail, and whoever runs one decides who has an account."""
+        return bool(user.emailVerified) or (request["client_id"] == DESKTOP_CLIENT_ID and get_config().self_host)
+
     async def describe_request(self, request_id: str, user_id: str) -> Dict[str, Any]:
         request = await self._load_request(request_id)
         user = await self._user(user_id)
         redirect = urlsplit(request["redirect_uri"])
+        # Connectors get an API key, of which there is a limit. The desktop app gets tokens of its own.
+        desktop = request["client_id"] == DESKTOP_CLIENT_ID
         return {
+            "kind": "desktop" if desktop else "connector",
             "client_name": request["client_name"],
             "redirect_host": redirect.hostname or "",
             "scopes": request["scopes"],
-            "email_verified": bool(user.emailVerified),
-            "at_key_limit": await self._active_key_count(user_id) >= MAX_KEYS_PER_USER,
+            "email_verified": self._may_connect(user, request),
+            "at_key_limit": not desktop and await self._active_key_count(user_id) >= MAX_KEYS_PER_USER,
             "max_keys": MAX_KEYS_PER_USER,
             "expires_at": request["created_at"] + REQUEST_TTL_SECONDS,
         }
@@ -208,13 +261,13 @@ class McpOAuthService:
     async def decide(self, request_id: str, user_id: str, approve: bool) -> str:
         """Consume the request and return where to send the browser."""
         if approve:
-            await self._load_request(request_id)
+            request = await self._load_request(request_id)
             user = await self._user(user_id)
-            if not user.emailVerified:
+            if not self._may_connect(user, request):
                 raise McpOAuthError(
                     "email_not_verified", "Verify your email address before connecting an app.", 403
                 )
-            if await self._active_key_count(user_id) >= MAX_KEYS_PER_USER:
+            if request["client_id"] != DESKTOP_CLIENT_ID and await self._active_key_count(user_id) >= MAX_KEYS_PER_USER:
                 raise McpOAuthError(
                     "key_limit",
                     f"You already have {MAX_KEYS_PER_USER} active API keys. Revoke one, then try again.",
@@ -246,6 +299,7 @@ class McpOAuthService:
             "code_challenge": request["code_challenge"],
             "scopes": request["scopes"],
             "resource": request.get("resource"),
+            "device": request.get("device"),
             "user_id": user_id,
             "expires_at": expires_at,
         }
@@ -261,8 +315,8 @@ class McpOAuthService:
         payload.pop("user_id", None)
         return payload
 
-    async def exchange_code(self, code: str, client_id: str) -> Tuple[User, Dict[str, Any]]:
-        """Consume a code once and mint the API key that is the access token."""
+    async def _take_code(self, code: str, client_id: str) -> Dict[str, Any]:
+        """Consume a code once and return what was allowed."""
         raw = await self.redis.getdel(_CODE_KEY.format(hash_secret(code))) if code else None
         if not raw:
             raise McpOAuthError("invalid_grant", "The authorization code is invalid or was already used.")
@@ -271,7 +325,13 @@ class McpOAuthService:
             raise McpOAuthError("invalid_grant", "The authorization code was issued to another client.")
         if float(payload.get("expires_at") or 0) < time.time():
             raise McpOAuthError("invalid_grant", "The authorization code has expired.")
+        return payload
 
+    async def exchange_code(self, code: str, client_id: str) -> Tuple[User, Dict[str, Any]]:
+        """Consume a code once and mint the API key that is the access token of a connector."""
+        if client_id == DESKTOP_CLIENT_ID:
+            raise McpOAuthError("invalid_grant", "The desktop app has tokens of its own.")
+        payload = await self._take_code(code, client_id)
         user = await self._user(payload["user_id"])
         name = f"{payload.get('client_name') or 'MCP client'} connector"[:120]
         try:
@@ -280,6 +340,20 @@ class McpOAuthService:
             raise McpOAuthError("invalid_grant", str(exc)) from exc
         await McpOAuthClientRepository.touch_client(self.db, payload["client_id"])
         return user, created
+
+    async def exchange_desktop_code(self, code: str, redirect_uri: str, code_verifier: str) -> Dict[str, Any]:
+        """What the MCP server's SDK checks for registered clients, for the one that has no secret."""
+        issued = await self.peek_code(code)
+        if issued is None or issued["client_id"] != DESKTOP_CLIENT_ID:
+            raise McpOAuthError("invalid_grant", "The authorization code is invalid or was already used.")
+        proven = hmac.compare_digest(pkce_challenge(code_verifier), issued["code_challenge"])
+        if not proven or redirect_uri != issued["redirect_uri"]:
+            # Somebody else holds this code: nobody may use it any more.
+            await self.redis.getdel(_CODE_KEY.format(hash_secret(code)))
+            raise McpOAuthError("invalid_grant", "The authorization code was issued to another app.")
+        payload = await self._take_code(code, DESKTOP_CLIENT_ID)
+        user = await self._user(payload["user_id"])
+        return await DesktopSessionService(self.db).create(user.id, payload.get("device") or "Computer")
 
     # -- rate limits -------------------------------------------------------------
     async def hit_rate_limit(self, bucket: str, caller: str) -> Tuple[bool, int]:

@@ -601,6 +601,8 @@ async function switchEmail(deps: EmailChangeDeps, actor: EmailChangeActor, oldEm
           RETURNING id
        ), sessions AS (
          DELETE FROM session WHERE "userId" IN (SELECT id FROM updated) AND id <> $2 RETURNING id
+       ), desktops AS (
+         DELETE FROM desktop_sessions WHERE user_id IN (SELECT id FROM updated) RETURNING id
        ), resets AS (
          DELETE FROM verification WHERE value IN (SELECT id FROM updated) AND identifier LIKE 'reset-password:%' RETURNING id
        ), logged AS (

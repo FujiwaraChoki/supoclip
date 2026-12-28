@@ -20,7 +20,7 @@ beforeEach(() => {
   vi.unstubAllGlobals();
   mocks.verified = false;
   window.history.replaceState(null, "", "/settings/api-keys");
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ api_keys: [
+  vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response(JSON.stringify({ api_keys: [
     { id: "key-1", name: "Existing key", key_prefix: "sk_test", created_at: null, last_used_at: null, revoked: false },
   ] }), { status: 200 })));
 });

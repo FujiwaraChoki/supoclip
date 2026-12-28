@@ -5,9 +5,10 @@ import { memoryAdapter } from "better-auth/adapters/memory";
 const state = vi.hoisted(() => ({
   database: { user: [], session: [], account: [], verification: [] },
   send: vi.fn(),
+  sql: vi.fn(),
 }));
 vi.mock("better-auth/adapters/prisma", () => ({ prismaAdapter: () => memoryAdapter(state.database) }));
-vi.mock("@/lib/prisma", () => ({ default: {} }));
+vi.mock("@/lib/prisma", () => ({ default: { $executeRaw: state.sql } }));
 vi.mock("@/server/account-deletion", () => ({ prepareAccountDeletion: vi.fn() }));
 vi.mock("@/server/backend-api", () => ({ fetchBackend: state.send }));
 
@@ -86,6 +87,9 @@ it("revokes existing sessions after a password reset and accepts only the new pa
   const { url } = JSON.parse(resetCall![1].body);
   const token = new URL(url).pathname.split("/").at(-1)!;
   await auth.api.resetPassword({ body: { token, newPassword } });
+  // The desktop app is signed out as well.
+  expect(state.sql).toHaveBeenCalledOnce();
+  expect(state.sql.mock.calls[0][0].join("?")).toBe("DELETE FROM desktop_sessions WHERE user_id = ?");
 
   expect(await auth.api.getSession({ headers: sessionHeaders })).toBeNull();
   await expect(auth.api.signInEmail({ body: { email, password } })).rejects.toThrow();

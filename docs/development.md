@@ -13,6 +13,10 @@ Current repository structure:
 - `frontend/`
   - Next.js app
   - App Router pages, API routes, auth, Prisma schema, UI components
+- `desktop/`
+  - native desktop app in Rust on [hayai](https://github.com/yvescomputer/hayai)
+- `mcp/`
+  - MCP server, a client of the REST API
 - Root files
   - `docker-compose.yml`
   - `init.sql`
@@ -64,6 +68,19 @@ cd backend
 source .venv/bin/activate
 python -m src.workers.run_workers
 ```
+
+## Desktop app
+
+Needs a current Rust toolchain. On Linux it also needs the libraries listed in [`desktop/README.md`](../desktop/README.md#build).
+
+```bash
+cd desktop
+SUPOCLIP_API_URL=http://localhost:8000 SUPOCLIP_APP_URL=http://localhost:3107 cargo run
+cargo test
+cargo clippy --all-targets -- -D warnings
+```
+
+The tests need no server. They run the real window against one that lives in the test and save pictures to `desktop/target/pictures`.
 
 ## Frontend Development Notes
 
@@ -272,7 +289,7 @@ BETTER_AUTH_SECRET=supoclip_better_auth_test_secret
 
 - Backend coverage thresholds are enforced during `pytest`.
 - Frontend coverage thresholds are enforced during `pnpm run test:coverage`.
-- GitHub Actions runs separate `backend`, `frontend`, and `e2e` jobs with Postgres and Redis service containers.
+- GitHub Actions runs separate `backend`, `frontend`, and `e2e` jobs with Postgres and Redis service containers, and a `desktop` job on Mac, Windows and Linux.
 - Playwright failures retain traces, screenshots, and videos for debugging.
 
 ### Recommended Manual Smoke Test

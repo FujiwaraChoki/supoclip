@@ -68,6 +68,12 @@ Client secrets issued by dynamic registration are stored as given: the SDK
 compares them in plain form. They are not account credentials; PKCE and the
 exact redirect URI protect the code.
 
+## The desktop app
+
+The [desktop app](../desktop/README.md) shares the consent page, the pending requests and the codes, but nothing else. It is a client of its
+own at the backend's `/oauth/*`, gets short-lived tokens instead of an API key, and needs neither the MCP server nor
+`MCP_OAUTH_SECRET`. See the [API reference](./api-reference.md#desktop-app-sign-in-routes).
+
 ## Code
 
 - `mcp/src/supoclip_mcp/oauth.py`: provider for the SDK's `create_auth_routes`,

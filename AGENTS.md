@@ -24,6 +24,7 @@ This repository contains the web app, processing backend, and MCP client:
 - `backend/`: FastAPI + async worker code (`src/api`, `src/services`, `src/repositories`, `src/workers`).
 - `frontend/`: main Next.js app (`src/app`, `src/components`, `src/lib`, `prisma/`).
 - `mcp/`: Python MCP server that connects to the REST API.
+- `desktop/`: native desktop app in Rust (hayai) that connects to the REST API; see `desktop/README.md`.
 - `backend/src/media/`: transcription, captions, timeline, reframing, and ffmpeg helpers.
 
 Infra and bootstrap files live at the root: `docker-compose.yml`, `init.sql`, `.env.example`, and `start.sh`.

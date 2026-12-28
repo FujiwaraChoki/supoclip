@@ -170,6 +170,20 @@ Only free workspaces without pending payments qualify. A workspace can have one 
 
 The app includes feedback submission plumbing via frontend API routes and backend handling. This can be wired to Discord webhooks when configured.
 
+### Desktop app (alpha)
+
+The [desktop app](../desktop/README.md) covers the everyday loop outside the browser:
+
+- **New project:** paste a link or drop in a video, then choose the kind of clips, their length, format and caption style
+- **Library:** every project in the account, with its status
+- **Project:** progress, then the clips to play, save or drag into another app
+- **Settings:** the account and server, light or dark, and sign-out
+
+The clip studio, publishing, the calendar and billing open on the web.
+
+Every computer signed in to the app is listed under **Agents & API** (`/settings/api-keys`), where it can be signed out. Resetting the
+password or changing the sign-in email signs them all out.
+
 ## Core User Workflows
 
 ### 1. Create a task

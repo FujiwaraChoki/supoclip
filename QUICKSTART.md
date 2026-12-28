@@ -14,6 +14,10 @@ The initial build typically takes 5–10 minutes, depending on hardware and conn
 
 The [API docs](http://localhost:8000/docs) run on the backend. Existing installs without `FRONTEND_PORT` keep host port 3001.
 
+## Desktop app (optional)
+
+The [desktop app](desktop/README.md) is an alpha that you build from source. It finds SupoClip on the same computer by itself: choose **Use SupoClip on this computer** and allow it in the browser.
+
 ## Update SupoClip
 
 Let active jobs finish and run `./update.sh` from the same clone. Use `./update.sh --check` to preview changes. The [update guide](docs/setup.md#update-supoclip) covers older clones, downtime, database backups and recovery.
