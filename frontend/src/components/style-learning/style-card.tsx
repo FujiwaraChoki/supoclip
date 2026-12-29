@@ -66,19 +66,26 @@ function Name({ name, onRename }: { name: string; onRename: (name: string) => vo
 }
 
 /** One style that was found: their clip beside a new video made with it, what it is in words, and the ways to change it. */
-export function StyleCard({ run, style, clips, onEdit }: {
+export function StyleCard({ run, style, clips, onEdit, onBusy }: {
   run: string;
   style: LearnedStyle;
   /** The clips it was learned from. */
   clips: readonly LearnedClip[];
   /** Resolves to false when the change couldn't be stored. */
   onEdit: (changes: StyleChanges) => Promise<boolean>;
+  /** A correction started, or it is over (also when the card goes away). Stays the same function. */
+  onBusy: (busy: boolean) => void;
 }) {
   const t = useTranslations("styles");
   const [picked, setPicked] = useState<string | null>(null);
   const [undo, setUndo] = useState<Settings[]>([]);
   const [changed, setChanged] = useState<{ rows: readonly Row[]; mark: number }>({ rows: [], mark: 0 });
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!busy) return;
+    onBusy(true);
+    return () => onBusy(false);
+  }, [busy, onBusy]);
   const { settings } = style;
   const clip = clips.find((item) => item.id === picked) ?? clips.find((item) => item.has_video) ?? clips[0];
 

@@ -51,6 +51,9 @@ export function Results({ run, onChange, onSaved, onDiscard, onGone }: {
   }, [t, onGone]);
   const { edit, settled } = useStyleEdits(run, onChange, onFailed);
   const [saving, setSaving] = useState(false);
+  /** How many styles Claude is changing. Saving now would leave those changes out. */
+  const [correcting, setCorrecting] = useState(0);
+  const onBusy = useCallback((busy: boolean) => setCorrecting((count) => count + (busy ? 1 : -1)), []);
   const [removed, setRemoved] = useState<string | null>(null);
   const button = useRef<HTMLButtonElement | null>(null);
 
@@ -82,7 +85,7 @@ export function Results({ run, onChange, onSaved, onDiscard, onGone }: {
         <p className="mt-1.5 max-w-[62ch] text-pretty text-sm leading-relaxed text-muted-foreground">{t("results.body")}</p>
         <div className="mt-6">
           {styles.map((style) => style.kept ? (
-            <StyleCard key={style.id} run={run.id} style={style} clips={run.clips.filter((clip) => clip.style_id === style.id)}
+            <StyleCard key={style.id} run={run.id} style={style} clips={run.clips.filter((clip) => clip.style_id === style.id)} onBusy={onBusy}
               onEdit={(changes) => { if (changes.kept === false) setRemoved(style.id); return edit(style.id, changes); }} />
           ) : (
             <RemovedStyle key={style.id} name={style.name} focus={removed === style.id} onPutBack={() => { setRemoved(null); void edit(style.id, { kept: true }); }} />
@@ -93,7 +96,7 @@ export function Results({ run, onChange, onSaved, onDiscard, onGone }: {
       </div>
       <PageFoot hint={kept ? t("results.cleanup") : t("results.nothingKept")}>
         {kept > 0
-          ? <Button ref={button} type="button" disabled={saving} onClick={() => void save()}>{saving && <LoadingIcon className="animate-spin" />}{t("results.save", { count: kept })}</Button>
+          ? <Button ref={button} type="button" disabled={saving || correcting > 0} onClick={() => void save()}>{saving && <LoadingIcon className="animate-spin" />}{t("results.save", { count: kept })}</Button>
           : <Button type="button" variant="secondary" disabled={saving} onClick={async () => { setSaving(true); await onDiscard(); setSaving(false); }}>{t("results.discard")}</Button>}
       </PageFoot>
     </main>
