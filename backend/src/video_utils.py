@@ -1,6 +1,5 @@
 """Video utils helpers for the video pipeline."""
 
-import os
 import re
 from dataclasses import dataclass, field, replace
 
@@ -42,7 +41,6 @@ from .media.common import (
 from .media.ffmpeg import (
     NO_CHAPTERS,
     audio_stream_map_args,
-    build_final_video_encode_args,
     burn_ass_subtitles_ffmpeg,
     can_fuse_multi_range,
     clip_thumbnail_path,
@@ -53,7 +51,6 @@ from .media.ffmpeg import (
     rendered_clip_duration,
     rendered_ranges_duration,
     round_to_even,
-    run_ffmpeg_command,
     select_audio_stream_index,
 )
 from .media.source_limits import (
@@ -1279,24 +1276,6 @@ def _without_warp(plan: "FxPlan") -> "FxPlan":
     return plan.model_copy(update={"cues": tuple(c for c in plan.cues if c.kind not in ("speed", "freeze"))})
 
 
-def _burn_logo(path: Path, logo: LogoOverlay) -> bool:
-    """Draw ``logo`` over a finished clip, in place. False leaves the clip as it was."""
-    from .brand_logo import overlay_filters
-
-    marked = path.with_name(f"{path.stem}.logo{path.suffix}")
-    with tempfile.TemporaryDirectory(prefix=".logo-", dir=path.parent) as scratch:
-        width, height = ffprobe_video_size(path)
-        done = run_ffmpeg_command([
-            "ffmpeg", "-y", "-i", str(path), "-vf", overlay_filters(None, logo, width, height, Path(scratch), source=path),
-            "-map", "0:v:0", "-map", "0:a?", *build_final_video_encode_args(), "-c:a", "copy", "-movflags", "+faststart", str(marked),
-        ])
-    if done.returncode != 0:
-        marked.unlink(missing_ok=True)
-        return False
-    os.replace(marked, path)
-    return True
-
-
 def _fleece_base_plan(plan: "FxPlan") -> "FxPlan":
     """The plan under a Fleece layer: the picture's own effects, sound and music. Fleece draws the words and graphics,
     so accents and stickers go, and so do the sounds that only belonged to them. It also cuts between wider and closer
@@ -1806,13 +1785,12 @@ def _render_fx_ladder(
                     still=any(shot.get("reason") == "cover" for shot in plan_report.get("foregrounds") or []),
                     covered=fx_broll_windows(overlays),
                     recording=_fleece_recording(recording_path, effective_keep_ranges, output_offsets),
+                    logo=logo,
                 ),
                 footage=source_clip_path,
                 base=base,
                 output=final_clip_path,
             )
-            if logo is not None and not _burn_logo(final_clip_path, logo):
-                raise fleece.FleeceError("logo", "the logo could not be drawn")
             if _av_mismatch(final_clip_path):
                 raise fleece.FleeceError("check", "audio and video lengths differ")
         except Exception as exc:  # noqa: BLE001 - graphics never cost the clip: go on with the ladder as it was

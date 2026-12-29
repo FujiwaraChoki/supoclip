@@ -6,14 +6,24 @@ import { dirname, extname, join } from "node:path";
 import type { Band } from "../capture/bands.ts";
 import { onProcessEnd } from "../cleanup.ts";
 import type { ResolvedVideo } from "../types.ts";
-import { fileUrl, runFfmpeg, runFfprobe } from "./ffmpeg.ts";
+import { FleeceError } from "../errors.ts";
+import { fileUrl, MAX_PIXELS, runFfmpeg, runFfprobe } from "./ffmpeg.ts";
 import { buildGraph } from "./graph.ts";
-import { probeDetails, type MediaDetails } from "./probe.ts";
+import { probe, probeDetails, type MediaDetails } from "./probe.ts";
 
 export const PRESETS = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"] as const;
 export type Preset = (typeof PRESETS)[number];
 
+/** A final-size, straight-alpha PNG on top of the finished picture. Times are whole seconds. */
+export interface OutputLogo {
+  path: string;
+  x: number;
+  y: number;
+  cycle?: { show: number; hide: number };
+}
+
 export interface RenderOptions {
+  logo?: OutputLogo;
   /**
    * x264 preset. The default is "superfast" with the bit distribution of "veryfast": the same picture as "veryfast" (VMAF
    * 98.7, PSNR 47.5 dB) for 60% of the CPU and about 10% more bytes. Slower presets save bytes, nothing you can see.
@@ -29,10 +39,34 @@ export interface RenderOptions {
   onFrames?: (frames: number) => void;
 }
 
+/** Overlay repeats the one decoded PNG on the output clock, after all cuts, effects and captions. */
+async function logoFilters(logo: OutputLogo, input: number, video: ResolvedVideo): Promise<string[]> {
+  const { path, x, y, cycle } = logo;
+  const image = await probe(path);
+  const seconds = (n: number) => Number.isInteger(n) && n >= 1 && n <= 600;
+  if (!image.still || !image.hasVideo || !Number.isInteger(x) || !Number.isInteger(y) ||
+      x < 0 || y < 0 || x + image.width > video.width || y + image.height > video.height ||
+      (cycle && (!seconds(cycle.show) || !seconds(cycle.hide)))) {
+    throw new FleeceError({ code: "invalid-logo", severity: "error", where: "logo", message: "The logo or its timing is invalid.",
+      fix: "Use a PNG inside the frame and a cycle of 1 to 600 whole seconds each for show and hide." });
+  }
+  const gate = cycle ? `:enable='lt(mod(t+0.000001,${cycle.show + cycle.hide}),${cycle.show})'` : "";
+  return [
+    `[${input}:v:0]format=rgba,scale=out_color_matrix=bt709:out_range=tv,format=yuva420p[logo]`,
+    `[picture][logo]overlay=${x}:${y}:format=yuv420${gate}[branded]`,
+  ];
+}
+
 /** Footage, B-roll, overlay and soundtrack to the finished MP4, in one FFmpeg run. */
 export async function renderVideo(video: ResolvedVideo, overlay: string | undefined, soundtrack: string, out: string, options: RenderOptions = {}): Promise<void> {
   const { preset, crf = 17, threads = Math.min(4, availableParallelism()), details, signal, timeoutMs, onFrames } = options;
   const graph = await buildGraph(video, overlay, { first: 0, frames: video.frames }, threads, { details });
+  const { logo } = options;
+  if (logo) {
+    graph.chains.push(...await logoFilters(logo, graph.count, video));
+    graph.inputs.push("-threads", "1", ...MAX_PIXELS, "-f", "png_pipe", "-i", fileUrl(logo.path));
+    graph.count++;
+  }
   const seconds = String(video.frames / video.fps);
   // A stopped render must not leave half a video under the final name.
   const draft = `${out}.${randomUUID().slice(0, 8)}.part`;
@@ -41,10 +75,11 @@ export async function renderVideo(video: ResolvedVideo, overlay: string | undefi
   const forget = onProcessEnd(removeDraft);
   try {
     await runFfmpeg([
+      ...(logo ? ["-xerror"] : []),
       "-filter_complex_threads", String(threads),
       ...graph.inputs, "-i", fileUrl(soundtrack),
       "-filter_complex", [...graph.chains, `[${graph.count}:a:0]aresample=48000,apad,atrim=end=${seconds}[sound]`].join(";"),
-      "-map", "[picture]", "-map", "[sound]", "-map_metadata", "-1",
+      "-map", logo ? "[branded]" : "[picture]", "-map", "[sound]", "-map_metadata", "-1",
       "-frames:v", String(video.frames), "-r", String(video.fps), "-fps_mode", "cfr",
       "-c:v", "libx264", ...(preset ? ["-preset", preset] : ["-preset", "superfast", "-mbtree", "1", "-rc-lookahead", "10"]), "-crf", String(crf), "-profile:v", "high", "-pix_fmt", "yuv420p", "-threads", String(threads),
       // What YouTube asks for: closed GOPs of half a second to two, two B-frames. aq-mode 3 keeps dark skin and gradients from banding.

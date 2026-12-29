@@ -32,6 +32,18 @@ test("long stretches are cut the same way whatever comes later", () => {
   assert.equal(cut(200, [[0, 10]]), "0-90 90-180 180-200");
 });
 
+test("pieces with repeats count drawn frames and never split inside a repeat run", () => {
+  const repeat = new Uint8Array(300).fill(1);
+  for (let f = 0; f < 300; f += 30) repeat[f] = 0;
+  // Only 10 drawn frames over 300 frames -> stays in a single piece.
+  const narrow = new Uint8Array(300).fill(1);
+  assert.deepEqual(cutPieces(film(300, [[0, 10]]), narrow, repeat), [{ from: 0, to: 300, narrow: true }]);
+  // With a tight narrowLimit of 3 drawn frames, cuts land strictly on repeat === 0 frames.
+  const pieces = cutPieces(film(300, [[0, 10]]), narrow, repeat, 3);
+  assert.deepEqual(pieces.map(({ from, to }) => `${from}-${to}`), ["0-90", "90-180", "180-270", "270-300"]);
+  for (const { from } of pieces) assert.equal(repeat[from], 0);
+});
+
 test("inspection looks when all has landed and between landings, never in the fade out", () => {
   const moments = momentsToInspect({ start: 10, end: 14, anchors: { "items.0": 0, "items.1": 2, late: 5 }, expanded: { html: "", css: "", cues: [], assets: {}, settled: 2.4 } });
   assert.deepEqual(moments.map((t) => Number(t.toFixed(2))), [12.4, 11, 12.92]);
