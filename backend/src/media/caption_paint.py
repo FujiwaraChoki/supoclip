@@ -15,12 +15,14 @@ import threading
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from functools import cache
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
 
+from ..edit_fx.env import fleece_job
 from .common import logger
 
 TEXT_MODEL_PATH = Path(__file__).parent / "models" / "text_detection_ppocrv3_2023may.onnx"
@@ -75,26 +77,85 @@ class PaintBox:
 
 
 _local = threading.local()
+_compile_lock = threading.Lock()
+_MEAN_BGR = (122.67891434, 116.66876762, 104.00698793)
+# The same 9:16 frame at either export resolution, rounded to the network's 32-pixel grid.
+_PORTRAIT = (TRACK_WIDTH, 32 * round(TRACK_WIDTH * 16 / 9 / 32))
+
+
+def _detector(net: Any) -> Any:
+    model = cv2.dnn.TextDetectionModel_DB(net)
+    model.setBinaryThreshold(0.3)
+    model.setPolygonThreshold(0.5)
+    model.setMaxCandidates(200)
+    model.setUnclipRatio(1.6)
+    return model
 
 
 def _text_model(width: int, height: int) -> Any:
     """This thread's detector for one strip size (a ``cv2.dnn`` net is not thread-safe)."""
-    key = (width, height)
-    if getattr(_local, "key", None) != key:
-        model = cv2.dnn.TextDetectionModel_DB(cv2.dnn.readNet(str(TEXT_MODEL_PATH)))
-        model.setBinaryThreshold(0.3)
-        model.setPolygonThreshold(0.5)
-        model.setMaxCandidates(200)
-        model.setUnclipRatio(1.6)
-        model.setInputParams(1 / 255.0, (width, height), (122.67891434, 116.66876762, 104.00698793))
-        _local.key, _local.model = key, model
+    if getattr(_local, "key", None) != (width, height):
+        model = _detector(cv2.dnn.readNet(str(TEXT_MODEL_PATH)))
+        model.setInputParams(1 / 255.0, (width, height), _MEAN_BGR)
+        _local.key, _local.model = (width, height), model
     return _local.model
+
+
+@cache
+def _portrait_model() -> Any:
+    """Compile one fixed shape of the shipped model, shared across clips in the worker."""
+    os.environ["OPENVINO_TELEMETRY_OPTOUT"] = "1"
+    try:
+        import openvino as ov
+    except ImportError:
+        return None
+    try:
+        core = ov.Core()
+        net = core.read_model(str(TEXT_MODEL_PATH))
+        width, height = _PORTRAIT
+        net.reshape([1, 3, height, width])
+        # The worker already distributes pictures among threads. Reduced precision can move the boxes.
+        return core.compile_model(net, "CPU", {"INFERENCE_PRECISION_HINT": "f32", "ENABLE_CPU_PINNING": False,
+                                               "INFERENCE_NUM_THREADS": 3, "NUM_STREAMS": "3"})
+    except Exception as exc:  # OpenCV still reads the same file on unsupported CPUs
+        logger.warning("text_compile_failed error=%s", type(exc).__name__)
+        return None
+
+
+def _portrait_text(frame: np.ndarray) -> Any:
+    """Use OpenCV for both the input and the boxes. Run the network itself on the CPU in full precision."""
+    try:
+        if not hasattr(_local, "portrait"):
+            with _compile_lock:
+                model = _portrait_model()
+            if model is None:
+                _local.portrait = None
+                return None
+            # TextDetectionModel_DB takes a network. Feed it the already computed probability map,
+            # collapsing the two singleton axes of its input (1 x 1 x H x W) back to H x W.
+            identity = cv2.dnn.Net()
+            identity.addLayerToPrev("map", "Flatten", cv2.CV_32F, {"axis": 0, "end_axis": 2})
+            detector = _detector(identity)
+            detector.setInputParams(1.0, _PORTRAIT)
+            _local.portrait = (model.create_infer_request(), detector)
+        if _local.portrait is None:
+            return None
+        request, detector = _local.portrait
+        blob = cv2.dnn.blobFromImage(frame, 1 / 255.0, _PORTRAIT, _MEAN_BGR)
+        scores = request.infer(blob, share_inputs=True, share_outputs=True)[0]
+        return detector.detect(scores)[0]
+    except Exception as exc:
+        _local.portrait = None
+        logger.warning("text_inference_failed error=%s", type(exc).__name__)
+        return None
 
 
 def detect_text(strip: np.ndarray) -> List[Rect]:
     """Level lines of text in a BGR picture, as fractions of it."""
     height, width = strip.shape[:2]
-    quads, _scores = _text_model(width, height).detect(strip)
+    quads = _portrait_text(strip) if (width, height) == _PORTRAIT and fleece_job() else None
+    if quads is None:
+        quads, _scores = _text_model(width, height).detect(strip)
     found: List[Rect] = []
     for quad in quads:
         points = np.asarray(quad, dtype=np.float64).reshape(4, 2)
