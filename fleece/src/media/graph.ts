@@ -112,7 +112,7 @@ export async function buildGraph(video: ResolvedVideo, overlay: string | undefin
  * alpha-weighted `yuva420p` (premultiply, 2x2 box-average, unpremultiply) and blend directly onto the `yuv420p`
  * footage, preserving coloured text edges and keeping untouched footage lossless without per-frame YUV<->RGB
  * conversions. Bands with continuous per-frame animations (such as `wave@1` or `data-loop`) have no frame reuse,
- * so they blend in `gbrp` via `zscale` instead.
+ * so they keep the original `scale` `gbrp` path instead.
  */
 export function overlayChains({ width, height, fps, layers }: ResolvedVideo, footage: string, input: number, bands: Band[], frames: number): string[] {
   const parts: { from: number; to: number; band?: Band; index?: number }[] = [];
@@ -177,8 +177,8 @@ export function overlayChains({ width, height, fps, layers }: ResolvedVideo, foo
 
     if (hasContinuousLayer(layers ?? [], from / fps, to / fps)) {
       const above = `${raw}${preTrim}${prep}format=gbrap,fps=${fps}:start_time=0,${cut}[above${i}]`;
-      const toRgb = "zscale=min=bt709:rin=tv:f=bilinear,format=gbrp";
-      const toYuv = "zscale=min=gbr:rin=pc:m=bt709:r=tv:f=bilinear,format=yuv420p";
+      const toRgb = "scale=in_color_matrix=bt709:in_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,format=gbrp";
+      const toYuv = "scale=out_color_matrix=bt709:out_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,format=yuv420p";
       if (rect.top === 0 && rect.bottom === height) {
         chains.push(
           `[part${i}]${cut},${toRgb}[below${i}]`,

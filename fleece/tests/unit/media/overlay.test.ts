@@ -54,22 +54,24 @@ test("overlayChains intersects strip bounds and aligns odd strip rows to even ou
   assert.match(joined, /overlay=0:100:format=yuv420:alpha=straight:eof_action=pass/);
 });
 
-test("overlayChains uses zscale gbrp for bands with continuous animations like wave or data-loop", () => {
+test("overlayChains keeps the original scale gbrp path for bands with continuous animations like wave or data-loop", () => {
   const bands: Band[] = [
     { from: 0, to: 90, top: 200, bottom: 1400 },
     { from: 90, to: 180, top: 1200, bottom: 1400 },
   ];
   const waveChains = overlayChains(video(1080, 1920, 30, [layer("wave@1", 0, 3)]), "[footage]", 1, bands, 180).join(";");
-  // Band 0 (0..3s) overlaps wave@1 -> uses zscale gbrp.
-  assert.match(waveChains, /\[rows0\]crop=1080:1200:0:200,zscale=min=bt709:rin=tv:f=bilinear,format=gbrp\[below0\]/);
-  assert.match(waveChains, /\[below0\]\[above0\]overlay=format=gbrp:alpha=straight:eof_action=pass,zscale=min=gbr:rin=pc:m=bt709:r=tv:f=bilinear,format=yuv420p\[blended0\]/);
+  // Band 0 (0..3s) overlaps wave@1 -> keeps exact original scale gbrp path (no zscale).
+  assert.doesNotMatch(waveChains, /zscale/);
+  assert.match(waveChains, /\[rows0\]crop=1080:1200:0:200,scale=in_color_matrix=bt709:in_range=tv:flags=bicubic\+accurate_rnd\+full_chroma_int,format=gbrp\[below0\]/);
+  assert.match(waveChains, /\[below0\]\[above0\]overlay=format=gbrp:alpha=straight:eof_action=pass,scale=out_color_matrix=bt709:out_range=tv:flags=bicubic\+accurate_rnd\+full_chroma_int,format=yuv420p\[blended0\]/);
   // Band 1 (3..6s) is after wave@1 -> uses alpha-weighted yuv420.
   assert.match(waveChains, /\[below1\]\[above1\]overlay=0:1200:format=yuv420:alpha=straight:eof_action=pass\[done1\]/);
 
   const loopChains = overlayChains(video(1080, 1920, 30, [layer("custom@1", 0, 6, '<div data-loop="float"></div>')]), "[footage]", 1, [
     { from: 0, to: 180, top: 0, bottom: 1920 },
   ], 180).join(";");
-  assert.match(loopChains, /zscale=min=bt709:rin=tv:f=bilinear,format=gbrp\[below0\]/);
+  assert.doesNotMatch(loopChains, /zscale/);
+  assert.match(loopChains, /scale=in_color_matrix=bt709:in_range=tv:flags=bicubic\+accurate_rnd\+full_chroma_int,format=gbrp\[below0\]/);
   assert.doesNotMatch(loopChains, /\[under0\]/, "full-frame continuous band skips redundant second overlay");
 });
 
