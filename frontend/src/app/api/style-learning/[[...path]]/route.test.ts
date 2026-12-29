@@ -67,6 +67,8 @@ it("sends JSON and passes errors and empty answers on", async () => {
   const refused = await call(POST, "/runs/r/save", { method: "POST", body: "{}" });
   expect([refused.status, await refused.json()]).toEqual([409, { detail: { code: "RUN_FULL" } }]);
   expect((await call(DELETE, "/runs/r", { method: "DELETE" })).status).toBe(204);
+  await call(POST, "/runs/r/watching", { method: "POST", body: '{"watcher":"a-page-123","gone":true}' });
+  expect(seen.at(-1)).toMatchObject({ method: "POST", url: "/style-learning/runs/r/watching", body: '{"watcher":"a-page-123","gone":true}' });
 });
 
 it("streams a clip up and refuses one that is too large before reading it", async () => {

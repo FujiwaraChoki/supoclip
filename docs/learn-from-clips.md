@@ -55,6 +55,7 @@ keys get 401. 404 `NOT_AVAILABLE` for accounts without the feature, 404 for anyb
 | `GET /runs/{id}/clips/{clip}/poster` · `/video` | JPEG · the clip, for a `<video>` (ranges) |
 | `POST /runs/{id}/start` | 202 `{run}`, also for a second click; 422 `NOT_ENOUGH_CLIPS`; 429 `DAILY_LIMIT`; 503 `LEARNER_UNAVAILABLE` when it can't be queued: the run is as it was |
 | `GET /runs/{id}/events?after=` | SSE, see below |
+| `POST /runs/{id}/watching {watcher, gone?}` | 204; somebody sees this run now, see below. `watcher` is a random id per tab or device, 8 to 64 of `A-Za-z0-9-`; `gone: true` takes it back. 422 `INVALID_WATCHER` |
 | `PATCH /runs/{id}/styles/{style}` | `{name?, settings?, kept?}` → `{style}`, only while ready; 422 `INVALID_PRESET`: the presets' own checks |
 | `POST /runs/{id}/save` | `{presets}`: one per kept style, all or none; a taken name gets a number; saving again answers the same presets; 422 `NOTHING_KEPT`, 409 `LIMIT_REACHED` |
 | `POST /correct {settings, instruction, locale}` | `{settings, reply}`; stores nothing; 422 `NOT_POSSIBLE` (`message` says why), 429 `DAILY_LIMIT`, 503 `LEARNER_UNAVAILABLE` |
@@ -102,9 +103,12 @@ twice or miss some and load the run again.
 
 The stream takes `Last-Event-ID` before `after`, pings every 15 s and ends after the `run` event that ends the run.
 Asked for a run that is already over it answers 204, which stops an `EventSource`; the page then loads the run. Should
-that last event be lost, the next ping finds the end in the database. An open stream is noted in Redis, so that no email
-(`style_learning/notify.py`) follows what somebody just saw. The email goes out once per start, in the run's language, and
-not to people who turned off "Email me when a generation finishes".
+that last event be lost, the next ping finds the end in the database.
+
+An email (`style_learning/notify.py`) goes out once per start, in the run's language, and not to people who turned off
+"Email me when a generation finishes" or who are looking at the run anyway. An open stream doesn't say that: it stays open in
+a hidden tab and on a closed laptop. So a page or app that somebody can see calls `watching` at once and about every 15 s,
+and with `gone: true` when it is hidden. Without a word it counts for 40 s, which covers who has just seen the end.
 
 `group` is a guess while learning (from 0, in the order the styles were noticed) and may change until `run` says `ready`.
 

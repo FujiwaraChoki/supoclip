@@ -21,8 +21,7 @@ logger = logging.getLogger(__name__)
 
 STREAM_TTL_SECONDS = 24 * 3600
 STREAM_MAX_LEN = 1000
-# An open page says it is there at least every ``block_ms`` of ``listen``. One that disappears without a word is
-# forgotten after this long.
+# A page somebody can see says so about every 15 s. One that disappears without a word is forgotten after this long.
 WATCH_SECONDS = 40
 
 
@@ -63,7 +62,7 @@ def _watchers_key(run_id: str) -> str:
 
 
 async def watch(run_id: str, watcher: str) -> None:
-    """A page is open on this run. Never raises: at worst its owner gets an email they didn't need."""
+    """Somebody looks at this run. Never raises: at worst its owner gets an email they didn't need."""
     try:
         redis = await JobQueue.get_pool()
         key = _watchers_key(run_id)
