@@ -57,7 +57,7 @@ export async function drawOverlay(film: Film, source: PageSource, out: string, o
     const pieces = cutPieces(film, strip && plan?.narrow, plan?.repeat, narrowLimit);
     // Serve each window size in one go so a page stays warm across scene changes.
     if (strip) pieces.sort((a, b) => Number(!!a.narrow) - Number(!!b.narrow));
-    const cropped = strip && { ...source, runtime: `${source.runtime}\ndocument.body.style.top = "-${strip.top / film.scale}px";` };
+    const cropped = strip && (strip.top ? { ...source, runtime: `${source.runtime}\ndocument.body.style.top = "-${strip.top / film.scale}px";` } : source);
     const active = pieces.reduce((sum, piece) => sum + piece.to - piece.from, 0);
     const counts = { frames: film.frames, drawn: 0, blank: film.frames - active, reused: 0 };
     const problems = new Map<string, Problem>();

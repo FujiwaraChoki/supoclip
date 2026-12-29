@@ -32,7 +32,7 @@ test("caption strips give the full-page pixels at every frame, including scene c
     const duration = style === "short" ? 7.8 : 4;
     const src = style === "short" ? dir.path("source6.mp4") : path;
     if (style === "short") ffmpeg("-f", "lavfi", "-i", "testsrc2=s=540x960:r=30:d=7.8", "-c:v", "libx264", "-preset", "ultrafast", src);
-    const size = style === "short" ? { width: 1440, height: 2560 } : { width: 540, height: 960 };
+    const size = style === "short" ? { width: 1440, height: 2560 } : style === "box" ? { width: 1080, height: 1920 } : { width: 540, height: 960 };
     const scene = style === "clean"
       ? []
       : style === "short"
@@ -94,4 +94,22 @@ test("caption strips give the full-page pixels at every frame, including scene c
   assert.equal(combinedStreams.length, 1, "combined hook + caption uses a single narrow track");
   assert.ok(combinedStreams[0].height < combined.height);
   assert.equal(await framemd5(combined, compactCombined), await framemd5(combined, fullCombined), "combined hook + caption strip");
+
+  // Regression: versus@1 starting on frame 25 at 30 fps with winner at +3.3 s switches on frame 125 due to float ms.
+  const src5 = dir.path("source5.mp4");
+  ffmpeg("-f", "lavfi", "-i", "testsrc2=s=540x960:r=30:d=5", "-c:v", "libx264", "-preset", "ultrafast", src5);
+  const { video: versus } = resolveProject({
+    fleece: 1, size: { width: 540, height: 960 }, fps: 30,
+    sources: { main: { path: src5 } }, clips: [{ from: 0, to: 5 }],
+    captions: false,
+    scenes: [{
+      id: "v", template: "versus@1", start: 25 / 30, end: 145 / 30, region: "center",
+      props: { left: "A", right: "B", left_value: "1", right_value: "2", winner: "right" },
+      at: { left: 25 / 30 + 0.2, left_value: 25 / 30 + 0.5, right: 25 / 30 + 1.0, right_value: 25 / 30 + 1.3, winner: 25 / 30 + 3.3 },
+    }],
+  }, { library, probes: { [src5]: probe(5, 540, 960) } });
+  const fullVersus = dir.path("full-versus.mov"), compactVersus = dir.path("compact-versus.mov");
+  await drawOverlay(versus, pageSource(versus), fullVersus, { browser });
+  await captureOverlay(versus, compactVersus, { browser, compact: true });
+  assert.equal(await framemd5(versus, compactVersus), await framemd5(versus, fullVersus), "versus winner frame boundary");
 });

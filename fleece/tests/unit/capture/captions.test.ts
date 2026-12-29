@@ -87,6 +87,7 @@ test("animated captions redraw their exact entrances and reuse settled frames, i
     video.layers = [{ ...caption, start: 0, end: 2, props: { words }, anchors: { "words.0": 0, "words.1": 1 } }];
     const plan = captionPlan(video)!;
     assert.ok(plan.strip, style);
+    if (style === "box") assert.equal(plan.strip.top, 0, "box keeps top=0 so skewX rasterization matches full viewport");
     const { repeat } = plan;
     assert.equal(repeat[0], 0, style);
     assert.equal(repeat[2], 0, style);
@@ -136,9 +137,26 @@ test("shipped scenes reuse settled hold frames and fall back when anchors are in
   // Step landing and fade-out redraw.
   assert.equal(plan.repeat[30], 0);
   assert.equal(plan.repeat[86], 0);
-  // Winner switch frame redraws once, then settles.
+  // Winner switch frame redraws (plus the next frame on exact boundaries for float ms subtraction), then settles.
   assert.equal(plan.repeat[165], 0);
-  assert.equal(plan.repeat[166], 1);
+  assert.equal(plan.repeat[166], 0);
+  assert.equal(plan.repeat[167], 1);
+
+  // Regression: at 30 fps starting on frame 25 with winner at 3300 ms, runtime float subtraction
+  // (4133.333 - 833.333 = 3299.9999999999995) switches on frame 125 rather than frame 124.
+  const aligned = resolveProject(project({
+    fps: 30,
+    captions: false,
+    scenes: [{
+      id: "s2", template: "versus@1", start: 25 / 30, end: 150 / 30, region: "center",
+      props: { left: "A", right: "B", left_value: "1", right_value: "2", winner: "right" },
+      at: { left: 25 / 30 + 0.2, left_value: 25 / 30 + 0.5, right: 25 / 30 + 1.0, right_value: 25 / 30 + 1.3, winner: 25 / 30 + 3.3 },
+    }],
+  }), { library, probes }).video;
+  const alignedPlan = captionPlan(aligned)!;
+  assert.equal(alignedPlan.repeat[124], 0);
+  assert.equal(alignedPlan.repeat[125], 0);
+  assert.equal(alignedPlan.repeat[126], 1);
 
   // Removing a required anchor falls back to redrawing that scene conservatively.
   const steps = video.layers[0]!;

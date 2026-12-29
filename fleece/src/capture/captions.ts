@@ -15,8 +15,6 @@ export interface CapturePlan {
 
 // Shipped templates that paint near their boxes, with vertical design-pixel margins for shadows, strokes,
 // descenders and entrance overshoot. Any custom template must match the exact shipped SHA-256.
-// Note: caption-box@1 skews its box during its 160 ms word entrance, which can shift subpixel edge AA by a
-// few levels in a shifted viewport (>90 dB PSNR, bit-exact on settled frames).
 const STRIP_MARGIN: Record<string, number> = {
   "caption-short@1": 48,
   "caption-clean@1": 48,
@@ -27,6 +25,10 @@ const STRIP_MARGIN: Record<string, number> = {
   "hook@1": 96,
   "credit@1": 32,
 };
+
+// Shifting the page vertically changes Skia's affine float32 rasterization of caption-box@1's skewed word box.
+// Keep top = 0 (crop only the bottom) so Y coordinates stay identical to a full viewport.
+const UNSHIFTED = new Set(["caption-box@1"]);
 
 /** Caption entrances starting before this (ms) begin one frame early in the runtime (HEAD = 34). */
 const HEAD_MS = 34;
@@ -180,7 +182,8 @@ export function captionPlan({ height, scale, fps, frames, layers, theme }: Resol
     const lifeMs = (endUs - startUs) / 1000;
     const moving = (fromMs: number, toMs: number): void => {
       const a = Math.max(from, firstUs(startUs + Math.round(fromMs * 1000)));
-      const b = Math.min(to, firstUs(startUs + Math.round(toMs * 1000)) + 1);
+      // Add 1 us to cover floating-point subtraction in runtime.js (time - layer.start can land ~1e-12 ms short).
+      const b = Math.min(to, firstUs(startUs + Math.round(toMs * 1000) + 1) + 1);
       if (b > a) repeat.fill(0, a, b);
     };
     if (!verified(layer) || !markMoving(layer, theme, durationMs, lifeMs, moving)) {
@@ -193,16 +196,18 @@ export function captionPlan({ height, scale, fps, frames, layers, theme }: Resol
   const align = Number.isInteger(step) ? (step % 2 === 0 ? step : step * 2) : 0;
   const makeStrip = (group: ResolvedLayer[]): Strip | undefined => {
     if (!align || !group.length) return;
-    let top = height, bottom = 0;
+    const unshifted = group.some((layer) => UNSHIFTED.has(layer.template.id));
+    let top = unshifted ? 0 : height, bottom = 0;
     for (const layer of group) {
       const margin = STRIP_MARGIN[layer.template.id];
       if (margin === undefined || !verified(layer)) return;
-      top = Math.min(top, (layer.box.y - margin) * scale);
+      if (!unshifted) top = Math.min(top, (layer.box.y - margin) * scale);
       bottom = Math.max(bottom, (layer.box.y + layer.box.h + margin) * scale);
     }
     top = Math.max(0, Math.floor(top / align) * align);
     bottom = Math.min(height, Math.ceil(bottom / align) * align);
-    if (top % align !== 0 || bottom % align !== 0 || bottom <= top || bottom - top > height * 0.65) return;
+    const maxShare = unshifted ? 0.85 : 0.65;
+    if (top % align !== 0 || bottom % align !== 0 || bottom <= top || bottom - top > height * maxShare) return;
     return { top, height: bottom - top };
   };
 
