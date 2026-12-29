@@ -1715,7 +1715,7 @@ def _render_fx_ladder(
             fx_request=fx_request,
             fx_report=options,
             **({"max_short_side": max_short_side} if max_short_side else {}),
-            # Fleece lays pictures and films over its base, so there the logo comes last (``_burn_logo``).
+            # Fleece draws the logo above its pictures and graphics during the final encode.
             **({"logo": logo} if logo is not None and layer_base is None else {}),
         )[0]
         return ok, options.get("result")
