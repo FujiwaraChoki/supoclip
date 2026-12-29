@@ -51,6 +51,8 @@ EDGE = 0.3                   # of the crop: a small speaker who stands nearer to
 AT_THE_EDGE = 0.3            # ... in this share of the looks has the crop moved
 CENTRED_LEAST = 2.0          # seconds of such a shot
 GRAB_SECONDS = 20.0
+CLUSTER_GAP = 4.0            # seconds between looks decoded in a single sequential pass
+CLUSTER_SPAN = 30.0          # longest span decoded in one batched pass
 REMEMBERED = 200             # pictures, some 50 KB each: those of two clips
 ACT_LEVELS = (1.25, 1.5, 2.0)
 ACT_SHARP = 3.8              # times: people that small are seen by how they move, not by their skin
@@ -89,8 +91,88 @@ def _grab(path: Path, at: float, crop: Tuple[int, int, int, int]) -> Optional[by
     return done.stdout if done.returncode == 0 and len(done.stdout) > 500 else None
 
 
+_DEFAULT_GRAB = _grab
+
 _lock = threading.Lock()
 _grabbed: "OrderedDict[Tuple[Any, ...], bytes]" = OrderedDict()
+_detected: "OrderedDict[Tuple[Any, ...], Tuple[Tuple[float, float, float, float], ...]]" = OrderedDict()
+
+
+def _cache_put(cache: "OrderedDict[Tuple[Any, ...], Any]", key: Tuple[Any, ...], value: Any) -> None:
+    cache[key] = value
+    cache.move_to_end(key)
+    while len(cache) > REMEMBERED:
+        cache.popitem(last=False)
+
+
+def _grab_cluster(
+    path: Path,
+    items: Sequence[Tuple[float, Tuple[int, int, int, int]]],
+) -> Dict[Tuple[float, Tuple[int, int, int, int]], np.ndarray]:
+    """Decode a time-adjacent cluster of full-res looks in one sequential FFmpeg pass."""
+    from .frame_pack import resolve_analysis_decode_threads
+
+    unique_ts = sorted({round(at, 3) for at, _ in items})
+    if len(unique_ts) < 2:
+        return {}
+    min_x = min(crop[0] for _, crop in items)
+    max_x2 = max(crop[0] + crop[2] for _, crop in items)
+    span_w, h = max_x2 - min_x, items[0][1][3]
+    if span_w <= 0 or h <= 0 or any(crop[1] != 0 or crop[3] != h for _, crop in items):
+        return {}
+    base = max(0.0, unique_ts[0])
+    rel_ts = [round(max(0.0, t - base), 3) for t in unique_ts]
+    sel = "+".join(f"gte(t,{r:.3f})*(isnan(prev_t)+lt(prev_t,{r:.3f}))" for r in rel_ts)
+    threads = min(2, resolve_analysis_decode_threads())
+    command = [
+        "ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
+        "-ss", f"{base:.3f}", "-threads", str(threads), "-i", str(path),
+        "-t", f"{rel_ts[-1] + 0.5:.3f}", "-an", "-sn",
+        "-vf", f"select='{sel}',crop={span_w}:{h}:{min_x}:0",
+        "-fps_mode", "passthrough", "-frames:v", str(len(unique_ts)),
+        "-pix_fmt", "bgr24", "-f", "rawvideo", "pipe:1",
+    ]
+    by_time: Dict[float, List[Tuple[float, Tuple[int, int, int, int]]]] = {}
+    for at, crop in items:
+        by_time.setdefault(round(at, 3), []).append((at, crop))
+    frame_bytes = span_w * h * 3
+    out: Dict[Tuple[float, Tuple[int, int, int, int]], np.ndarray] = {}
+    try:
+        proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except OSError:
+        return {}
+    timer = threading.Timer(GRAB_SECONDS * 2, proc.kill)
+    timer.daemon = True
+    timer.start()
+    count = 0
+    try:
+        assert proc.stdout is not None
+        for t in unique_ts:
+            raw = bytearray()
+            while len(raw) < frame_bytes:
+                chunk = proc.stdout.read(frame_bytes - len(raw))
+                if not chunk:
+                    break
+                raw.extend(chunk)
+            if len(raw) < frame_bytes:
+                break
+            frame = np.frombuffer(raw, np.uint8).reshape(h, span_w, 3)
+            for at, crop in by_time[t]:
+                ox = crop[0] - min_x
+                out[(at, crop)] = frame[:, ox:ox + crop[2]].copy()
+            count += 1
+        proc.stdout.close()
+        rc = proc.wait()
+    except OSError:
+        proc.kill()
+        proc.wait()
+        return {}
+    finally:
+        timer.cancel()
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    return out if rc == 0 and count == len(unique_ts) else {}
 
 
 def _look(path: Path, at: float, crop: Tuple[int, int, int, int]) -> Optional[np.ndarray]:
@@ -107,9 +189,7 @@ def _look(path: Path, at: float, crop: Tuple[int, int, int, int]) -> Optional[np
         if jpeg is None:
             return None
         with _lock:
-            _grabbed[key] = jpeg
-            while len(_grabbed) > REMEMBERED:
-                _grabbed.popitem(last=False)
+            _cache_put(_grabbed, key, jpeg)
     return cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
 
 
@@ -242,13 +322,96 @@ def _looked(path: Path, shots: Sequence[Mapping[str, Any]], width: int, height: 
             left = float(np.interp(t, [p[0] for p in path_keys], [p[1] for p in path_keys])) if path_keys else shot["x"] * width - crop_w / 2
             looks.append((number, t, int(min(max(left, 0), width - crop_w)) // 2 * 2))
     looks = looks[:2 * MOST_LOOKS]
-    with ContextPool(4, thread_name_prefix="near") as pool:
-        pictures = list(pool.map(lambda look: _look(path, to_source(look[1]), (look[2], 0, crop_w, height)), looks))
+    try:
+        stat = path.stat()
+        file_sig: Optional[Tuple[str, int, int]] = (str(path), stat.st_size, stat.st_mtime_ns)
+    except OSError:
+        file_sig = None
+
+    requests = [(number, t, left, to_source(t), (left, 0, crop_w, height)) for number, t, left in looks]
+    keys: List[Optional[Tuple[Any, ...]]] = [
+        (*file_sig, f"{src_t:.3f}", crop) if file_sig is not None else None
+        for _, _, _, src_t, crop in requests
+    ]
+    pictures: List[Optional[np.ndarray]] = [None] * len(requests)
+    cached_boxes: List[Optional[Tuple[Tuple[float, float, float, float], ...]]] = [None] * len(requests)
+    to_decode: List[Tuple[int, bytes]] = []
+    missing: List[int] = []
+    det_type = type(detector)
+
+    with _lock:
+        for i, key in enumerate(keys):
+            if key is None:
+                missing.append(i)
+                continue
+            det_key = (*key, det_type)
+            boxes = _detected.get(det_key)
+            if boxes is not None:
+                _detected.move_to_end(det_key)
+                cached_boxes[i] = boxes
+                if not any((b[1] + b[3] / 2) / height <= AUDIENCE for b in boxes):
+                    jpeg = _grabbed.get(key)
+                    if jpeg is not None:
+                        _grabbed.move_to_end(key)
+                        to_decode.append((i, jpeg))
+                    else:
+                        missing.append(i)
+            elif (jpeg := _grabbed.get(key)) is not None:
+                _grabbed.move_to_end(key)
+                to_decode.append((i, jpeg))
+            else:
+                missing.append(i)
+
+    for i, jpeg in to_decode:
+        pictures[i] = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+
+    if missing and _grab is _DEFAULT_GRAB and file_sig is not None:
+        ordered = sorted(missing, key=lambda idx: requests[idx][3])
+        clusters: List[List[int]] = []
+        for idx in ordered:
+            t_cur = requests[idx][3]
+            if (clusters and t_cur - requests[clusters[-1][-1]][3] <= CLUSTER_GAP
+                    and t_cur - requests[clusters[-1][0]][3] <= CLUSTER_SPAN):
+                clusters[-1].append(idx)
+            else:
+                clusters.append([idx])
+        still_missing: List[int] = []
+        for cluster in clusters:
+            items = [(requests[idx][3], requests[idx][4]) for idx in cluster]
+            got = _grab_cluster(path, items) if len({round(t, 3) for t, _ in items}) >= 2 else {}
+            for idx in cluster:
+                item = (requests[idx][3], requests[idx][4])
+                img = got.get(item)
+                if img is not None:
+                    pictures[idx] = img
+                    key = keys[idx]
+                    if key is not None:
+                        ok, encoded = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 90])
+                        if ok:
+                            with _lock:
+                                _cache_put(_grabbed, key, encoded.tobytes())
+                else:
+                    still_missing.append(idx)
+        missing = still_missing
+
+    if missing:
+        with ContextPool(4, thread_name_prefix="near") as pool:
+            fetched = list(pool.map(lambda idx: _look(path, requests[idx][3], requests[idx][4]), missing))
+        for idx, picture in zip(missing, fetched):
+            pictures[idx] = picture
+
     seen: List[List[Tuple[float, int, Optional[np.ndarray], List[Tuple[float, float, float, float]]]]] = [[] for _ in shots]
-    for (number, t, left), picture in zip(looks, pictures):
-        boxes = sorted(detector.detect(picture), key=lambda box: -box[3]) if picture is not None else []
+    for i, (number, t, left, _, _) in enumerate(requests):
+        picture = pictures[i]
+        raw_boxes = cached_boxes[i]
+        if raw_boxes is None:
+            raw_boxes = tuple(sorted(detector.detect(picture), key=lambda box: -box[3])) if picture is not None else ()
+            key = keys[i]
+            if key is not None and picture is not None:
+                with _lock:
+                    _cache_put(_detected, (*key, det_type), raw_boxes)
         # The heads of the audience, at the lower edge.
-        faces = [(b[0] / crop_w, b[1] / height, b[2] / crop_w, b[3] / height) for b in boxes if (b[1] + b[3] / 2) / height <= AUDIENCE]
+        faces = [(b[0] / crop_w, b[1] / height, b[2] / crop_w, b[3] / height) for b in raw_boxes if (b[1] + b[3] / 2) / height <= AUDIENCE]
         seen[number].append((t, left, picture, faces))
     return seen
 

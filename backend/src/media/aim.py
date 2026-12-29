@@ -626,14 +626,81 @@ def _split_screens(aimed: Sequence[Dict[str, Any]], cuts: Sequence[float], frame
     logger.info("aim_split_screens found=%s stacked=%s cost_usd=%s", [round(start, 1) for start, *_ in found], done, answer.get("cost"))
 
 
+def _u8_median(arr: np.ndarray) -> float:
+    """Exact median of a uint8 array via a 256-bin histogram (avoids float64 sort)."""
+    counts = np.bincount(arr.ravel(), minlength=256)
+    cs = np.cumsum(counts)
+    n = int(cs[-1])
+    if n == 0:
+        return float("nan")
+    if n % 2 == 1:
+        return float(np.searchsorted(cs, n // 2 + 1))
+    return 0.5 * (int(np.searchsorted(cs, n // 2)) + int(np.searchsorted(cs, n // 2 + 1)))
+
+
+def _median_axis0(arr: np.ndarray) -> np.ndarray:
+    """Exact median along axis 0 without full sort or float64 conversion on small stacks."""
+    n = arr.shape[0]
+    if n == 1:
+        return arr[0].astype(np.float32)
+    mid = n // 2
+    if n % 2 == 1:
+        return np.partition(arr, mid, axis=0)[mid]
+    p = np.partition(arr, (mid - 1, mid), axis=0)
+    return (p[mid - 1].astype(np.float32) + p[mid].astype(np.float32)) * 0.5
+
+
+def _away_from_ground(frame: np.ndarray) -> np.ndarray:
+    """Per-pixel max-channel distance from the frame's most common 4-bit quantized colour."""
+    if frame.dtype == np.uint8 and frame.ndim == 3 and frame.shape[2] == 3:
+        q = frame >> 4
+        packed = (q[:, :, 0].astype(np.uint16) << 8) | (q[:, :, 1].astype(np.uint16) << 4) | q[:, :, 2]
+        top = int(np.bincount(packed.ravel(), minlength=4096).argmax())
+        bg = ((top >> 8) * 16 + 8, ((top >> 4) & 15) * 16 + 8, (top & 15) * 16 + 8, 0)
+        d = cv2.absdiff(frame, bg)
+        return cv2.max(cv2.max(d[:, :, 0], d[:, :, 1]), d[:, :, 2])
+    picture = frame.reshape(*frame.shape[:2], -1).astype(np.int16)
+    coarse, counts = np.unique((picture // 16).reshape(-1, picture.shape[2]), axis=0, return_counts=True)
+    return np.abs(picture - (coarse[counts.argmax()] * 16 + 8)).max(axis=2)
+
+
 def _flat(picture: np.ndarray) -> float:
     """Share of a picture in which nothing is to be seen: one colour, out to the next few pixels."""
-    grey = picture.mean(axis=2)
-    rows, columns = grey.shape[0] // EMPTY_BLOCK, grey.shape[1] // EMPTY_BLOCK
+    rows, columns = picture.shape[0] // EMPTY_BLOCK, picture.shape[1] // EMPTY_BLOCK
     if not rows or not columns:
         return 0.0
+    if picture.dtype == np.uint8 and picture.ndim == 3 and picture.shape[2] == 3:
+        part = picture[:rows * EMPTY_BLOCK, :columns * EMPTY_BLOCK]
+        s = part[:, :, 0].astype(np.int32)
+        s += part[:, :, 1]
+        s += part[:, :, 2]
+        blocks = s.reshape(rows, EMPTY_BLOCK, columns, EMPTY_BLOCK)
+        n = EMPTY_BLOCK * EMPTY_BLOCK
+        sum1 = blocks.sum(axis=(1, 3), dtype=np.int64)
+        sum2 = (blocks * blocks).sum(axis=(1, 3), dtype=np.int64)
+        return float((n * sum2 - sum1 * sum1 < int((EMPTY_STEADY * 3) ** 2) * n * n).mean())
+    grey = picture.mean(axis=2)
     blocks = grey[:rows * EMPTY_BLOCK, :columns * EMPTY_BLOCK].reshape(rows, EMPTY_BLOCK, columns, EMPTY_BLOCK)
     return float((blocks.std(axis=(1, 3)) < EMPTY_STEADY).mean())
+
+
+def _flat_grid(frame: np.ndarray) -> Optional[np.ndarray]:
+    """Per-(row-block, start-column) emptiness boolean for every horizontal offset of a 3-channel uint8 frame."""
+    rows, width = frame.shape[0] // EMPTY_BLOCK, frame.shape[1]
+    if not rows or width < EMPTY_BLOCK or frame.dtype != np.uint8 or frame.ndim != 3 or frame.shape[2] != 3:
+        return None
+    part = frame[:rows * EMPTY_BLOCK]
+    s = part[:, :, 0].astype(np.int32)
+    s += part[:, :, 1]
+    s += part[:, :, 2]
+    rs = s.reshape(rows, EMPTY_BLOCK, width).sum(axis=1, dtype=np.int64)
+    rs2 = (s * s).reshape(rows, EMPTY_BLOCK, width).sum(axis=1, dtype=np.int64)
+    cs = np.pad(rs, ((0, 0), (1, 0))).cumsum(axis=1)
+    cs2 = np.pad(rs2, ((0, 0), (1, 0))).cumsum(axis=1)
+    bs = cs[:, EMPTY_BLOCK:] - cs[:, :-EMPTY_BLOCK]
+    bs2 = cs2[:, EMPTY_BLOCK:] - cs2[:, :-EMPTY_BLOCK]
+    n = EMPTY_BLOCK * EMPTY_BLOCK
+    return (n * bs2 - bs * bs) < int((EMPTY_STEADY * 3) ** 2) * n * n
 
 
 def _never_empty(aimed: Sequence[Dict[str, Any]], frames: Sequence[np.ndarray], times: Sequence[float], width: int, crop_w: int) -> None:
@@ -642,26 +709,41 @@ def _never_empty(aimed: Sequence[Dict[str, Any]], frames: Sequence[np.ndarray], 
         if entry["kind"] != "cover" or not entry.get("aimed") or "x" not in entry:
             continue
         path = entry.get("path")
-        run: List[Tuple[float, np.ndarray]] = []
-        longest: List[Tuple[float, np.ndarray]] = []
+        path_t = [p[0] for p in path] if path else None
+        path_x = [p[1] for p in path] if path else None
+        still_left = entry["x"] * width - crop_w / 2 if not path else 0.0
+        run: List[Tuple[float, np.ndarray, float]] = []
+        longest: List[Tuple[float, np.ndarray, float]] = []
         for i, t in enumerate(times):
             if not entry["start"] <= t < entry["end"]:
                 continue
             frame = frames[i]
-            left = float(np.interp(t, [p[0] for p in path], [p[1] for p in path])) if path else entry["x"] * width - crop_w / 2
+            left = float(np.interp(t, path_t, path_x)) if path_t is not None else still_left
             a, b = (int(min(max(v / width, 0.0), 1.0) * frame.shape[1]) for v in (left, left + crop_w))
             crop = _flat(frame[:, a:b])
-            run = [*run, (t, frame)] if crop >= EMPTY_CROP and _flat(frame) <= crop - EMPTY_LESS else []
+            if crop >= EMPTY_CROP and (whole := _flat(frame)) <= crop - EMPTY_LESS:
+                run = [*run, (t, frame, whole)]
+            else:
+                run = []
             longest = max(longest, run, key=len)
         if not longest or longest[-1][0] - longest[0][0] < EMPTY_SECONDS:
             continue
         best = None
         middle = entry["x"]
-        enough = max(EMPTY_CROP - EMPTY_LESS, float(np.mean([_flat(f) for _, f in longest])) + EMPTY_LESS / 2)
+        enough = max(EMPTY_CROP - EMPTY_LESS, float(np.mean([whole for _, _, whole in longest])) + EMPTY_LESS / 2)
+        grids = [(f, _flat_grid(f)) for _, f, _ in longest]
         for level in WIDE_LEVELS[2:]:
             # Around what the crop was on, not away to a busy corner.
             for left in np.arange(max(0.0, middle - level * 0.7), min(1.0 - level, middle - level * 0.3) + 1e-6, 0.04):
-                empty = float(np.mean([_flat(f[:, int(left * f.shape[1]):int((left + level) * f.shape[1])]) for _, f in longest]))
+                shares = []
+                for f, grid in grids:
+                    x0, x1 = int(left * f.shape[1]), int((left + level) * f.shape[1])
+                    if grid is not None:
+                        cols = (x1 - x0) // EMPTY_BLOCK
+                        shares.append(float(grid[:, x0:x0 + cols * EMPTY_BLOCK:EMPTY_BLOCK].mean()) if cols else 0.0)
+                    else:
+                        shares.append(_flat(f[:, x0:x1]))
+                empty = float(np.mean(shares))
                 if best is None or empty < best[0] - 0.02:
                     best = empty, level, float(left)
             if best and best[0] <= enough:
@@ -736,10 +818,31 @@ def _off_colour(frame: np.ndarray) -> Optional[np.ndarray]:
     return np.abs(frame.reshape(*frame.shape[:2], -1).astype(np.int16) - colour).max(axis=2)
 
 
+def _col_percentile(arr: np.ndarray, q: float) -> np.ndarray:
+    """Exact column-wise percentile (linear interpolation) via O(H) partition instead of float64 sort."""
+    h = arr.shape[0]
+    pos = (q / 100.0) * (h - 1)
+    lo = int(pos)
+    hi = min(h - 1, lo + 1)
+    frac = pos - lo
+    if lo == hi or frac == 0.0:
+        return np.partition(arr, lo, axis=0)[lo].astype(np.float64)
+    p = np.partition(arr, (lo, hi), axis=0)
+    return p[lo].astype(np.float64) * (1.0 - frac) + p[hi].astype(np.float64) * frac
+
+
 def _film_between(frames: Sequence[np.ndarray]) -> Optional[Tuple[float, float]]:
     """Left and right edge of a film that stands between black or dark grey bars, in shares of the width."""
     # Of every column its brightest part, without the few rows a name is written in.
-    bright = np.max([np.percentile(frame.max(axis=2) if frame.ndim == 3 else frame, BAR_ROWS, axis=0) for frame in frames], axis=0)
+    bright = np.max([
+        _col_percentile(
+            cv2.max(cv2.max(frame[:, :, 0], frame[:, :, 1]), frame[:, :, 2])
+            if frame.ndim == 3 and frame.shape[2] == 3 and frame.dtype == np.uint8
+            else (frame.max(axis=2) if frame.ndim == 3 else frame),
+            BAR_ROWS,
+        )
+        for frame in frames
+    ], axis=0)
     lit = np.flatnonzero(bright > BAR_DARK)
     if lit.size and (lit[0] or lit[-1] + 1 < len(bright)):
         return lit[0] / len(bright), (lit[-1] + 1) / len(bright)
@@ -756,36 +859,64 @@ def _film_between(frames: Sequence[np.ndarray]) -> Optional[Tuple[float, float]]
     return lit[0] / len(shown), (lit[-1] + 1) / len(shown)
 
 
-def _sharp(looks: np.ndarray, dark: np.ndarray) -> np.ndarray:
+def _absdiff_max_channel(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Max-channel absolute difference between two ``(N, H, W, C)`` arrays without int16 upcast for uint8."""
+    if a.dtype == np.uint8 and a.shape[-1] == 3:
+        n, h, w, c = a.shape
+        d = cv2.absdiff(a.reshape(n * h, w, c), b.reshape(n * h, w, c))
+        return cv2.max(cv2.max(d[:, :, 0], d[:, :, 1]), d[:, :, 2]).reshape(n, h, w)
+    return np.abs(a.astype(np.int16) - b.astype(np.int16)).max(axis=3)
+
+
+def _sharp(looks: np.ndarray, dark: np.ndarray, step: Optional[np.ndarray] = None) -> np.ndarray:
     """1 at the columns where most of a change happens at once, as at the edge of a pasted picture, less elsewhere: the frame of a window
     behind somebody is out of focus."""
-    near = np.median(np.abs(looks[:, :, 2:] - looks[:, :, :-2]).max(axis=3), axis=0)[:, SEAM_BLUR - 1:1 - SEAM_BLUR]
-    far = np.median(np.abs(looks[:, :, 2 * SEAM_BLUR:] - looks[:, :, :-2 * SEAM_BLUR]).max(axis=3), axis=0)
+    near = (step if step is not None else _median_axis0(_absdiff_max_channel(looks[:, :, 2:], looks[:, :, :-2])))[:, SEAM_BLUR - 1:1 - SEAM_BLUR]
+    far = _median_axis0(_absdiff_max_channel(looks[:, :, 2 * SEAM_BLUR:], looks[:, :, :-2 * SEAM_BLUR]))
     seen = (far > SEAM_STEP) & ~dark[:, SEAM_BLUR - 1:1 - SEAM_BLUR]
     hard = np.where(seen, near, 0).sum(axis=0) >= SEAM_HARD * np.where(seen, far, 0).sum(axis=0)
     return (hard | np.roll(hard, 1) | np.roll(hard, -1)) * 0.15 + 0.85
 
 
-def _panels(frames: Sequence[np.ndarray]) -> Tuple[float, Tuple[float, float]]:
+def _panels(frames: Sequence[np.ndarray], *, min_sure: float = 0.0) -> Tuple[float, Tuple[float, float]]:
     """How surely a film stands between two decorated panels (a brand's colour, a blurred copy), and its left and right edge: both
     ends are one straight line from top to bottom, equally far from the sides, and less is going on outside of them."""
-    looks = np.stack(frames).astype(np.int16)
+    looks = np.stack(frames)
     looks = looks.reshape(*looks.shape[:3], -1)
-    width = looks.shape[2]
-    step = np.median(np.abs(looks[:, :, 2:] - looks[:, :, :-2]).max(axis=3), axis=0)
+    n, height, width, channels = looks.shape
+    step = _median_axis0(_absdiff_max_channel(looks[:, :, 2:], looks[:, :, :-2]))
     # Where both sides of a line are black, nobody knows whether it goes on.
-    light = np.median(looks.max(axis=3), axis=0)
+    if looks.dtype == np.uint8 and channels == 3:
+        flat = looks.reshape(n * height, width, 3)
+        max_c = cv2.max(cv2.max(flat[:, :, 0], flat[:, :, 1]), flat[:, :, 2]).reshape(n, height, width)
+    else:
+        max_c = looks.max(axis=3)
+    light = _median_axis0(max_c)
     dark = np.maximum(light[:, 2:], light[:, :-2]) < SEAM_DARK
     line = np.pad(((step > SEAM_STEP) & ~dark).sum(axis=0) / np.maximum((~dark).sum(axis=0), len(dark) / 2), 1)
-    line[SEAM_BLUR:-SEAM_BLUR] *= _sharp(looks, dark)
+    low, high = int(BAR_LEAST * width), int((1 - BAR_FILM) / 2 * width)
+    if min_sure > 0.0:
+        # _sharp only scales line by <= 1.0, so the unsharpened symmetric peak is an exact upper bound.
+        raw = np.max([line, np.roll(line, 1), np.roll(line, -1)], axis=0)
+        if float(np.minimum(raw, raw[::-1])[low:high].max()) < min_sure:
+            return 0.0, (0.0, 1.0)
+    line[SEAM_BLUR:-SEAM_BLUR] *= _sharp(looks, dark, step)
     line = np.max([line, np.roll(line, 1), np.roll(line, -1)], axis=0)
     both = np.minimum(line, line[::-1])
-    low, high = int(BAR_LEAST * width), int((1 - BAR_FILM) / 2 * width)
     at = low + int(np.argmax(both[low:high]))
-    busy = np.abs(np.diff(looks, axis=2)).max(axis=3) > SEAM_STEP * 1.5
+    if float(both[at]) < min_sure:
+        return 0.0, (0.0, 1.0)
+    busy = _absdiff_max_channel(looks[:, :, 1:], looks[:, :, :-1]) > SEAM_STEP * 1.5
     beside = max(3, width // 160)
     outside = np.concatenate([busy[:, :, beside:at - beside].ravel(), busy[:, :, width - at + beside:-beside].ravel()]).mean()
-    paper = np.median(np.concatenate([looks[:, :, beside:at - beside].reshape(-1, looks.shape[3]), looks[:, :, width - at + beside:-beside].reshape(-1, looks.shape[3])]), axis=0)
+    if looks.dtype == np.uint8:
+        left_out, right_out = looks[:, :, beside:at - beside], looks[:, :, width - at + beside:-beside]
+        paper = np.array([
+            _u8_median(np.concatenate([left_out[:, :, :, ch].ravel(), right_out[:, :, :, ch].ravel()]))
+            for ch in range(channels)
+        ])
+    else:
+        paper = np.median(np.concatenate([looks[:, :, beside:at - beside].reshape(-1, channels), looks[:, :, width - at + beside:-beside].reshape(-1, channels)]), axis=0)
     if paper.min() > PAPER:
         return 0.0, (0.0, 1.0)          # a picture on a white page: what is beside it can be read
     if outside > max(0.02, SEAM_QUIET * busy[:, :, at + beside:width - at - beside].mean()):
@@ -807,7 +938,7 @@ def _inside_bars(aimed: Sequence[Dict[str, Any]], frames: Sequence[np.ndarray], 
         shown = [frames[look] for look in looks]
         film, sure = _film_between(shown), 1.0
         if film is None:
-            sure, film = _panels(shown)
+            sure, film = _panels(shown, min_sure=SEAM_AGAIN)
             painted = painted or sure >= SEAM_FULL
         films.append((entry, film, sure))
     for entry, film, sure in films:
@@ -1007,7 +1138,8 @@ def _keep_to_the_work(aimed: Sequence[Dict[str, Any]], frames: Sequence[np.ndarr
         if not narrow and (entry["kind"] != "fit" or (entry.get("window") or (0.0,))[0] < WORK_FROM):
             continue
         looks = [frames[look] for look in looks_at(times, entry["start"], entry["end"], 1.0)]
-        beside = _with_what_it_is_about(looks)
+        done_cache: Dict[str, Any] = {}
+        beside = _with_what_it_is_about(looks, done_cache)
         if narrow:
             left = _mostly(entry["path"], entry["end"]) / width if entry.get("path") else entry["x"] - crop_w / width / 2
             right = left + crop_w / width
@@ -1016,7 +1148,7 @@ def _keep_to_the_work(aimed: Sequence[Dict[str, Any]], frames: Sequence[np.ndarr
             entry.update(kind="fit", reason="wide_subject")
             for key in ("path", "x"):
                 entry.pop(key, None)
-        closer = None if narrow else worked.part(looks, WORK_LEVELS)
+        closer = None if narrow else worked.part(looks, WORK_LEVELS, done=done_cache.get("done", worked._UNSET), bars=done_cache.get("bars"))
         # The lines of an editor are not cut through; a drawing is worth a wider picture.
         found = beside if beside and (closer is None or beside[0] > closer[0]) else closer
         if found is not None:
@@ -1066,18 +1198,24 @@ def _legible(aimed: Sequence[Dict[str, Any]], frames: Sequence[np.ndarray], time
         logger.info("aim_legible start=%.1f from=%s to=%s looks=%d", entry["start"], before, level, len(done))
 
 
-def _with_what_it_is_about(looks: Sequence[np.ndarray]) -> Optional[Tuple[float, float]]:
+def _with_what_it_is_about(looks: Sequence[np.ndarray], cache: Optional[Dict[str, Any]] = None) -> Optional[Tuple[float, float]]:
     """``(size, left edge)`` of the part of a plain page on which somebody writes, with the drawing right beside it."""
     pages = [columns for columns in map(_written, looks[::4]) if columns]
-    there = worked.where(looks) if pages and 2 * len(pages) >= len(looks[::4]) else None
-    if there is None:
+    if not (pages and 2 * len(pages) >= len(looks[::4])):
         return None
-    low, high = there
+    done = worked._done(looks)
+    if cache is not None:
+        cache["done"] = done
+    if done is None:
+        return None
+    low, high = done[0] / looks[0].shape[1], (done[0] + done[1]) / looks[0].shape[1]
     for a, b in sorted(pages[-1], key=lambda column: max(column[0] - high, low - column[1])):
         if max(high, b) - min(low, a) + 2 * WIDE_MARGIN <= PAGE_WITH:
             low, high = min(low, a), max(high, b)
     size = next((size for size in WIDE_LEVELS if size >= high - low + 2 * WIDE_MARGIN), 1.0)
     begins, ends = worked.between_bars(looks)
+    if cache is not None:
+        cache["bars"] = (begins, ends)
     return (size, float(max(min((low + high) / 2 - size / 2, ends - size), begins))) if size <= min(PAGE_WITH, ends - begins) else None
 
 
@@ -1116,11 +1254,11 @@ def _writing(away: np.ndarray, least: float) -> np.ndarray:
 
 def _written(frame: np.ndarray) -> List[Tuple[float, float]]:
     """From where to where something is written or drawn on a plain page, column by column. Handwriting is not found as text."""
-    picture = frame.reshape(*frame.shape[:2], -1).astype(np.int16)
-    coarse, counts = np.unique((picture // 16).reshape(-1, picture.shape[2]), axis=0, return_counts=True)
-    away = np.abs(picture - (coarse[counts.argmax()] * 16 + 8)).max(axis=2)
+    away = _away_from_ground(frame)
+    if (away < PAGE_NEAR).mean() < PAGE_PLAIN:
+        return []
     ink = away > INK
-    if (away < PAGE_NEAR).mean() < PAGE_PLAIN or not 0 < ink.mean() < INK_MOST:
+    if not 0 < ink.mean() < INK_MOST:
         return []
     # Not the lines a page is divided by.
     ink &= ~(ink.mean(axis=0) > 0.5)[None, :] & ~(ink.mean(axis=1) > 0.4)[:, None]
@@ -1137,11 +1275,11 @@ def _card(frames: Sequence[np.ndarray], width: int) -> Optional[Tuple[float, flo
     """The window around the few words or the number that stand alone on a plain card in all of ``frames``, else None."""
     spans = []
     for frame in frames:
-        picture = frame.reshape(*frame.shape[:2], -1).astype(np.int16)
-        coarse, counts = np.unique((picture // 16).reshape(-1, picture.shape[2]), axis=0, return_counts=True)
-        away = np.abs(picture - (coarse[counts.argmax()] * 16 + 8)).max(axis=2)
+        away = _away_from_ground(frame)
+        if (away < PAGE_NEAR).mean() < CARD_PLAIN:
+            return None
         columns = np.flatnonzero(_writing(away, PAGE_NEAR * 2).sum(axis=0) >= 2)
-        if (away < PAGE_NEAR).mean() < CARD_PLAIN or not len(columns):
+        if not len(columns):
             return None
         spans.append((columns[0] / frame.shape[1], (columns[-1] + 1) / frame.shape[1]))
     if not spans:
@@ -1156,7 +1294,8 @@ def _few_words(frame: np.ndarray) -> bool:
     from .caption_paint import detect_text_in_frame, join_pieces
 
     lines = join_pieces(detect_text_in_frame(frame), frame.shape[1] / frame.shape[0])
-    return len(lines) <= CARD_LINES and (float(np.median(frame)) > NIGHT or any(line[3] - line[1] >= CARD_LETTERS for line in lines))
+    med = _u8_median(frame) if frame.dtype == np.uint8 else float(np.median(frame))
+    return len(lines) <= CARD_LINES and (med > NIGHT or any(line[3] - line[1] >= CARD_LETTERS for line in lines))
 
 
 def _drawn_whole(entry: Mapping[str, Any], frames: Sequence[np.ndarray], times: Sequence[float], width: int, crop_w: int) -> Optional[Tuple[float, float]]:
@@ -1251,10 +1390,10 @@ def _keep_text_whole(aimed: Sequence[Dict[str, Any]], frames: Sequence[np.ndarra
             continue
         if entry.get("aimed") and entry["kind"] == "fit" and not entry.get("board") and not entry.get("software"):
             looks = looks_at(times, entry["start"], entry["end"], max(0.5, (entry["end"] - entry["start"]) / TEXT_LOOKS))
-            shown = [_card(frames[look:look + 1], width) for look in looks]
-            if shown and all(shown) and _few_words(frames[looks[len(looks) // 2]]):
+            card = _card([frames[look] for look in looks], width) if looks else None
+            if card is not None and _few_words(frames[looks[len(looks) // 2]]):
                 # Words alone on a card are there to be read, however short; around them is nothing worth the room.
-                entry.update(window=_card([frames[look] for look in looks], width), written=True)
+                entry.update(window=card, written=True)
                 logger.info("aim_card start=%.1f window=%s", entry["start"], entry["window"][0])
                 continue
         if entry.get("aimed") and entry["kind"] == "fit" and entry["end"] - entry["start"] < LAYOUT_HOLD_SECONDS:
@@ -1293,8 +1432,12 @@ def _keep_text_whole(aimed: Sequence[Dict[str, Any]], frames: Sequence[np.ndarra
             entry["window"] = _whole_text(before, width, lines)
         if not entry.get("action") and not isinstance(entry["window"][1], list) and entry["window"][0] < 1.0:
             # Lights in the night are no writing on a black page, unless there is a word among them.
-            entry["window"] = _whole_page(entry["window"], width, [column for look in looks if lines or np.median(frames[look]) > NIGHT
-                                                                   for column in _written(frames[look])])
+            entry["window"] = _whole_page(
+                entry["window"], width,
+                [column for look in looks
+                 if lines or (_u8_median(frames[look]) if frames[look].dtype == np.uint8 else np.median(frames[look])) > NIGHT
+                 for column in _written(frames[look])],
+            )
         if entry.get("software") and entry["window"][0] > max(before[0], SOFTWARE_READ):
             entry["window"] = before        # a line that goes across all of it is not what they are doing
         if entry["window"] != before:
@@ -2289,9 +2432,12 @@ def aim(plan: Sequence[Dict[str, Any]], cuts: Sequence[float], frames: Sequence[
     moments: Dict[int, Tuple[int, float]] = {}
     for number, (_, start, end) in enumerate(shots):
         looks = looks_at(times, start, end, slower * (FACE_STEP_SECONDS if faced[number] else STEP_SECONDS))
-        if (loud := _loudest(times, frames, start, end)) is not None and loud not in looks:
-            looks = sorted([*looks, loud])
-        looks = sorted({*looks, *away.get(number, ())})
+        seen_looks = {*looks, *away.get(number, ())}
+        loud_candidates = looks_at(times, start, end, max(0.5, (end - start) / TITLE_LOOKS))
+        if any(cand not in seen_looks for cand in loud_candidates):
+            if (loud := _loudest(times, frames, start, end)) is not None and loud not in seen_looks:
+                seen_looks.add(loud)
+        looks = sorted(seen_looks)
         if looks:
             parts.append(f"Shot {number + 1}, {end - start:.1f} s{', on the speaker' if faced[number] else ''}. Said: {json.dumps(_said(words, start, end), ensure_ascii=False)}")
         for at, look in enumerate(looks):
