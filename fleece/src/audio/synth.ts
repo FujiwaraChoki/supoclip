@@ -67,7 +67,10 @@ const RECIPES: Record<SoundName, () => Stereo> = {
   riser: () => {
     const rise = (t: number): number => (Math.min(1, t / 1.42) ** 2.2) * (t > 1.42 ? Math.max(0, 1 - (t - 1.42) / 0.06) : 1);
     const pulse = (t: number): number => 0.78 + 0.22 * Math.sin(2 * Math.PI * (5 * t + 3.2 * t * t));
-    const tone = (cents: number) => filter(saw(1.5, (t) => 146.8 * 2 ** (cents / 1200) * 4 ** ((t / 1.5) ** 1.3), 24), "low", sweep(500, 5200, 1.45));
+    const tone = (cents: number) => {
+      const base = 146.8 * 2 ** (cents / 1200);
+      return filter(saw(1.5, (t) => base * Math.exp(Math.LN2 * 2 * (t / 1.5) ** 1.3), 24), "low", sweep(500, 5200, 1.45));
+    };
     return finish(room(mixdown(1.55, [
       ...air(1.5, 61, sweep(350, 7800, 1.45), 1.4, (t) => rise(t) * pulse(t), () => 0),
       { signal: shape(tone(-9), rise), gain: 0.1, pan: -0.5 },

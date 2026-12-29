@@ -55,9 +55,11 @@ function wav({ left, right }: Stereo): Buffer {
   out.writeUInt32LE(16, 16); out.writeUInt16LE(1, 20); out.writeUInt16LE(2, 22);
   out.writeUInt32LE(RATE, 24); out.writeUInt32LE(RATE * 6, 28); out.writeUInt16LE(6, 32); out.writeUInt16LE(24, 34);
   out.write("data", 36); out.writeUInt32LE(size, 40);
-  for (let i = 0; i < left.length; i++) {
-    out.writeIntLE(Math.round(left[i]! * 8_388_607), 44 + i * 6, 3);
-    out.writeIntLE(Math.round(right[i]! * 8_388_607), 47 + i * 6, 3);
+  for (let i = 0, p = 44; i < left.length; i++, p += 6) {
+    const l = Math.round(left[i]! * 8_388_607);
+    out[p] = l & 0xff; out[p + 1] = (l >> 8) & 0xff; out[p + 2] = (l >> 16) & 0xff;
+    const r = Math.round(right[i]! * 8_388_607);
+    out[p + 3] = r & 0xff; out[p + 4] = (r >> 8) & 0xff; out[p + 5] = (r >> 16) & 0xff;
   }
   return out;
 }
