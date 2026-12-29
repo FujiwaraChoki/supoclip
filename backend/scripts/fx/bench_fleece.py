@@ -2,13 +2,16 @@
 
 import argparse
 import hashlib
+import io
 import json
+import logging
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -43,6 +46,21 @@ def transcript(seconds: int) -> list[dict]:
 def cpu() -> int:
     fields = dict(line.split() for line in Path("/sys/fs/cgroup/cpu.stat").read_text().splitlines())
     return int(fields["usage_usec"])
+
+
+@contextmanager
+def reject_fallbacks():
+    warnings = io.StringIO()
+    handler = logging.StreamHandler(warnings)
+    handler.setLevel(logging.WARNING)
+    media = logging.getLogger("src.media")
+    media.addHandler(handler)
+    try:
+        yield
+        if warnings.tell():
+            raise RuntimeError("Worker warning during benchmark: " + warnings.getvalue())
+    finally:
+        media.removeHandler(handler)
 
 
 def check_inputs(args: argparse.Namespace) -> None:
@@ -87,10 +105,14 @@ def benchmark(args: argparse.Namespace, root: Path) -> dict:
 
     run = fleece._run
     checks = {}
+    stages = []
 
     def measure(stage, argv, **kwargs):
+        stages.append(stage)
         scratch = kwargs["scratch"]
         if stage == "plan":
+            if "--recording" not in argv and "--beside" not in argv:
+                raise RuntimeError("Choose a recording with more distinct moments outside the clip")
             shutil.copyfile(__file__, scratch / "bench_model.py")
         if stage == "render":
             project = json.loads(Path(argv[1]).read_text())
@@ -110,6 +132,7 @@ def benchmark(args: argparse.Namespace, root: Path) -> dict:
 
     # Leave the actual planner, recording scan, audio processing, OCR, camera and renderer in the loop.
     with (
+        reject_fallbacks(),
         patch.object(fleece, "_run", measure),
         patch.object(fleece, "model_key", return_value="offline"),
         patch.object(fleece, "_model_options", return_value=["--model-command", "python bench_model.py --reply"]),
@@ -123,6 +146,12 @@ def benchmark(args: argparse.Namespace, root: Path) -> dict:
         result = fleece.render_layer(job, footage=cut, base=base, output=output)
         seconds = (cpu() - before) / 1e6
         wall = time.monotonic() - start
+    # Earlier builds read the thumbnails in the worker and did not have a separate scan command.
+    expected = ["plan", "analyze", "render"]
+    if hasattr(fleece, "_tour_scan"):
+        expected.insert(0, "scan")
+    if stages != expected:
+        raise RuntimeError(f"Missing stage or retry during benchmark: {stages}")
     if (result.dropped or not result.scenes or not result.plan or "sheets" not in checks
             or result.duration != args.seconds or checks["frames"] != args.seconds * 30):
         raise RuntimeError("Incomplete plan or render")
@@ -136,7 +165,7 @@ def benchmark(args: argparse.Namespace, root: Path) -> dict:
         with args.output.open("xb") as dest, output.open("rb") as src:
             shutil.copyfileobj(src, dest)
     return {"cpuSeconds": seconds, "wallSeconds": round(wall, 3), "peakMiB": peak,
-            "bytes": output.stat().st_size, **checks}
+            "bytes": output.stat().st_size, "stages": stages, **checks}
 
 
 def main() -> None:
@@ -151,8 +180,8 @@ def main() -> None:
         parser.error("Choose a clip between 14 and 120 seconds")
     if not all(p.is_file() for p in (args.cut, args.base, args.recording)):
         parser.error("Provide a planning cut, a reframed base and a recording")
-    if args.output and args.output.exists():
-        parser.error("Choose a new output file")
+    if args.output and (args.output.exists() or not args.output.parent.is_dir() or not os.access(args.output.parent, os.W_OK)):
+        parser.error("Choose a new output file in a writable directory")
     check_inputs(args)
     os.environ.update(AIM_FRAMING="on", FLEECE_RUNTIME="on", FLEECE_THREADS="4",
                       FLEECE_CONCURRENCY="2", FINAL_VIDEO_CRF="21")

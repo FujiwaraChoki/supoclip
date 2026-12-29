@@ -120,20 +120,22 @@ The script measures planning up to a local substitute for the model, shot and fa
 
 ### Measuring the worker's Fleece layer
 
-Use `backend/scripts/fx/bench_fleece.py` to include the worker's planning, recording scan, audio processing, text detection and framing decisions too. Put the same two inputs as above and a longer demo recording in a `demo` directory. The cut should be the first part of the recording. Give the length of the cut in whole seconds from 14 to 120. The example uses a 31-second clip.
+Use `backend/scripts/fx/bench_fleece.py` to include the worker's planning, recording scan, audio processing, text detection and framing decisions too. Put the same two inputs as above and a longer demo recording in a `demo` directory. The cut should be the first part of the recording. Include at least five different views more than three seconds after the cut ends. Give the length of the cut in whole seconds from 14 to 120.
 
-Run from the repository root with a worker image built with `BACKEND_CPU_ONLY=true` and `FLEECE=on`. Replace `worker-image` with its tag. Mount the same script in both images.
+Run from the repository root with a worker image built with `BACKEND_CPU_ONLY=true` and `FLEECE=on`. Replace `worker-image` with its tag. The example uses a 31-second clip on CPUs 0–7. Adjust the CPU set for your machine. Mount the same script in both images, alternate builds and compare medians over several runs.
 
 ```sh
-docker run --rm --init --network none --cgroupns private --memory 5g \
+docker run --rm --init --network none --cgroupns private --memory 5g --cpuset-cpus 0-7 \
   -v "$PWD/backend/scripts/fx/bench_fleece.py:/app/bench.py:ro" \
   -v "$PWD/demo:/demo:ro" worker-image \
   .venv/bin/python bench.py /demo/cut.mp4 /demo/base.mp4 /demo/recording.mp4 31
 ```
 
-The script times one `render_layer` call with a fresh recording cache, a fixed transcript and local model replies. It uses the short caption style, a headline, automatic camera moves, sound effects and CRF 21. The base callback copies the supplied file. Making the cut and base, sourcing extra pictures, model latency and output verification are excluded.
+The script times one `render_layer` call with a fresh recording cache, a fixed transcript and local model replies. It uses the short caption style, a headline, automatic camera moves, sound effects and CRF 21. Later clips from the same recording can share the scan and model loading, so measure a warm cache separately when estimating batch costs.
 
-Compare the `sheets`, `project` and `frames` fields before comparing CPU seconds. The project hash includes faces, shots, text positions and caption timing. The audio and video hashes include packet timing and change with the encoder. Use `--output` with a new file on a writable mount to keep a clip for decoded comparisons. Check frame timing and audio sync and measure both encodes against the same lossless reference.
+The base callback copies the supplied file. Making the cut and base, sourcing extra pictures, model latency and output verification are excluded. No picture is inserted and the final frame needs no hold, so test picture colour checks and holds separately. A retry, media warning or missing recording pictures invalidates the run.
+
+Compare the `sheets`, `project` and `frames` fields before comparing CPU seconds. The project hash includes faces, shots, text positions and caption timing. The audio and video hashes include packet timing and the FFmpeg library version. Use `--output` with a new file on a writable mount to keep a clip for decoded comparisons. Check frame timing and audio sync and measure both encodes against the same lossless reference.
 
 ## Chrome's sandbox
 
