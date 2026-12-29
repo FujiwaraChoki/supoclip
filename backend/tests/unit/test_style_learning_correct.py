@@ -61,3 +61,12 @@ async def test_no_answer_is_an_error_with_a_code(monkeypatch, stopped):
     with pytest.raises(learner.LearnerError) as error:
         await learner.correct_settings(STYLE, "Bigger", "en")
     assert error.value.code == "not_possible"
+
+
+async def test_an_answer_that_misses_the_schema_is_asked_for_once_more(monkeypatch):
+    good = Correction(changes=[], reply="Done.")
+    answers = ["schema_enforcement_failed", good]
+    fake = FakeClaude(lambda _asked: answers.pop(0))
+    monkeypatch.setattr(claude, "_client", lambda *_args: fake)
+    assert await learner.correct_settings(STYLE, "Bigger", "en") == (STYLE, "Done.")
+    assert len(fake.asked) == 2 and fake.asked[0]["model"] == "claude-sonnet-5-6"

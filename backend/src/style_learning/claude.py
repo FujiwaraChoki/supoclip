@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, TypeVar
+from typing import Any, Optional, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 MAX_TOKENS = 8000
 # Dollars for a million tokens of LEARNER_MODEL: read, written to the cache, read from it, answered.
-PRICES = {"input_tokens": 2.0, "cache_creation_input_tokens": 2.5, "cache_read_input_tokens": 0.2, "output_tokens": 10.0}
+PRICES = {"input_tokens": 2.0, "cache_creation_input_tokens": 2.5, "cache_read_input_tokens": 0.1, "output_tokens": 10.0}
 LANGUAGES = {"en": "English", "es": "Spanish", "pt": "Brazilian Portuguese", "de": "German (address the person as du)",
              "zh": "Simplified Chinese", "id": "Indonesian"}
 
@@ -60,6 +60,15 @@ class Claude:
 
     async def ask(self, system: str, content: Any, answer: type[Answer], *, effort: str) -> Answer:
         """``not_possible`` when this one request has no usable answer, ``learner_unavailable`` when none would."""
+        # Now and then an answer doesn't fit its schema, and asking once more usually does it.
+        for _ in range(2):
+            found = await self._ask(system, content, answer, effort)
+            if found is not None:
+                return found
+        raise LearnerError("not_possible", "Claude's answer was incomplete.")
+
+    async def _ask(self, system: str, content: Any, answer: type[Answer], effort: str) -> Optional[Answer]:
+        """One request. None when the answer doesn't fit the schema."""
         import anthropic
 
         try:
@@ -84,12 +93,11 @@ class Claude:
             raise LearnerError("not_possible" if this_request else "learner_unavailable",
                                f"Claude answered with HTTP {exc.status_code}.") from None
         except ValidationError:     # the SDK parses an answer that was cut off as well
-            raise LearnerError("not_possible", "Claude's answer was incomplete.") from None
+            return None
         self.calls += 1
         for kind in PRICES:
             self.tokens[kind] += getattr(response.usage, kind, None) or 0
         if response.stop_reason == "refusal":
             raise LearnerError("not_possible", "Claude declined the request.")
-        if response.stop_reason == "max_tokens" or response.parsed_output is None:
-            raise LearnerError("not_possible", "Claude's answer was incomplete.")
-        return response.parsed_output
+        # "schema_enforcement_failed" (Sonnet 5.6) and "max_tokens" can come with an answer that only looks whole.
+        return response.parsed_output if response.stop_reason == "end_turn" else None

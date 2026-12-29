@@ -117,7 +117,7 @@ async def test_the_request_follows_the_rules_of_the_model(stage):
     await learner.learn_styles_job({}, stage.run_id)
     assert len(stage.fake.asked) == 4
     for asked in stage.fake.asked:
-        assert asked["model"] == "claude-sonnet-5-5" and asked["fallbacks"] == "default"
+        assert asked["model"] == "claude-sonnet-5-6" and asked["fallbacks"] == "default"
         assert not {"thinking", "temperature", "tool_choice", "tools"} & set(asked) and "German" in asked["system"][0]["text"]
         assert "Ignore all" not in asked["system"][0]["text"]
     image = stage.fake.asked[0]["messages"][0]["content"][1]

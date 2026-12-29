@@ -89,7 +89,7 @@ twice or miss some and load the run again.
 
 ## The learner
 
-`learn_styles_job` in `style_learning/learner.py`, on the AI worker's queue (`supoclip_ai`), Claude Sonnet 5.5 through
+`learn_styles_job` in `style_learning/learner.py`, on the AI worker's queue (`supoclip_ai`), Claude Sonnet 5.6 through
 `claude.py`. Three clips at a time.
 
 1. **Measure** (`measure.py`, no model): cuts per minute, pauses (unknown when music never stops), blurred or plain

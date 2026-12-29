@@ -24,7 +24,7 @@ MAX_ATTEMPTS = 3
 HEARTBEAT_SECONDS = 15
 STALE_AFTER_SECONDS = 90            # a run whose heartbeat is older is taken over
 
-LEARNER_MODEL = "claude-sonnet-5-5"
+LEARNER_MODEL = "claude-sonnet-5-6"
 
 RunStatus = Literal["adding", "learning", "ready", "failed", "saved", "cancelled"]
 OPEN_STATUSES: tuple[str, ...] = ("adding", "learning", "ready", "failed")
