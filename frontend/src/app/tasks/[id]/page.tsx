@@ -45,7 +45,7 @@ import { useSession } from "@/lib/auth-client";
 import { Switch } from "@/components/ui/switch";
 import { useEditStylesInfo } from "@/components/edit-intensity";
 import { DEFAULT_EDIT_STYLE, editStyleToJson, INTENSITIES, isFxTemplate, type EditStyle, type Intensity } from "@/lib/fx/core/types";
-import { offeredFxTemplates, readEditStyle, withPickedCaptions } from "@/lib/fx/edit-style-request";
+import { offeredFxTemplates, readEditStyle, withFleeceDefault, withPickedCaptions } from "@/lib/fx/edit-style-request";
 import { ApiRequestError, formatSupportMessage, parseApiError } from "@/lib/api-error";
 import { useCopyText } from "@/lib/copy-text";
 import { billingSummaryKey, useBillingSummary } from "@/hooks/use-billing-summary";
@@ -398,7 +398,7 @@ export default function TaskPage() {
   const [projectIncludeBroll, setProjectIncludeBroll] = useState(false);
   // Dynamic edits: what the task has stored, and the sheet's working copy.
   const [storedEditStyle, setStoredEditStyle] = useState<EditStyle>(DEFAULT_EDIT_STYLE);
-  const [projectEditStyle, setProjectEditStyle] = useState<EditStyle>(DEFAULT_EDIT_STYLE);
+  const [pickedEditStyle, setProjectEditStyle] = useState<EditStyle>(DEFAULT_EDIT_STYLE);
   // Captions somebody picks in the sheet win over the ones of a learned look.
   const byHand = <T,>(set: (value: T) => void) => (value: T) => { set(value); setProjectEditStyle(withPickedCaptions); };
   const [clipJob, setClipJob] = useState<ClipJob | null>(null);
@@ -538,6 +538,8 @@ export default function TaskPage() {
   // Dynamic edits are offered (and animated templates asked for) only when the server says they're on for this user.
   const editStylesInfo = useEditStylesInfo(Boolean(session?.user?.id));
   const fxEnabled = editStylesInfo?.enabled === true;
+  // An account that has Fleece makes every clip with it, also those of a project that had no edits.
+  const projectEditStyle = fxEnabled && editStylesInfo?.graphics_available ? withFleeceDefault(pickedEditStyle) : pickedEditStyle;
   const availableTemplates = useCaptionTemplates(fxEnabled).data ?? NO_TEMPLATES;
 
   const { reconnecting } = useTaskProgress<Clip>({
@@ -1038,7 +1040,7 @@ export default function TaskPage() {
   // Dynamic edits in the restyle sheet: offered while the flag is on, and always to a task that already has them
   // (turning them off or keeping them is never gated).
   const editsOffered = fxEnabled || storedEditStyle.intensity !== "off";
-  const sheetIntensities = fxEnabled ? INTENSITIES : INTENSITIES.filter((level) => level === "off" || level === storedEditStyle.intensity);
+  const sheetIntensities = fxEnabled && editStylesInfo ? editStylesInfo.intensities : INTENSITIES.filter((level) => level === "off" || level === storedEditStyle.intensity);
   const offeredFx = new Set<string>(offeredFxTemplates(editStylesInfo));
   // Animated templates appear only while dynamic edits are on, plus the task's own (so its name still shows).
   const sheetTemplates = availableTemplates.filter((template) => !isFxTemplate(template.id) || offeredFx.has(template.id) || template.id === task?.caption_template);

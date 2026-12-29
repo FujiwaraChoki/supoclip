@@ -212,11 +212,12 @@ export default function HomeApp({ agentMoved = false, preview }: {
   // Dynamic edits: offered only when the server says the flag is on for this user (`enabled === true`).
   const editStylesInfo = useEditStylesInfo(Boolean(session?.user?.id));
   const fxEnabled = editStylesInfo?.enabled === true;
-  const [editStyle, setEditStyle] = useState<EditStyle>(DEFAULT_EDIT_STYLE);
+  const fleece = fxEnabled && editStylesInfo?.graphics_available === true;
+  const [pickedEdits, setEditStyle] = useState<EditStyle>(DEFAULT_EDIT_STYLE);
+  // Every clip of an account that has Fleece is made with it: an "off" from before, or from a preset, doesn't count.
+  const editStyle = fleece ? withFleeceDefault(pickedEdits) : pickedEdits;
   /** A caption setting changed by the person themselves: from then on theirs count, not the ones a preset learned. */
   const byHand = <T,>(set: (value: T) => void) => (value: T) => { set(value); setEditStyle(withPickedCaptions); };
-  /** The intensity is a choice (made here, saved, or a preset's), not just where the form starts. */
-  const [editsChosen, setEditsChosen] = useState(false);
   const [outputFormat, setOutputFormat] = useState<OutputFormat>("vertical");
   const [clipLength, setClipLength] = useState<ClipLength>("auto");
   const [clipLengthSaveError, setClipLengthSaveError] = useState(false);
@@ -532,7 +533,6 @@ export default function HomeApp({ agentMoved = false, preview }: {
     unlessChanged(setRemoveFillerWords, true, saved.removeFillerWords);
     unlessChanged(setFilteredWords, "", saved.filteredWords);
     unlessChanged<EditStyle>(setEditStyle, DEFAULT_EDIT_STYLE, saved.editStyle && { ...DEFAULT_EDIT_STYLE, ...saved.editStyle });
-    if (saved.editStyle?.intensity !== undefined) setEditsChosen(true);
     unlessChanged<LogoPlacement | null>(setLogo, null, saved.logo);
     unlessChanged<CreateSettings["preset"] | null>(setPresetRef, null, saved.preset);
     if (saved.lengths) setWorkflowLengths((current) => ({ ...saved.lengths, ...current }));
@@ -554,7 +554,6 @@ export default function HomeApp({ agentMoved = false, preview }: {
     setRemoveFillerWords(true);
     setFilteredWords("");
     setEditStyle(DEFAULT_EDIT_STYLE);
-    setEditsChosen(false);
     setWorkflowLengths({});
     setAdvancedByWorkflow({});
     setLogo(null);
@@ -590,7 +589,6 @@ export default function HomeApp({ agentMoved = false, preview }: {
     setRemoveFillerWords(next.removeFillerWords);
     setFilteredWords(next.filteredWords);
     setEditStyle(next.editStyle);
-    setEditsChosen(true);
     setLogo(next.logo);
   }
   // Remembered settings can name a preset that was changed since, or one of another workspace.
@@ -1074,7 +1072,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
   ].join(" · ");
 
   // Only what is valid is remembered, so a half-typed number never comes back to block the form.
-  const rememberedEdits = editStylePreference(editStyle, editsChosen);
+  const rememberedEdits = editStylePreference(pickedEdits);
   const settingsToSave = JSON.stringify({
     createSettings: {
       workflow,
@@ -1110,13 +1108,6 @@ export default function HomeApp({ agentMoved = false, preview }: {
       return [id, schema?.length ? changedSettings(schema, values) : values];
     })));
   }, [settingsLoaded, workflowsInfo]);
-  // An account that has Fleece starts with edits on; an intensity it chose (also "off") is remembered and stays.
-  const fleeceAvailable = fxEnabled && editStylesInfo?.graphics_available === true;
-  useEffect(() => {
-    if (!settingsLoaded || !fleeceAvailable || editsChosen) return;
-    setEditStyle(withFleeceDefault);
-    setEditsChosen(true);
-  }, [settingsLoaded, fleeceAvailable, editsChosen]);
   const savedSettings = useRef<string | null>(null);
   const pendingSettings = useRef<string | null>(null);
   const saveSettings = useRef((body: string, keepalive = false) => {
@@ -1666,7 +1657,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
                 </Button>
               )}
 
-              <ComposerPresets presets={presets} failed={presetsQuery.isError} selected={selectedPreset} look={look} templates={availableTemplates} disabled={controlsDisabled}
+              <ComposerPresets presets={presets} failed={presetsQuery.isError} selected={selectedPreset} fleece={fleece} look={look} templates={availableTemplates} disabled={controlsDisabled}
                 open={presetsOpen} onOpenChange={setPresetsOpen} onSelect={selectPreset} />
 
               <ComposerSettings
@@ -1816,7 +1807,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
                       </div>
                   ) },
                   ...(fxEnabled && editStylesInfo ? [{ id: "edits", label: t("edits.section"), value: t(`edits.intensity.${editStyle.intensity}.label`), content: (
-                    <EditIntensity value={editStyle} onChange={(style) => { setEditStyle(style); setEditsChosen(true); }} info={editStylesInfo} disabled={controlsDisabled}>
+                    <EditIntensity value={editStyle} onChange={setEditStyle} info={editStylesInfo} disabled={controlsDisabled}>
                       {brollAvailable && brollRow}
                     </EditIntensity>
                   ) }] : []),

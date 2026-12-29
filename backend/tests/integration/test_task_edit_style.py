@@ -408,7 +408,7 @@ async def test_edit_styles_route_is_not_captured_as_a_task_id(client, db_session
 
 
 @pytest.mark.asyncio
-async def test_an_account_with_fleece_gets_it_on_every_clip_with_edits(client, db_session, dynamic_edits, monkeypatch):
+async def test_an_account_with_fleece_gets_it_on_every_clip(client, db_session, dynamic_edits, monkeypatch):
     """Given one by one in /admin: the server picks the engine, whatever a request says about it."""
     monkeypatch.setattr("src.media.fleece.available", lambda *_: True)
     await dynamic_edits("dynamic_edits", web_enabled=True, ios_enabled=True, admins_bypass=True)
@@ -423,7 +423,9 @@ async def test_an_account_with_fleece_gets_it_on_every_clip_with_edits(client, d
     cases = [
         (chosen, bold, {**bold, "graphics": True}),
         (chosen, {**bold, "graphics": False}, {**bold, "graphics": True}),
-        (chosen, {}, None),
+        (chosen, {}, {**bold, "graphics": True}),       # there is no "off" with it, from any client
+        (chosen, {"intensity": "off", "music": False}, {**bold, "music": False, "graphics": True}),
+        (other, {}, None),
         (other, bold, bold),
         (other, {**bold, "graphics": True}, bold),
     ]
@@ -432,6 +434,19 @@ async def test_an_account_with_fleece_gets_it_on_every_clip_with_edits(client, d
         response = await create(client, headers_for(user_id), url=url, edit_style=sent)
         assert response.status_code == 200, response.text
         assert (await stored(db_session, response.json()["task_id"])).edit_style == expected
+
+    offered = [(await client.get("/tasks/edit-styles", headers=headers_for(user_id))).json()["intensities"] for user_id in (chosen, other)]
+    assert offered == [["subtle", "bold", "max"], ["off", "subtle", "bold", "max"]]
+
+    # A project from before moves to Fleece with the next change of its look; other accounts can still turn edits off.
+    for user_id, body, expected in [
+        (chosen, {"font_size": 30}, {**bold, "graphics": True}), (chosen, {"edit_style": {}}, {**bold, "graphics": True}),
+        (other, {"font_size": 30}, None), (other, {"edit_style": {}}, None),
+    ]:
+        task_id = await completed_task(db_session, user_id, style=None, template="default")
+        response = await client.post(f"/tasks/{task_id}/settings", headers=headers_for(user_id), json=body)
+        assert response.status_code == 200, response.text
+        assert ((await stored(db_session, task_id)).edit_style or None) == expected
 
     flags = (await client.get("/feature-flags", headers=headers_for(chosen, **IOS))).json()["flags"]
     assert flags["fleece"] is True

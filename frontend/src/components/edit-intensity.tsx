@@ -170,7 +170,7 @@ export function EditIntensity({ value, onChange, info, disabled, children }: {
   return (
     <div className="space-y-4">
       <style>{METER_CSS}</style>
-      <div role="radiogroup" aria-label={t("edits.title")} data-tour="edit-intensity" className="grid grid-cols-2 gap-2">
+      <div role="radiogroup" aria-label={t("edits.title")} data-tour="edit-intensity" className={cn("grid", intensities.length % 2 ? "gap-1" : "grid-cols-2 gap-2")}>
         {intensities.map((level, index) => {
           const checked = value.intensity === level;
           return (

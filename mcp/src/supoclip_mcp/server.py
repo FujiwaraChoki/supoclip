@@ -412,8 +412,8 @@ async def supoclip_create_clip_task(
     or "focus on the hiring story".
 
     Dynamic edits: leave ``intensity`` at "auto" unless the person says how hard to
-    edit: accounts with SupoClip's own engine get their full edits, others none,
-    and a preset's own choice is kept. "off", "subtle", "bold" and "max" edit like
+    edit: accounts with SupoClip's own engine always get their full edits ("off" changes
+    nothing there), others none, and a preset's own choice is kept. "off", "subtle", "bold" and "max" edit like
     short-form editors do (subtle ≈ podcast clips, bold ≈ Hormozi, max ≈ MrBeast):
     hard reframes that hold, short pushes, hits on cuts and graphics, a steady
     music bed and the odd flash at a cut; ``edit_style`` fine-tunes them with the

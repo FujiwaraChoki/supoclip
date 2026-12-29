@@ -22,7 +22,7 @@ export type CreateSettings = {
   filteredWords?: string;
   lengths?: Partial<Record<LengthWorkflow, ClipLength>>;
   advanced?: Partial<Record<Workflow, Record<string, WorkflowSettingValue>>>;
-  /** Dynamic edits: the choices that differ from the defaults (intensity included when off), see `editStylePreference`. */
+  /** Dynamic edits: the choices that differ from the defaults, see `editStylePreference`. */
   editStyle?: Partial<EditStyle>;
   /** The show's logo on new clips. */
   logo?: LogoPlacement;

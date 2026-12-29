@@ -481,7 +481,7 @@ choices, and ask `GET /caption-templates?include=fx`, only when it is `true`.
   when the clip was to be made with Fleece, and says whether the clip has them.
 
 **Settings** (`POST /tasks/{task_id}/settings`) takes `edit_style` too. Omitted or
-`null` keeps the stored style; `{}` or `{"intensity": "off"}` turns it off. An
+`null` keeps the stored style; `{}` or `{"intensity": "off"}` turns it off (Bold for an account with Fleece, which makes every clip of it). An
 omitted `caption_template` keeps a stored animated template. Turning effects off,
 or leaving them as stored, is always allowed; turning them on needs the flag. With
 `apply_to_existing` and any clip with effects (or effects as the new state), the

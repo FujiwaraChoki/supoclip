@@ -61,6 +61,11 @@ def flag(monkeypatch):
     return state
 
 
+def asked_for_edits(flag) -> list[dict]:
+    """How the dynamic_edits flag was asked for. The engine's own flag is asked for on every request."""
+    return [call.kwargs for call in flag.mock.await_args_list if call.args[1] == "dynamic_edits"]
+
+
 def _app(db=None) -> FastAPI:
     async def database():
         yield db
@@ -135,10 +140,7 @@ async def test_create_turning_fx_on_needs_the_flag(user, billing, flag, body):
         "message": "Dynamic edits aren't available on your account yet.",
     }
     assert billing.calls == []
-    flag.mock.assert_awaited_once()
-    args, kwargs = flag.mock.await_args
-    assert args[1] == "dynamic_edits"
-    assert kwargs == {"platform": "ios", "user_id": "user-1"}
+    assert asked_for_edits(flag) == [{"platform": "ios", "user_id": "user-1"}]
 
 
 @pytest.mark.parametrize("body", [{"edit_style": {"intensity": "bold"}}, {"caption_template": "slam"}])
@@ -168,7 +170,16 @@ async def test_create_without_fx_never_asks_for_the_flag(user, billing, flag, bo
 
     assert response.status_code == 500
     assert len(billing.calls) == 1
-    flag.mock.assert_not_awaited()
+    assert asked_for_edits(flag) == []
+
+
+async def test_a_free_preview_has_edits_only_from_fleece(user, billing, flag, monkeypatch):
+    monkeypatch.setattr(tasks, "preview_eligibility", AsyncMock(return_value={"eligible": True, "reason": None, "max_minutes": 90}))
+    flag.value = True
+    assert (await _create({"preview": True, "edit_style": {"intensity": "bold"}})).status_code == 422
+    flag.graphics = True
+    assert (await _create({"preview": True})).status_code == 500      # accepted: on to billing
+    assert len(billing.calls) == 1
 
 
 # --------------------------------------------------------------------------- GET /tasks/edit-styles
@@ -303,7 +314,7 @@ async def test_settings_without_fx_is_the_legacy_call(settings_route, flag):
     assert args[4] == "neon" and args[6] is True
     assert kwargs == {}   # no edit_style, no fx_job: byte-identical to before
     saved.assert_awaited_once()
-    flag.mock.assert_not_awaited()
+    assert asked_for_edits(flag) == []
 
 
 async def test_settings_omitted_style_keeps_the_stored_one(settings_route, flag):
@@ -315,7 +326,7 @@ async def test_settings_omitted_style_keeps_the_stored_one(settings_route, flag)
     assert response.status_code == 200, response.text
     _, kwargs = _update_call(service)
     assert "edit_style" not in kwargs
-    flag.mock.assert_not_awaited()
+    assert asked_for_edits(flag) == []
 
 
 async def test_settings_null_style_also_keeps_the_stored_one(settings_route):

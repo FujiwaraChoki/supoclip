@@ -181,6 +181,15 @@ async def _graphics_enabled(db, request: Request, user_id: str) -> bool:
     return available() and await feature_enabled(db, FLEECE, platform=client_platform(request), user_id=user_id)
 
 
+async def _fleece_makes_clips(db, request: Request, user_id: str) -> bool:
+    return await _graphics_enabled(db, request, user_id) and await _dynamic_edits_enabled(db, request, user_id)
+
+
+def _with_engine(style: EditStyle, fleece: bool) -> EditStyle:
+    """The style with the account's engine. Fleece replaces the older one, so there is no "off" with it: that means Bold."""
+    return style.model_copy(update={"graphics": fleece, **({"intensity": "bold"} if fleece and not style.active else {})})
+
+
 def _reactions_available() -> bool:
     """GIF/meme inserts can be offered: a provider and its key are configured."""
     from ...edit_fx.reactions import reactions_available
@@ -1399,14 +1408,13 @@ async def _create_task(
         edit_style = parse_edit_style(data.get("edit_style"))
     except EditStyleError as exc:
         raise _invalid_edit_style(exc) from None
+    fleece = await _fleece_makes_clips(db, request, user_id)
+    edit_style = _with_engine(edit_style, fleece)
     edit_style_json = edit_style.to_json()
     fx_requested = fx_active(edit_style, caption_template)
-    if fx_requested and not await _dynamic_edits_enabled(db, request, user_id):
+    if fx_requested and not fleece and not await _dynamic_edits_enabled(db, request, user_id):
         raise _dynamic_edits_not_available()
-    if edit_style.active:
-        edit_style = edit_style.model_copy(update={"graphics": await _graphics_enabled(db, request, user_id)})
-        edit_style_json = edit_style.to_json()
-    if fx_requested and preview:
+    if fx_requested and preview and not fleece:
         raise HTTPException(status_code=422, detail="A free preview doesn't include dynamic edits.")
     # With dynamic edits, an in-flight task for the same video is the same job only
     # if it was made with the same style and caption template. Without them, an
@@ -1971,7 +1979,8 @@ async def get_edit_styles(request: Request, db: AsyncSession = Depends(get_db)):
     settings = [setting for setting in edit_style_schema() if setting["key"] != "graphics"]
     payload = {
         "enabled": enabled,
-        "intensities": list(INTENSITIES),
+        # With Fleece there is no "off": every clip is made with it.
+        "intensities": [level for level in INTENSITIES if not (graphics and level == "off")],
         "defaults": defaults,
         "settings": settings,
         "graphics_available": graphics,
@@ -2916,16 +2925,16 @@ async def apply_task_settings(
             kept = keep_look(requested_style or stored_style, stored_style, payload.get("edit_style"), captions_picked=picked)
             if requested_style is not None or kept != stored_style:
                 requested_style = kept
-        if requested_style is not None and requested_style.active:
-            graphics = await _graphics_enabled(db, request, task_record["user_id"])
-            requested_style = requested_style.model_copy(update={"graphics": graphics})
+        fleece = await _fleece_makes_clips(db, request, task_record["user_id"])
+        if fleece or requested_style is not None:
+            requested_style = _with_engine(requested_style if requested_style is not None else stored_style, fleece)
         target_style = requested_style if requested_style is not None else stored_style
         # Gate only a transition to FX (style off -> on, template legacy -> FX), so
         # the kill switch never blocks turning edits off or a font change.
         turns_fx_on = (target_style.active and not stored_style.active) or (
             is_fx_template(caption_template) and not is_fx_template(stored_template)
         )
-        if turns_fx_on and not await _dynamic_edits_enabled(db, request, task_record["user_id"]):
+        if turns_fx_on and not fleece and not await _dynamic_edits_enabled(db, request, task_record["user_id"]):
             raise _dynamic_edits_not_available()
         # Clips that already carry dynamic edits re-render on the worker too, even
         # into a legacy look. Route unit tests without a database skip the lookup.

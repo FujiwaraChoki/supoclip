@@ -49,8 +49,8 @@ Open **Settings** in the composer:
     offers them. Camera shake, speed ramps and
     freezes and the "Wait for it" sticker are never placed automatically (no reference edit uses them); their stored
     settings stay valid and hand-made cues of those kinds still render.
-  - [Fleece](#fleece) is not a choice here: it is the engine behind the edits of accounts that have it. Their form starts
-    at Bold until they choose an intensity; that choice, Off included, is remembered.
+  - [Fleece](#fleece) is not a choice here: it is the engine behind the edits of accounts that have it. For
+    them there is no Off: every clip is made with it, at Bold unless they choose Subtle or Max.
   - B-roll, where the server offers it, is a switch under the intensity cards and works at any intensity, Off included.
 - **Captions** tab: one grid of preview tiles, the classic styles first and then the
   [three animated styles](#animated-caption-styles). An animated tile is the real renderer drawing the Bold look
@@ -86,7 +86,7 @@ settings (intensity, switches, mood, censoring, grade) and can switch the captio
 
 `POST /tasks/` takes `edit_style` ([API reference](api-reference.md#dynamic-edits)). The MCP tool
 `supoclip_create_clip_task` takes `intensity` and an `edit_style` passthrough (`auto`, the default, is Bold for accounts
-with Fleece, like the website, and no edits for others); `supoclip_list_edit_styles` lists
+with Fleece and no edits for others); `supoclip_list_edit_styles` lists
 the choices, and `supoclip_list_caption_templates` includes the animated styles when they are enabled. The iOS app
 offers the same choices once `ios_enabled` is on for the `dynamic_edits` flag; clips rendered on the server carry
 their effects for every client.
@@ -733,9 +733,10 @@ The API offers the switch only when its own image has the engine and an OpenAI k
 
 **Who gets it.** Admins give Fleece to accounts one by one: "Give Fleece" on a user in `/admin` (`users.fleece_enabled_at`; "With Fleece"
 there lists them). It works on web, iOS and the API. The `fleece` feature flag, on top of `dynamic_edits`, opens it to everybody on a
-platform; it is seeded off with the admin bypass. Nobody chooses an engine: the server sets `graphics` on every
-task with edits from the account, when it is made and when its edits are changed, and ignores what a request says about it. With intensity Off a clip
-has no edits, so it is rendered without Fleece. An account sees the [`fleece` tour](feature-tours.md) on its next visit.
+platform; it is seeded off with the admin bypass. Nobody chooses an engine: Fleece replaces the older engine for the account:
+the server sets `graphics` on every task when it is made (free previews too) and when its look is changed, and ignores what a request says about it. A request,
+preset or older project without edits gets Bold (`_with_engine` in `api/routes/tasks.py`), and `intensities` in `GET /tasks/edit-styles` leaves out `off`. The studio
+still draws its own edits, where they can be taken off. An account sees the [`fleece` tour](feature-tours.md) on its next visit.
 
 **What it touches.** The engine is stored with the task. While a task or a clip edit runs, `edit_fx/env.start_job(graphics)` says whether
 it is made with Fleece, and everything that is different for it asks `fleece_job()`, `story_enabled()` or `aim_enabled()`: story cuts,

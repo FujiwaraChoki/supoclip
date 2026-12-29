@@ -303,7 +303,7 @@ swears) and the intensity decides how hard each one hits.
 | `intensity` | Adds |
 |---|---|
 | `auto` (default) | Follows `preset_id`, if it says something about edits. Otherwise `bold` for accounts with SupoClip's own engine (`graphics_available`), as on the website, and nothing for others |
-| `off` | Nothing, whatever the preset says |
+| `off` | Nothing, whatever the preset says. Accounts with SupoClip's own engine have no `off`: their clips are always made with it, at `bold` |
 | `subtle` | Outlined subtitles, a reframe now and then, a steady music bed, almost no sound effects |
 | `bold` | Hormozi-style captions on a dark pill, punch-ins that hold, hits on some reframes, a quiet music bed |
 | `max` | Heavy outlined caps, reframes on almost every line, louder hits, a louder bed, the odd flash at a cut |
@@ -333,7 +333,7 @@ that already use them.
 
 `graphics_available: true` in `supoclip_list_edit_styles` means this account's
 clips with edits are made with Fleece, SupoClip's own engine. There is nothing
-to set: new projects get edits unless you say `off`.
+to set, and it can't be turned off.
 
 Dynamic edits may be gated per account: call `supoclip_list_edit_styles` first.
 `supoclip_list_caption_templates` lists the animated templates only when it

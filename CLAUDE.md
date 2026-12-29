@@ -461,7 +461,8 @@ switch a feature per platform without a deploy, in the `/admin` "Feature Flags" 
 - **`fleece`:** our own engine inside dynamic edits, seeded off on web and iOS (admins bypass). It is also on for accounts with
   `users.fleece_enabled_at`, given one by one in `/admin` ("Give Fleece", `PATCH /api/admin/users/{id}/fleece`): the server sets
   `graphics: true` on their tasks with edits, and the `fleece` tour opens on their next visit. The engine is never a choice: no switch in the
-  UI, and `graphics` in a request is ignored.
+  UI, and `graphics` in a request is ignored. It replaces the older engine for the account: no intensity Off, on any client
+  (`_with_engine` in `api/routes/tasks.py`).
 - **`live_clipping`:** seeded off on web and iOS (admins bypass); on for both in production since 2026-12-01, after the YouTube DVR canary. Gates live links
   on `POST /tasks/` (off: refused as before) and the session cron. The plan gate is `can_clip_live` (Creator/Team,
   self-host) in the billing summary. Pricing lists it with `NEXT_PUBLIC_LIVE_CLIPPING=on` (the Docker build default).
@@ -711,5 +712,5 @@ a thin client over the REST API, like `mcp/`. Details in `desktop/README.md`.
   **A feature added to the website for ordinary accounts gets its MCP tool too**, and its route must accept an API key.
 - **Hosted, files never pass through the server:** downloads are signed links, uploads a `curl` command with an upload
   ticket (`sut_`, `backend/src/upload_tickets.py`: one hour, upload routes only, dies with its key).
-- **Edits:** `intensity` defaults to `auto`: Bold for accounts with Fleece, as on the website; `off` wins over a preset.
+- **Edits:** `intensity` defaults to `auto`: Bold for accounts with Fleece, which have no `off`; for others `off` wins over a preset.
 - Run with `cd mcp && uv run supoclip-mcp`. Details in `mcp/README.md`.

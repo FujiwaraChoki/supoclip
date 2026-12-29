@@ -46,7 +46,6 @@ describe("parseCreateSettings", () => {
       .toEqual({ editStyle: { sfx: false, reactions: true } });
     // Defaults and junk leave nothing to remember.
     for (const editStyle of [{}, "bold", null, []]) expect(parseCreateSettings({ editStyle })).toEqual({});
-    // Off is only stored where it was chosen.
-    expect(parseCreateSettings({ editStyle: { intensity: "off" } })).toEqual({ editStyle: { intensity: "off" } });
+    expect(parseCreateSettings({ editStyle: { intensity: "off" } })).toEqual({});
   });
 });

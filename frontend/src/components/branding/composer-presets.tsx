@@ -17,6 +17,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useLearning } from "@/hooks/use-learning";
 import { ApiRequestError } from "@/lib/api-error";
 import { logoUrl } from "@/lib/brand-logo";
+import { withFleeceDefault } from "@/lib/fx/edit-style-request";
 import { createPreset, deletePreset, lookFromPreset, MAX_PRESET_NAME, presetFromLook, presetKeys, sameLook, updatePreset, type ClipPreset, type PresetLook } from "@/lib/clip-presets";
 import { cn } from "@/lib/utils";
 
@@ -41,13 +42,15 @@ function PresetIcon({ preset }: { preset: ClipPreset }) {
 }
 
 /** The create screen's presets: pick a show's saved look, change or delete one, save the current one, or learn them from finished clips. */
-export function ComposerPresets({ presets, failed, selected, look, templates = NO_TEMPLATES, disabled = false, open, onOpenChange, onSelect }: {
+export function ComposerPresets({ presets, failed, selected, look, fleece = false, templates = NO_TEMPLATES, disabled = false, open, onOpenChange, onSelect }: {
   /** Undefined while they load. */
   presets: ClipPreset[] | undefined;
   failed: boolean;
   selected: ClipPreset | null;
   /** The form as it stands. */
   look: PresetLook;
+  /** This account's clips are made with Fleece, whatever a preset says about edits. */
+  fleece?: boolean;
   /** To draw presets that use one of the standard caption styles. */
   templates?: readonly CaptionTemplateInfo[];
   disabled?: boolean;
@@ -64,7 +67,11 @@ export function ComposerPresets({ presets, failed, selected, look, templates = N
   const [dialog, setDialog] = useState<{ what: "edit" | "delete"; preset: ClipPreset } | null>(null);
   const [busy, setBusy] = useState(false);
   const menu = useRef<HTMLDivElement | null>(null);
-  const edited = selected !== null && !sameLook(look, lookFromPreset(selected));
+  const shownLook = (preset: ClipPreset) => {
+    const saved = lookFromPreset(preset);
+    return fleece ? { ...saved, editStyle: withFleeceDefault(saved.editStyle) } : saved;
+  };
+  const edited = selected !== null && !sameLook(look, shownLook(selected));
 
   const store = (change: (presets: ClipPreset[]) => ClipPreset[]) =>
     queryClient.setQueryData<ClipPreset[]>(presetKeys.all, (current) => change(current ?? []).sort((a, b) => a.name.localeCompare(b.name)));

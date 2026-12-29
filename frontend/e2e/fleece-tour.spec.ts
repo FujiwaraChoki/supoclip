@@ -9,7 +9,7 @@ const billing = {
   upgrade_required: false, reason: null, period_end: "2027-01-10T00:00:00Z", max_youtube_duration_seconds: 10800,
 };
 const editStyles = (fleece: boolean) => ({
-  enabled: true, intensities: ["off", "subtle", "bold", "max"], settings: [],
+  enabled: true, intensities: [...(fleece ? [] : ["off"]), "subtle", "bold", "max"], settings: [],
   defaults: { sfx: true, music: true, music_mood: "auto", zooms: true, shake: true, transitions: true, speed: true, censor: "bleep_bar", grade: "auto", grain: false, progress_bar: false, loop_ending: false, wait_for_it: true, reactions: false },
   music_moods: ["hype", "chill"], grades: ["none"], templates: [], reactions_available: false, graphics_available: fleece,
 });
@@ -70,6 +70,11 @@ test("introduces Fleece on any page, then goes to the create screen", async ({ p
   await page.locator('[data-tour="composer-settings"]').click();
   await expect(page.getByText("Edits: Bold")).toBeVisible();
   await expect(page.getByRole("switch", { name: "Fleece" })).toHaveCount(0);
+  // Every clip is made with it, so there is no "off" to pick.
+  await page.locator("#composer-settings-row-edits").click();
+  await expect(page.getByRole("radio", { name: /^Bold/ })).toBeVisible();
+  await expect(page.getByRole("radio", { name: /^Off/ })).toHaveCount(0);
+  if (process.env.SHOTS) { await page.waitForTimeout(5000); await page.addStyleTag({ content: "nextjs-portal { display: none }" }); await page.screenshot({ path: `${process.env.SHOTS}/edits.png` }); }
   if (process.env.SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: `${process.env.SHOTS}/settings.png` }); }
   await expect.poll(() => events.map(({ id, event }) => `${id} ${event}`)).toEqual(["fleece shown", "fleece completed"]);
 
