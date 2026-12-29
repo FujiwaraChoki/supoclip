@@ -328,9 +328,13 @@ def rendered_duration(keep: Sequence[Range], offsets: Sequence[float]) -> float:
     return max(0.0, float(offsets[-1]) + end - start)
 
 
-def burned_hook_title(segment: Dict[str, Any]) -> Optional[str]:
-    """The title to burn in. A clip whose creator turned titles off keeps its name in the app."""
+def burned_hook_title(segment: Dict[str, Any], style: Any = None) -> Optional[str]:
+    """The title to burn in. A clip whose creator turned titles off keeps its name in the app, and so does one in a
+    learned look without a title (``style`` is the ``EditStyle`` it is made with)."""
     if (segment.get("workflow_meta") or {}).get("burn_hook_title") is False:
+        return None
+    look = getattr(style, "look", None)
+    if segment.get("hide_title") or (look is not None and style.active and not look.title.show):
         return None
     return segment.get("hook_title")
 
