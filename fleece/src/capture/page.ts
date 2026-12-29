@@ -1,4 +1,4 @@
-import { readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import type { Problem } from "../errors.ts";
 import { FleeceError } from "../errors.ts";
 import { ChromeGone, type CdpEvent, type Connection } from "./cdp.ts";
@@ -30,23 +30,6 @@ const POLICY = ["script", "connect", "frame", "object", "media", "manifest", "wo
  * GIF shows its first frame everywhere instead of a different one in every process.
  */
 const TICK = 0.001;
-
-const ASSET_CACHE_MAX = 64;
-const ASSET_CACHE_MAX_BYTES = 2 * 1024 * 1024;
-const assetCache = new Map<string, { mtimeMs: number; size: number; body: string }>();
-
-async function readAssetBase64(file: string): Promise<string> {
-  const info = await stat(file);
-  if (info.isFile() && info.size <= ASSET_CACHE_MAX_BYTES) {
-    const cached = assetCache.get(file);
-    if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) return cached.body;
-    const body = (await readFile(file)).toString("base64");
-    if (assetCache.size >= ASSET_CACHE_MAX) assetCache.delete(assetCache.keys().next().value!);
-    assetCache.set(file, { mtimeMs: info.mtimeMs, size: info.size, body });
-    return body;
-  }
-  return (await readFile(file)).toString("base64");
-}
 
 /** One document in one tab, seeked to any time and photographed with a transparent background. */
 export class Page {
@@ -269,7 +252,7 @@ export class Page {
       return undefined;
     }
     try {
-      return await readAssetBase64(file);
+      return (await readFile(file)).toString("base64");
     } catch (error) {
       this.problems.push({
         code: "missing-asset",
