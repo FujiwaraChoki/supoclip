@@ -259,6 +259,7 @@
     "name": "Nama preset",
     "rename": "Ganti nama {name}",
     "from": "{count, plural, one {Dipelajari dari # klip} other {Dipelajari dari # klip}}",
+    "limits": "Preset belum bisa melakukan ini: {limits}",
     "noLimits": "Semua yang kami lihat di klip ini bisa ditiru.",
     "remove": "Hapus",
     "removeStyle": "Hapus {name}",

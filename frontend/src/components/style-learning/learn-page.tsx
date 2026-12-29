@@ -115,7 +115,7 @@ export function LearnPage() {
   };
   const saved = (done: LearningRun) => (presets: ClipPreset[]) => {
     close(done);
-    client.setQueryData<ClipPreset[]>(presetKeys.all, (old) => old && [...old.filter((item) => !presets.some((made) => made.id === item.id)), ...presets].sort((a, b) => a.name.localeCompare(b.name)));
+    client.setQueryData<ClipPreset[]>(presetKeys.all, (old = []) => [...old.filter((item) => !presets.some((made) => made.id === item.id)), ...presets].sort((a, b) => a.name.localeCompare(b.name)));
     void client.invalidateQueries({ queryKey: presetKeys.all });
     toast.success(t("results.saved", { count: presets.length }), { description: presets.map((preset) => preset.name).join(", ") });
     // The confetti starts at the button, so the button stays for a moment.

@@ -259,6 +259,7 @@
     "name": "预设名称",
     "rename": "重命名{name}",
     "from": "{count, plural, one {学自 # 个片段} other {学自 # 个片段}}",
+    "limits": "预设暂时做不到：{limits}",
     "noLimits": "这些片段中的所有特点都能还原。",
     "remove": "移除",
     "removeStyle": "移除{name}",

@@ -120,9 +120,9 @@ export function StyleCard({ run, style, clips, onEdit }: {
           <span>{t("results.from", { count: clips.length })}</span>
         </div>
         <div className="mt-4"><StyleWords settings={settings} changed={changed.rows} mark={changed.mark} /></div>
-        {(style.limits.length ? style.limits : [t("results.noLimits")]).map((limit) => (
-          <p key={limit} className="mt-3 flex items-start gap-2 text-pretty text-sm text-muted-foreground"><InfoIcon className="mt-[3px] size-3.5 shrink-0" />{limit}</p>
-        ))}
+        <p className="mt-3 flex items-start gap-2 text-pretty text-sm text-muted-foreground">
+          <InfoIcon className="mt-[3px] size-3.5 shrink-0" />{style.limits.length ? t("results.limits", { limits: style.limits.join(", ") }) : t("results.noLimits")}
+        </p>
         <div className="mt-auto pt-4">
           <CorrectWithAi settings={settings} label={t("correct.label")} placeholder={t("correct.placeholder")} canUndo={undo.length > 0} onBusy={setBusy}
             ideas={ideasFor(settings).map(({ message, color, other }) => sentence(t(`ideas.${message}`, { color: color ? t(`colors.${color}`) : "", other: other ? t(`colors.${other}`) : "" })))}

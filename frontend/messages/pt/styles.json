@@ -259,6 +259,7 @@
     "name": "Nome da predefinição",
     "rename": "Renomear {name}",
     "from": "{count, plural, one {Aprendido com um clipe} other {Aprendido com # clipes}}",
+    "limits": "Uma predefinição ainda não faz isto: {limits}",
     "noLimits": "Tudo o que vimos nesses clipes pode ser reproduzido.",
     "remove": "Remover",
     "removeStyle": "Remover {name}",
