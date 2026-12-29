@@ -138,6 +138,31 @@ test("moving crops are smooth to a small fraction of a pixel", async () => {
   }
 });
 
+test("zooming a native-size SDR frame keeps motion smooth and midtones steady", async () => {
+  const path = at("native.mp4");
+  const { width, height } = small;
+  ffmpeg("-f", "lavfi", "-i", `color=gray:s=${width}x${height}:r=30:d=2,geq=lum='110+100*exp(-((X-270)^2+(Y-480)^2)/360)':cb=128:cr=128`,
+    ...encode, "-colorspace", "bt709", "-color_range", "tv", path);
+  const keys: FocusKey[] = [{ t: 0, x: 0.5, y: 0.5 }, { t: 2, x: 0.54, y: 0.5, zoom: 1.16 }];
+  const out = await render(makeVideo([makeClip(path, 0, 2, 0, { focus: keys })], small), undefined, { ...quick, crf: 4 });
+  const raw = ffmpeg("-i", out, "-vf", "extractplanes=y", "-f", "rawvideo", "-");
+  const cx = focusTrack(keys, 0, 30, (k) => k.x);
+  const zoom = focusTrack(keys, 0, 30, (k) => k.zoom ?? 1);
+  assert.equal(raw.length, 60 * width * height);
+  for (let f = 0; f < 60; f++) {
+    const start = f * height * width;
+    assert.ok(Math.abs(raw[start + 100 * width + 100]! - 110) <= 1, `grey level on frame ${f}`);
+    let weight = 0, sx = 0;
+    for (let y = 400; y < 560; y++) for (let x = 160; x < 380; x++) {
+      const v = Math.max(0, raw[start + y * width + x]! - 116);
+      weight += v;
+      sx += v * (x + 0.5);
+    }
+    const expected = width / 2 + (270.5 - sample(cx, f) * width) * sample(zoom, f);
+    assert.ok(Math.abs(sx / weight - expected) < 0.1, `motion on frame ${f} off by ${sx / weight - expected} px`);
+  }
+});
+
 test("a crop at the very edge of the source never shows black", async () => {
   ffmpeg("-f", "lavfi", "-i", "color=0xD0D0D0:s=640x360:r=30:d=1", ...encode, at("grey.mp4"));
   const focus: FocusKey[] = [{ t: 0, x: 0, y: 0 }, { t: 0.5, x: 1, y: 1, zoom: 1.1, ease: "smooth" }];
