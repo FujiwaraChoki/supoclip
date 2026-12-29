@@ -91,7 +91,8 @@ picture is neither. If the clip has two caption styles, describe the one on more
 
 Fonts: pick the closest of these. Anton: tall, narrow, heavy. Archivo Black: wide and heavy with flat ends. Poppins:
 heavy, round, geometric (a circle for o). Montserrat: geometric and wide, lighter than Poppins. Rubik: heavy with rounded
-corners. Inter: plain and neutral, like Helvetica, Arial or a system font. Instrument Serif: anything with serifs.
+corners. Inter: plain and neutral, like Helvetica, Arial or a system font. Instrument Serif: anything with
+serifs, slanted.
 Letters: "upper" when all are capitals, "lower" when none are, "as_spoken" for ordinary spelling.
 Highlight: "spoken" when the marked word moves along with the voice, usually a different one on frames a third of a second
 apart; "key" when only important words are marked and the mark stays on them; "none" when all letters look the same. Style
@@ -101,7 +102,8 @@ Framing: "fills" when the picture fills the frame, "borders" when a smaller pict
 background, "split" when two pictures share the frame. The measured soft_or_plain_rows (shares of the height with little
 detail) are a hint: a dark or blurry part of a picture that fills the frame has them too.
 Beyond: effects, stickers, logos, progress bars, hand-drawn marks, animations, music visuals, a second caption style.
-Leave out everything the fields already say, and what only comes from the footage itself.
+Leave out everything the fields already say (a blurred background is framing, slanted letters are normal for Instrument
+Serif, a title that leaves is a title), how the footage is shot, and what only comes from the footage itself.
 
 The remarks are said to the creator while they watch you go through their clips, so write them in {language}, like a
 curious friend looking over their shoulder: warm, concrete, plain, about the look and not about what is said in the clip.
