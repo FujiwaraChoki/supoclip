@@ -44,9 +44,15 @@ export function viewFilters(source: MediaDetails, camera: Camera, outW: number, 
   const native = source.pixelFormat === "yuv420p" && !source.hdr && !source.still && !source.alpha &&
     source.matrix === "bt709" && source.range === "tv" && source.width === outW && source.height === outH &&
     srcW === outW && srcH === outH;
+  const dynamicWindow = x.windowVaries || y.windowVaries;
+  const allSingle = x.allSingle && y.allSingle;
+  const cropId = dynamicWindow ? `crop@v${++cropCounter}` : "";
+  const windowCmds = dynamicWindow ? cropCommands(cropId, x, y, fps) : "";
+  const staticFirst = !dynamicWindow && !x.firstVaries && !y.firstVaries;
+  const firstSize = staticFirst ? `${x.first}:${y.first}` : `w='${x.size[0]}':h='${y.size[0]}':${EACH_FRAME}`;
   // The crops follow their scale at once: FFmpeg 6 does not tell filters further on that the size has changed.
   const [resize, ...tags] = toBt709(source.hdr ? { ...source, hdr: false, matrix: "bt709", range: "tv" } : source,
-    `w='${x.size[0]}':h='${y.size[0]}':${EACH_FRAME}`, native ? "flags=bicubic" : SCALE_FLAGS);
+    firstSize, native ? "flags=bicubic" : SCALE_FLAGS);
   const borders = [x.before, x.after, y.before, y.after];
   return [
     `crop=${x.length * shrink}:${y.length * shrink}:${x.from * shrink}:${y.from * shrink}`,
@@ -55,15 +61,24 @@ export function viewFilters(source: MediaDetails, camera: Camera, outW: number, 
       `pad=${x.before + x.length + x.after}:${y.before + y.length + y.after}:${x.before}:${y.before}`,
       `fillborders=${borders.join(":")}:mode=smear`,
     ] : []),
-    `crop=${x.window}:${y.window}:x='${x.at[0]}':y='${y.at[0]}'`,
+    ...(dynamicWindow ? [
+      `sendcmd=c='${windowCmds}'`,
+      `${cropId}=w=${x.window}:h=${y.window}:x=${x.initAt0}:y=${y.initAt0}`,
+    ] : [
+      `crop=${x.window}:${y.window}:x='${x.at[0]}':y='${y.at[0]}'`,
+    ]),
     resize,
     `crop=${x.canvas}:${y.canvas}:x='${x.at[1]}':y='${y.at[1]}'`,
     ...tags,
-    `scale=w='${x.size[1]}':h='${y.size[1]}':${EACH_FRAME}:flags=${native ? "bicubic:param0=0:param1=0.7" : "lanczos+accurate_rnd"}`,
-    `crop=${outW}:${outH}:x='${x.at[2]}':y='${y.at[2]}'`,
+    ...(allSingle ? [] : [
+      `scale=w='${x.size[1]}':h='${y.size[1]}':${EACH_FRAME}:flags=${native ? "bicubic:param0=0:param1=0.7" : "lanczos+accurate_rnd"}`,
+      `crop=${outW}:${outH}:x='${x.at[2]}':y='${y.at[2]}'`,
+    ]),
     "setsar=1",
   ].join(",");
 }
+
+let cropCounter = 0;
 
 /** One thread: setting up the scaler for a new size costs more than scaling, and every thread would do it again. */
 const EACH_FRAME = "eval=frame:threads=1";
@@ -71,48 +86,150 @@ const EACH_FRAME = "eval=frame:threads=1";
 /** What the output shows of one axis of the source, in source pixels. */
 export interface View { near: number; span: number }
 
-/** Room to choose in: output pixels that the second scaling may add, and source pixels that the first crop may move. */
+/** Room to choose in: output pixels that a second scaling may add, canvas slack, and source pixels a crop may move. */
 const SPARE = 160;
+const CANVAS_EXTRA = 48;
 const SHIFT = 8;
+const SINGLE_EXTRA = 220;
+const SINGLE_ACCEPT = 0.06;
+const SINGLE_GOOD = 0.03;
 
 /**
  * One axis of a moving camera. FFmpeg's perspective filter can place a picture between pixels, but works out every pixel
  * on its own, which cost a quarter of the whole render. Scaling is ten times cheaper and knows only whole sizes and
- * positions, with halved chroma only even ones. So the picture is cropped and scaled twice, and of the thousands of
- * combinations of two sizes and three positions each frame takes the one that lands closest: 99 of 100 are less than 0.04 pixels off.
+ * positions, with halved chroma only even ones. Most frames can land within 0.06 pixels in a single resize by sizing the
+ * source crop per frame via sendcmd (bypassing the second scale, or dropping it altogether when every frame fits). When
+ * the ratio is too close to a small fraction for one resize to hit the subpixel phase, a tight second resize finishes it.
  */
 function glide(views: View[], size: number, out: number, first: number, fps: number) {
-  const { window, canvas, steps } = chooseSteps(views, out);
+  const { canvas, allSingle, steps } = chooseSteps(views, out);
 
   // The window may reach beyond the source. There the edge is repeated, so that it never mixes with black.
-  const [low, high] = [-highest(steps.map((s) => -s.at[0])), highest(steps.map((s) => s.at[0])) + window];
+  const [low, high] = [-highest(steps.map((s) => -s.at[0])), highest(steps.map((s) => s.at[0] + s.window))];
   const [from, to] = [evenDown(low, size), evenUp(high, size)];
+  const active = steps.slice(Math.min(first, steps.length - 1));
+  const head = active[0]!;
   // By time, because FFmpeg versions disagree on whether scale counts frames from 0 or 1.
-  const perFrame = (value: (step: Step) => number): string => `0*st(0,t*${fps}+0.5)+${expression(held(steps.slice(first).map(value)), "ld(0)")}`;
+  // Keeping `t` in the scale expression also ensures FFmpeg 7.1 reconfigures swscale when crop changes input size.
+  const perFrame = (value: (step: Step) => number): string => `0*st(0,t*${fps}+0.5)+${expression(held(active.map(value)), "ld(0)")}`;
   return {
-    from, length: to - from, before: from - low, after: high - to, window, canvas,
+    from, length: to - from, before: from - low, after: high - to, low, canvas, allSingle,
+    window: head.window, first: head.size[0], initAt0: head.at[0] - low,
+    windowVaries: active.some((s) => s.window !== head.window),
+    firstVaries: active.some((s) => s.size[0] !== head.size[0]),
+    active,
     at: [perFrame((s) => s.at[0] - low), perFrame((s) => s.at[1]), perFrame((s) => s.at[2])],
     size: [perFrame((s) => s.size[0]), perFrame((s) => s.size[1])],
   };
 }
 
-export function chooseSteps(views: View[], out: number): { window: number; canvas: number; steps: Step[] } {
-  const widest = highest(views.map((view) => view.span));
-  const window = 2 * Math.ceil((widest * (1 + SPARE / out)) / 2 + SHIFT + 12);
-  const canvas = out + 100;
-  return { window, canvas, steps: views.map((view) => closest(view, window, canvas, out)) };
+function cropCommands(id: string, x: ReturnType<typeof glide>, y: ReturnType<typeof glide>, fps: number): string {
+  const cmds: string[] = [];
+  let [pw, ph, px, py] = [x.window, y.window, x.initAt0, y.initAt0];
+  for (let f = 1; f < x.active.length; f++) {
+    const sx = x.active[f]!, sy = y.active[f]!;
+    const [w, h, ax, ay] = [sx.window, sy.window, sx.at[0] - x.low, sy.at[0] - y.low];
+    const ops: string[] = [];
+    if (w !== pw) { ops.push(`[enter] ${id} w ${w}`); pw = w; }
+    if (h !== ph) { ops.push(`[enter] ${id} h ${h}`); ph = h; }
+    if (ax !== px) { ops.push(`[enter] ${id} x ${ax}`); px = ax; }
+    if (ay !== py) { ops.push(`[enter] ${id} y ${ay}`); py = ay; }
+    if (ops.length) cmds.push(`${((f - 0.5) / fps).toFixed(6)} ${ops.join(", ")}`);
+  }
+  return cmds.join("; ");
 }
 
-interface Step { /** Left edges of the three crops. */ at: [number, number, number]; /** After the first and the second scaling. */ size: [number, number]; error: number }
+export function chooseSteps(views: View[], out: number): { canvas: number; allSingle: boolean; steps: Step[] } {
+  const canvas = out + CANVAS_EXTRA;
+  let prevSingle: Step | undefined;
+  const steps = views.map((view) => {
+    const single = closestSingle(view, canvas, out, prevSingle);
+    if (single) return (prevSingle = single);
+    return closestPair(view, canvas, out);
+  });
+  const allSingle = steps.every((s) => s.single);
+  if (allSingle) {
+    for (const s of steps) { s.at = [s.at[0], s.at[1] + s.at[2], 0]; s.size = [s.size[0], out]; }
+  }
+  return { canvas: allSingle ? out : canvas, allSingle, steps };
+}
 
-/** The combination whose edges are closest to where the view's edges belong. */
-function closest({ near, span }: View, window: number, canvas: number, out: number): Step {
+export interface Step {
+  /** Source crop width before the first scaling. */
+  window: number;
+  /** Left edges of the three crops (the third is 0 when single-scale). */
+  at: [number, number, number];
+  /** After the first and the second scaling (second === canvas bypasses the second scale). */
+  size: [number, number];
+  error: number;
+  single: boolean;
+}
+
+/** One crop-scale-crop step with exact (w, first) if it lands within `limit` pixels of both edges. */
+function trySingle({ near, span }: View, canvas: number, out: number, w: number, first: number, limit: number): Step | undefined {
+  if (first < Math.max(canvas, out + 8) || w < 4) return undefined;
+  const s = 65536 / Math.round((65536 * w) / first);
+  const growth = span * s - out;
+  if (Math.abs(growth) >= 2 * limit) return undefined;
+  const aMin = 2 * Math.ceil((near - (first - 4 - out) / s) / 2);
+  const aMax = 2 * Math.floor((near - 4 / s) / 2);
+  let best: Step | undefined;
+  for (let a = aMin; a <= aMax; a += 2) {
+    const pos = (near - a) * s;
+    const total = even(pos);
+    if (total < 4 || total + out > first - 4) continue;
+    const off = pos - total;
+    const error = Math.max(Math.abs(off), Math.abs(off + growth));
+    if (error < (best?.error ?? limit)) {
+      const b = Math.min(first - canvas, Math.max(0, even(total - (canvas - out) / 2)));
+      best = { window: w, at: [a, b, total - b], size: [first, canvas], error, single: true };
+    }
+  }
+  return best;
+}
+
+/** Smallest single-resize step within SINGLE_ACCEPT, preferring 1:1 identity or reusing the previous frame's scale. */
+function closestSingle(view: View, canvas: number, out: number, prev?: Step): Step | undefined {
+  const { near, span } = view;
+  const margin = (canvas - out) / 2;
+  if (Math.abs(span - out) < SINGLE_ACCEPT) {
+    const a = even(near - margin);
+    const off = near - a - margin;
+    const error = Math.max(Math.abs(off), Math.abs(off + span - out));
+    if (error < SINGLE_ACCEPT) return { window: canvas, at: [a, 0, margin], size: [canvas, canvas], error, single: true };
+  }
+  if (prev) {
+    const reused = trySingle(view, canvas, out, prev.window, prev.size[0], SINGLE_ACCEPT);
+    if (reused) return reused;
+  }
+  const sApprox = out / span;
+  const minW = Math.max(4, 2 * Math.ceil(Math.max(canvas, out + 8) / sApprox / 2));
+  const maxExtra = Math.min(SINGLE_EXTRA, Math.max(64, Math.round(span * 0.25)));
+  const maxW = Math.max(minW + 24, even(span + maxExtra));
+  let best: Step | undefined;
+  for (let w = minW; w <= maxW; w += 2) {
+    const exact = w * sApprox;
+    const lo = 2 * Math.floor(exact / 2);
+    const firsts = lo === exact ? [lo] : even(exact) === lo ? [lo, lo + 2] : [lo + 2, lo];
+    for (const first of firsts) {
+      const cand = trySingle(view, canvas, out, w, first, best?.error ?? SINGLE_ACCEPT);
+      if (cand) best = cand;
+    }
+    if (best && best.error < SINGLE_GOOD) break;
+  }
+  return best;
+}
+
+/** Two-resize fallback for frames whose ratio is too close to a small fraction for one resize to hit the subpixel phase. */
+function closestPair({ near, span }: View, canvas: number, out: number): Step {
+  const window = Math.max(4, 2 * Math.ceil((span * (1 + (SPARE * 1.45) / out)) / 2 + SHIFT + 12));
   const middle = even(near + span / 2 - window / 2);
-  let best: Step = { at: [0, 0, 0], size: [0, 0], error: Infinity };
+  let best: Step = { window, at: [0, 0, 0], size: [0, 0], error: Infinity, single: false };
   for (let second = out + 8; second <= out + SPARE; second += 2) {
     // FFmpeg rounds the distance between two samples to 1/65536 of a pixel, which adds up to 0.01 over a picture.
     const s2 = 65536 / Math.round((65536 * canvas) / second);
     const first = even(((out / span) * window) / s2);
+    if (first < canvas) continue;
     const s1 = 65536 / Math.round((65536 * window) / first);
     const growth = span * s1 * s2 - out;
     if (Math.abs(growth) >= 2 * best.error) continue;
@@ -122,7 +239,7 @@ function closest({ near, span }: View, window: number, canvas: number, out: numb
         if (b < 0 || b + canvas > first) continue;
         const off = ((near - a) * s1 - b) * s2 - c;
         const error = Math.max(Math.abs(off), Math.abs(off + growth));
-        if (error < best.error) best = { at: [a, b, c], size: [first, second], error };
+        if (error < best.error) best = { window, at: [a, b, c], size: [first, second], error, single: false };
       }
     }
   }
