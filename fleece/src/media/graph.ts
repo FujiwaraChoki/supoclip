@@ -32,10 +32,16 @@ export interface Window {
 export interface GraphOptions {
   /** Already-probed media details, avoiding redundant ffprobe spawns. */
   details?: Record<string, MediaDetails>;
+  /** Non-blank bands of `overlay`, avoiding ffprobe on the overlay file. */
+  overlayBands?: Band[];
 }
 
 export async function buildGraph(video: ResolvedVideo, overlay: string | undefined, window: Window, threads: number, options: GraphOptions = {}): Promise<Graph> {
-  const paths = new Set([...video.clips, ...video.media].map((item) => item.path));
+  const paths = new Set(
+    [...video.clips, ...video.media]
+      .filter((item) => span(item, video.fps, window).frames > 0)
+      .map((item) => item.path),
+  );
   const details = new Map(await Promise.all([...paths].map(async (path) => [path, options.details?.[path] ?? await probeDetails(path)] as const)));
   for (const path of paths) {
     if (!details.get(path)!.hasVideo) {
@@ -107,7 +113,7 @@ export async function buildGraph(video: ResolvedVideo, overlay: string | undefin
 
   if (overlay) {
     // A threaded PNG decoder reads several variable-duration samples ahead of the other track.
-    const bands = await overlayBands(overlay) ?? [{ from: 0, to: window.frames, top: 0, bottom: video.height }];
+    const bands = options.overlayBands ?? await overlayBands(overlay) ?? [{ from: 0, to: window.frames, top: 0, bottom: video.height }];
     const dual = bands.some((b) => b.strip) && bands.some((b) => !b.strip);
     const input = open([], overlay, dual ? 1 : decoderThreads);
     graph.chains.push(...overlayChains(video, picture, input, bands, window.frames));

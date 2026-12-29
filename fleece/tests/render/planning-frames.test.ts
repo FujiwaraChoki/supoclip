@@ -37,7 +37,7 @@ test("sparse moments on -g 30 and 60 fps sources match individual seeks byte for
   ] as const) {
     const video = makeVideo([makeClip(src, 0, dur, 0, { layout: "fit" })], { width: 320, height: 180 });
     const separate = await drawFrames(video, samples.map((n) => n / video.fps), dir.path(`${label}-single`), {});
-    const batched = await planningFrames(video, [...samples], dir.path(`${label}-batch`), { details: { [src]: await probeDetails(src) } });
+    const batched = await planningFrames(video, [...samples], dir.path(`${label}-batch`), undefined, { [src]: await probeDetails(src) });
     assert.ok(batched, label);
     separate.forEach((file, i) => assert.ok(readFileSync(file).equals(readFileSync(batched[i]!)), `${label} frame ${samples[i]}`));
   }

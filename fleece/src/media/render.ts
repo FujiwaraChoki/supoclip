@@ -3,6 +3,7 @@ import { rmSync } from "node:fs";
 import { mkdir, rename } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { dirname, extname, join } from "node:path";
+import type { Band } from "../capture/bands.ts";
 import { onProcessEnd } from "../cleanup.ts";
 import type { ResolvedVideo } from "../types.ts";
 import { fileUrl, runFfmpeg, runFfprobe } from "./ffmpeg.ts";
@@ -22,6 +23,7 @@ export interface RenderOptions {
   crf?: number;
   /** Threads for each stage of FFmpeg, default 4 or as many as there are. More hardly finish sooner and cost up to 30% more CPU. */
   threads?: number;
+  details?: Record<string, MediaDetails>;
   signal?: AbortSignal;
   timeoutMs?: number;
   onFrames?: (frames: number) => void;
@@ -29,8 +31,8 @@ export interface RenderOptions {
 
 /** Footage, B-roll, overlay and soundtrack to the finished MP4, in one FFmpeg run. */
 export async function renderVideo(video: ResolvedVideo, overlay: string | undefined, soundtrack: string, out: string, options: RenderOptions = {}): Promise<void> {
-  const { preset, crf = 17, threads = Math.min(4, availableParallelism()), signal, timeoutMs, onFrames } = options;
-  const graph = await buildGraph(video, overlay, { first: 0, frames: video.frames }, threads);
+  const { preset, crf = 17, threads = Math.min(4, availableParallelism()), details, signal, timeoutMs, onFrames } = options;
+  const graph = await buildGraph(video, overlay, { first: 0, frames: video.frames }, threads, { details });
   const seconds = String(video.frames / video.fps);
   // A stopped render must not leave half a video under the final name.
   const draft = `${out}.${randomUUID().slice(0, 8)}.part`;
@@ -61,6 +63,8 @@ export async function renderVideo(video: ResolvedVideo, overlay: string | undefi
 export interface FrameOptions {
   /** A transparent picture of the scenes at that moment, laid on top. */
   overlay?: string;
+  details?: Record<string, MediaDetails>;
+  overlayBands?: Band[];
   signal?: AbortSignal;
   timeoutMs?: number;
 }
@@ -70,7 +74,7 @@ const JPEG = ["scale=in_color_matrix=bt709:in_range=tv:out_color_matrix=bt601:ou
 /** One frame of the video without encoding the rest: the same graph, cut down to that frame. JPEG or PNG, by the name of `out`. */
 export async function footageFrame(video: ResolvedVideo, seconds: number, out: string, options: FrameOptions = {}): Promise<void> {
   const frame = Math.min(video.frames - 1, Math.max(0, Math.floor(seconds * video.fps + 0.05)));
-  const graph = await buildGraph(video, options.overlay, { first: frame, frames: 1 }, 2);
+  const graph = await buildGraph(video, options.overlay, { first: frame, frames: 1 }, 2, { details: options.details, overlayBands: options.overlayBands });
   const jpeg = /^\.jpe?g$/i.test(extname(out));
   const encode = jpeg
     ? JPEG
@@ -81,12 +85,6 @@ export async function footageFrame(video: ResolvedVideo, seconds: number, out: s
     "-filter_complex", [...graph.chains, `[picture]${encode[0]}[still]`].join(";"),
     "-map", "[still]", "-frames:v", "1", ...encode.slice(1), "-f", "image2", "-update", "1", fileUrl(out),
   ], { signal: options.signal, timeoutMs: options.timeoutMs ?? 60_000 });
-}
-
-export interface PlanningOptions {
-  signal?: AbortSignal;
-  /** Already-probed media details, avoiding redundant ffprobe spawns. */
-  details?: Record<string, MediaDetails>;
 }
 
 /** Max gap (seconds) to play through instead of seeking on unindexed streams that require a 10 s seek lead. */
@@ -234,8 +232,8 @@ export async function planningFrames(
   video: ResolvedVideo,
   samples: number[],
   dir: string,
-  options?: AbortSignal | PlanningOptions,
-  extraDetails?: Record<string, MediaDetails>,
+  signal?: AbortSignal,
+  details?: Record<string, MediaDetails>,
 ): Promise<string[] | undefined> {
   const [clip] = video.clips;
   if (!clip || video.clips.length !== 1 || clip.layout !== "fit" || clip.speed !== 1 || clip.focus.length !== 1 ||
@@ -245,11 +243,8 @@ export async function planningFrames(
     if (samples[i]! <= samples[i - 1]!) return;
   }
 
-  const signal = options instanceof AbortSignal ? options : options?.signal;
-  const knownDetails = options instanceof AbortSignal ? extraDetails : (options?.details ?? extraDetails);
   signal?.throwIfAborted();
-
-  const source = knownDetails?.[clip.path] ?? await probeDetails(clip.path);
+  const source = details?.[clip.path] ?? await probeDetails(clip.path);
   signal?.throwIfAborted();
   if (!source.hasVideo || source.still) return;
 
@@ -267,7 +262,7 @@ export async function planningFrames(
     chunks.push(groups.slice(i, i + maxInputsPerRun));
   }
 
-  const detailsMap = { ...knownDetails, [clip.path]: source };
+  const detailsMap = { ...details, [clip.path]: source };
   await mkdir(dir, { recursive: true });
   const escapedDir = dir.replaceAll("%", "%%");
   const runId = randomUUID().slice(0, 8);
