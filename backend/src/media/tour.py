@@ -8,6 +8,7 @@ nothing else: does this view show what is said, and if not, which moments do?"""
 from __future__ import annotations
 
 import logging
+import math
 import subprocess
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, Sequence
@@ -103,18 +104,101 @@ def _looks(footage: Path) -> list[np.ndarray]:
     return [frame for frame in frames if frame is not None]
 
 
+def _min_stretch_looks(every: float) -> int:
+    """Smallest positive count of consecutive looks whose span meets ``LEAST``."""
+    count = max(1, math.ceil(LEAST / every))
+    while count > 1 and (count - 1) * every >= LEAST:
+        count -= 1
+    while count * every < LEAST:
+        count += 1
+    return count
+
+
+def _candidate_shots(cuts: Sequence[bool], needed: int) -> list[tuple[int, int]]:
+    boundaries = [0, *(i for i in range(1, len(cuts)) if cuts[i]), len(cuts)]
+    return [(start, end) for start, end in zip(boundaries, boundaries[1:]) if end - start >= needed]
+
+
+def _stretches_pruned(
+    has_face: Callable[[int], bool],
+    cuts: Sequence[bool],
+    every: float = LOOK_EVERY,
+    *,
+    shots: Optional[Sequence[tuple[int, int]]] = None,
+) -> list[Range]:
+    """Same result as ``stretches``, querying ``has_face(i)`` only where a long stretch is still possible."""
+    total = len(cuts)
+    if total == 0 or not (every > 0) or total * every < LEAST:
+        return []
+    needed = _min_stretch_looks(every)
+    candidates = _candidate_shots(cuts, needed) if shots is None else shots
+    if not candidates:
+        return []
+
+    checked: dict[int, bool] = {}
+
+    def face_at(index: int) -> bool:
+        result = checked.get(index)
+        if result is None:
+            result = has_face(index)
+            checked[index] = result
+        return result
+
+    found: list[Range] = []
+    bridge_min = 2 * GONE - 2
+    for shot_start, shot_end in candidates:
+        left = shot_start
+        while shot_end - left >= needed:
+            probe = left + needed - 1
+            hit = next((i for i in range(probe, left - 1, -1) if face_at(i)), None)
+            if hit is not None:
+                left = hit + 1
+                continue
+            right = probe + 1
+            while right < shot_end and not face_at(right):
+                right += 1
+            if right - left >= bridge_min:
+                found.append((left * every, right * every))
+            else:
+                # Short stretch under coarse sampling: faces just outside [left, right) can bridge GONE.
+                begins: Optional[int] = None
+                for i in range(left, right + 1):
+                    ends = i == right or (
+                        any(face_at(j) for j in range(max(0, i - GONE + 1), left))
+                        and any(face_at(j) for j in range(right, min(total, i + GONE)))
+                    )
+                    if begins is not None and ends:
+                        if i - begins >= needed:
+                            found.append((begins * every, i * every))
+                        begins = None
+                    if i < right and not ends and begins is None:
+                        begins = i
+            left = right + 1
+    return found
+
+
 def long_views(looks: Sequence[np.ndarray], every: float = LOOK_EVERY) -> list[Range]:
     import cv2
 
     from .face_detection import open_yunet_detector
 
-    detector = open_yunet_detector()
-    if detector is None or not looks:
+    if not looks or not (every > 0) or len(looks) * every < LEAST:
         return []
-    faces = [any(box[3] >= FACE * look.shape[0] for box in detector.detect(look)) for look in looks]
+    needed = _min_stretch_looks(every)
     small = [cv2.resize(cv2.cvtColor(look, cv2.COLOR_BGR2GRAY), (32, 18), interpolation=cv2.INTER_AREA).astype(np.int16) for look in looks]
     cuts = [False, *(float(np.abs(b - a).mean()) > CUT_LEVEL for a, b in zip(small, small[1:]))]
-    return stretches(faces, cuts, every)
+    shots = _candidate_shots(cuts, needed)
+    if not shots:
+        return []
+    detector = open_yunet_detector()
+    if detector is None:
+        return []
+    return _stretches_pruned(
+        lambda i: any(box[3] >= FACE * looks[i].shape[0] for box in detector.detect(looks[i])),
+        cuts,
+        every,
+        shots=shots,
+    )
 
 
 def pictures_of(answer: Mapping[str, Any], first: int, last: int, moments: int) -> list[dict[str, Any]]:
