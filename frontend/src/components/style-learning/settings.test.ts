@@ -81,4 +81,11 @@ group("a preset in words", () => {
     expect(previewLook(plain, [{ id: "hormozi", font_family: "THEBOLDFONT", highlight_color: "#00FF00" }]).captions).toMatchObject({ font: "Anton", case: "upper", highlight_color: "#00FF00" });
     expect(previewLook({ font_options: { font_family: "Poppins-ExtraBold" } }).captions.font).toBe("Poppins");
   });
+
+  it("previews the caption style picked instead of the learned captions, under the learned title", () => {
+    const shown = previewLook({ ...plain, edit_style: { intensity: "bold", look: { ...look, template_captions: true } } });
+    expect(shown.captions).toEqual(previewLook(plain).captions);
+    expect(shown).toMatchObject({ title: look.title, pace: "fast" });
+    expect(shown.template_captions).toBeUndefined();
+  });
 });

@@ -184,16 +184,17 @@ export function ideasFor(settings: Settings): { message: string; color?: ColorNa
 
 export type CaptionTemplateInfo = { id: string; font_family?: string; font_size?: number; font_color?: string; highlight_color?: string };
 
-/** What to draw for a preset. Without a learned look: its caption style, near enough for a small preview. */
+/** What to draw for a preset. Without learned captions: its caption style, near enough for a small preview. */
 export function previewLook(settings: Settings, templates: readonly CaptionTemplateInfo[] = []): OwnLook {
   const look = lookOf(settings);
-  if (look) return look;
+  if (look && !look.template_captions) return look;
   const form = lookFromPreset({ settings, logo: null });
   const template = templates.find((item) => item.id === form.captionTemplate);
   const family = (form.fontFamily ?? template?.font_family ?? "").toLowerCase();
   const loud = form.captionTemplate === "hormozi" || form.captionTemplate === "mrbeast" || family === "theboldfont";
   return {
-    ...DEFAULT_OWN_LOOK,
+    ...(look ?? { ...DEFAULT_OWN_LOOK, title: { ...DEFAULT_OWN_LOOK.title, style: "outline", color: "#FFFFFF", size: 64 } }),
+    template_captions: undefined,
     captions: {
       ...DEFAULT_OWN_LOOK.captions,
       // The preview draws with the learned fonts only: the same one if it is among them, else one of the same weight.
@@ -204,6 +205,5 @@ export function previewLook(settings: Settings, templates: readonly CaptionTempl
       highlight: "spoken", highlight_color: template?.highlight_color ?? "#FFE000",
       outline: 4, case: loud ? "upper" : "as_spoken", position: 0.8,
     },
-    title: { ...DEFAULT_OWN_LOOK.title, style: "outline", color: "#FFFFFF", size: 64 },
   };
 }
