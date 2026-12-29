@@ -981,10 +981,19 @@ def _own_film(job: FleeceJob, original: float, path: Path) -> bool:
 
 
 def _faces(work: Path, base: Path, root: Path, band: Optional[tuple[float, float]],
-           cancelled: Callable[[], bool]) -> dict[str, Any]:
+           cancelled: Callable[[], bool], writing_step: Optional[float] = None) -> tuple[dict[str, Any], Optional[_WritingFrames]]:
     """Shots and faces of the finished base. Text burned into the footage counts as a face: nothing may cover it."""
-    answer = _run("analyze", ["analyze", str(base), "--dir", str(work)], scratch=work,
-                  timeout=ANALYZE_TIMEOUT_SECONDS, cancelled=cancelled)
+    def analyze(extra: Sequence[str]) -> dict[str, Any]:
+        return _run("analyze", ["analyze", str(base), "--dir", str(work), *extra], scratch=work,
+                    timeout=ANALYZE_TIMEOUT_SECONDS, cancelled=cancelled)
+
+    try:
+        answer = analyze(["--writing-step", str(writing_step)] if writing_step else [])
+    except FleeceError as exc:
+        # An older standalone engine may have no writing output.
+        if not (writing_step and exc.stage == "analyze" and "usage" in str(exc)):
+            raise
+        answer = analyze([])
     try:
         found = {key: json.loads(Path(answer["files"][key]).read_text(encoding="utf-8")) for key in ("shots", "faces")}
     except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -994,7 +1003,13 @@ def _faces(work: Path, base: Path, root: Path, band: Optional[tuple[float, float
         if bottom > top:
             box = {"x": 0.03, "y": round(top, 4), "w": 0.94, "h": round(bottom - top, 4), "id": "source-text"}
             found["faces"] = [{**sample, "faces": [*sample.get("faces", []), box]} for sample in found["faces"]]
-    return found
+    samples = work / f"{base.stem}.writing.bgr"
+    writing = answer.get("writing")
+    if (writing_step and isinstance(writing, dict) and writing.get("path") == str(samples)
+            and writing.get("width") == WRITING_WIDTH and isinstance(writing.get("height"), int)
+            and 2 <= writing["height"] <= 2 * WRITING_WIDTH):
+        return found, _WritingFrames(samples, writing["height"])
+    return found, None
 
 
 WRITING_LOOKS = 40
@@ -1045,18 +1060,41 @@ def _colourless(base: Path, duration: float) -> bool:
     return bool(np.percentile(colour, 80) < COLOUR_LEAST and ((grey > 35) & (grey < 215)).mean() >= COLOUR_GREYS)
 
 
-def _writing(base: Path, duration: float) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+@dataclass(frozen=True)
+class _WritingFrames:
+    path: Path
+    height: int
+
+    def read(self) -> bytes:
+        size = WRITING_WIDTH * self.height * 3
+        try:
+            length = self.path.stat().st_size
+            if 0 < length <= size * WRITING_LOOKS and length % size == 0:
+                return self.path.read_bytes()
+        except OSError:
+            pass
+        return b""
+
+
+def _writing_step(duration: float) -> float:
+    return max(1.0, duration / WRITING_LOOKS)
+
+
+def _writing(base: Path, duration: float, samples: Optional[_WritingFrames] = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Lines of writing in the finished base and when they are there, and how busy its strips are. Empty when that cannot be told."""
     from .caption_paint import detect_text_in_frame, join_pieces
 
-    step = max(1.0, duration / WRITING_LOOKS)
+    step = _writing_step(duration)
     try:
-        width, height = ffprobe_video_size(base)
-        tall = int(WRITING_WIDTH * height / width / 2) * 2
-        raw = subprocess.run(
-            ["ffmpeg", "-v", "error", "-threads", "2", "-ss", f"{min(step / 2, duration / 2):.3f}", "-i", str(base), "-an",
-             "-vf", f"fps={1 / step:.6f}:round=down:start_time=0,scale={WRITING_WIDTH}:{tall}", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
-            capture_output=True, timeout=120, check=True).stdout
+        if samples and (raw := samples.read()):
+            tall = samples.height
+        else:
+            width, height = ffprobe_video_size(base)
+            tall = int(WRITING_WIDTH * height / width / 2) * 2
+            raw = subprocess.run(
+                ["ffmpeg", "-v", "error", "-threads", "2", "-ss", f"{min(step / 2, duration / 2):.3f}", "-i", str(base), "-an",
+                 "-vf", f"fps={1 / step:.6f}:round=down:start_time=0,scale={WRITING_WIDTH}:{tall}", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
+                capture_output=True, timeout=120, check=True).stdout
         size = WRITING_WIDTH * tall * 3
         frames = [np.frombuffer(raw, np.uint8, size, at).reshape(tall, WRITING_WIDTH, 3) for at in range(0, len(raw) - size + 1, size)]
         with ContextPool(max_workers=3) as pool:
@@ -1494,7 +1532,9 @@ def render_layer(
             logger.warning("fleece_title_left_out words=%d longest=%d", len(job.headline.split()), max(map(len, job.headline.split())))
 
         timed("wait", lambda: slot.enter_context(_render_slot(cancelled)))
-        found = timed("analyze", lambda: _faces(work, base_path, root, job.text_band, cancelled))
+        # Save the text detector's inputs while decoding the base for faces. No extra full video pass.
+        sample_step = _writing_step(length) if job.zooms and length >= 1 and job.size[1] <= 2 * job.size[0] else None
+        found, samples = timed("analyze", lambda: _faces(work, base_path, root, job.text_band, cancelled, sample_step))
         project = _base_project(job, base_path, shown, "fill", length)
         project["sources"]["main"].update(found)
         matters, read = timed("subjects", lambda: _subjects(base_path, found, job.duration, bool(job.panels))) if fx_env.aim_enabled() else ([], False)
@@ -1513,7 +1553,7 @@ def render_layer(
         picture = project["clips"][0]
         picture["grade"] = "auto"
         if job.zooms:
-            writing, busy = timed("writing", lambda: _writing(base_path, length))
+            writing, busy = timed("writing", lambda: _writing(base_path, length, samples))
             picture["framing"] = {
                 "energy": job.look.energy, "jumps": [round(t, 3) for t in job.jumps if 0 < t < job.duration],
                 "panels": [{**_to_the_end(panel, job.duration, length), **({"read": True} if read and panel.get("face") else {})} for panel in job.panels],

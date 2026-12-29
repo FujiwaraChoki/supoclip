@@ -296,6 +296,16 @@ def test_the_key_and_nothing_else_of_ours_reaches_the_engine(engine):
     assert "test-key" not in json.dumps([call["args"] for call in engine.calls])
 
 
+def test_text_samples_are_requested_only_when_used_and_older_engines_can_decline(engine):
+    engine.render(zooms=False)
+    assert "--writing-step" not in engine.calls[1]["args"]
+    engine.behaviour["analyze"] = {"say": '{"ok":false,"problems":[{"code":"usage"}]}', "times": 2, "exit": 1}
+    engine.render()
+    attempts = [call["args"] for call in engine.calls if call["stage"] == "analyze"]
+    assert attempts[1][-3:-1] == ["--writing-step", "1.0"]
+    assert "--writing-step" not in attempts[2]
+
+
 WISH = {"id": "photo1", "start": "@w5", "end": "@w7 +0.2s", "from": 2.5, "to": 3.9, "shows": "cash", "named": False, "search": ["cash"]}
 
 
