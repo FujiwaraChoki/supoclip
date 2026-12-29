@@ -724,7 +724,9 @@ pictures are compared), on top of the beat tagging, and 65 processor-seconds per
 while a clip is drawn.
 
 **Installing.** The engine is part of the worker image when it is built with `--build-arg FLEECE=on` (`FLEECE=on` in
-the environment of `docker compose build`; linux/amd64 only, about 480 MB). Every image that renders or serves the API
+the environment of `docker compose build`, linux/amd64 only, about 660 MB including the CPU text detector).
+The worker runs the existing text model with OpenVINO on the CPU for portrait frames. OpenCV handles other frame
+sizes and takes over if the runtime is unavailable. Every image that renders or serves the API
 needs it: the API offers the switch only when its own image has the engine and an OpenAI key.
 `docker run --rm <image> fleece doctor` checks an image.
 

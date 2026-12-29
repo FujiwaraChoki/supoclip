@@ -107,7 +107,9 @@ def _portrait_model() -> Any:
     os.environ["OPENVINO_TELEMETRY_OPTOUT"] = "1"
     try:
         import openvino as ov
-    except ImportError:
+    except ImportError as exc:
+        if not isinstance(exc, ModuleNotFoundError) or exc.name != "openvino":
+            logger.warning("text_runtime_import_failed error=%s", type(exc).__name__)
         return None
     try:
         core = ov.Core()
@@ -176,7 +178,7 @@ _found: "OrderedDict[tuple, Tuple[Rect, ...]]" = OrderedDict()
 def detect_text_in_frame(frame: np.ndarray) -> List[Rect]:
     """``detect_text`` on a whole BGR frame of any size. Remembered by its pixels: the framing asks about the same frames again and again."""
     height, width = frame.shape[:2]
-    key = (height, width, hashlib.blake2b(np.ascontiguousarray(frame), digest_size=16).digest())
+    key = (fleece_job(), height, width, hashlib.blake2b(np.ascontiguousarray(frame), digest_size=16).digest())
     with _found_lock:
         if key in _found:
             _found.move_to_end(key)

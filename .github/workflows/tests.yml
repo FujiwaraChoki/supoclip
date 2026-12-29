@@ -75,7 +75,7 @@ jobs:
       - name: Install fx runtime dependencies
         run: cd backend/src/fx_runtime && deno install --frozen
       - name: Install backend dependencies
-        run: cd backend && uv sync --frozen --all-groups
+        run: cd backend && uv sync --frozen --all-groups --extra fleece
       - name: Run backend tests
         run: cd backend && .venv/bin/pytest
       - name: Run fx runtime tests

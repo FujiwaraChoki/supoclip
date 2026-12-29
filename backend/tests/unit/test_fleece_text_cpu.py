@@ -30,6 +30,16 @@ def test_only_portrait_fleece_jobs_use_the_accelerator(portrait, monkeypatch):
     assert paint.detect_text(portrait) == []
 
 
+def test_other_jobs_do_not_reuse_fleece_text_results(portrait, monkeypatch):
+    monkeypatch.setattr(paint, "_found", type(paint._found)())
+    seen = []
+    monkeypatch.setattr(paint, "detect_text", lambda image: seen.append(paint.fleece_job()) or [])
+    for active in (True, False, True):
+        monkeypatch.setattr(paint, "fleece_job", lambda: active)
+        paint.detect_text_in_frame(portrait)
+    assert seen == [True, False]
+
+
 @pytest.mark.parametrize("missing", [True, False])
 def test_missing_runtime_or_inference_failure_retries_the_same_frame(portrait, monkeypatch, missing):
     attempts = []
