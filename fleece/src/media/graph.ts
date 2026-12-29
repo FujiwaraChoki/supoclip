@@ -1,7 +1,7 @@
 import type { Band } from "../capture/bands.ts";
 import { FleeceError } from "../errors.ts";
 import type { Box, FocusKey, Grade, ResolvedClip, ResolvedMedia, ResolvedVideo } from "../types.ts";
-import { fileUrl, MAX_PIXELS } from "./ffmpeg.ts";
+import { ffmpegVersion, fileUrl, MAX_PIXELS } from "./ffmpeg.ts";
 import { arrival, constant, focusTrack, number, punchTrack, ramp } from "./motion.ts";
 import { overlayBands, probeDetails } from "./probe.ts";
 import type { MediaDetails } from "./probe.ts";
@@ -116,7 +116,7 @@ export async function buildGraph(video: ResolvedVideo, overlay: string | undefin
     const bands = options.overlayBands ?? await overlayBands(overlay) ?? [{ from: 0, to: window.frames, top: 0, bottom: video.height }];
     const dual = bands.some((b) => b.strip) && bands.some((b) => !b.strip);
     const input = open([], overlay, dual ? 1 : decoderThreads);
-    graph.chains.push(...overlayChains(video, picture, input, bands, window.frames));
+    graph.chains.push(...overlayChains(video, picture, input, bands, window.frames, await ffmpegVersion()));
   } else graph.chains.push(`${picture}format=yuv420p,setparams=${BT709}[picture]`);
   return graph;
 }
@@ -128,7 +128,7 @@ export async function buildGraph(video: ResolvedVideo, overlay: string | undefin
  * conversions. Bands with continuous per-frame animations (such as `wave@1` or `data-loop`) have no frame reuse,
  * so they keep the original `scale` `gbrp` path instead.
  */
-export function overlayChains({ width, height, fps, layers }: ResolvedVideo, footage: string, input: number, bands: Band[], frames: number): string[] {
+export function overlayChains({ width, height, fps, layers }: ResolvedVideo, footage: string, input: number, bands: Band[], frames: number, version = "unknown"): string[] {
   const parts: { from: number; to: number; band?: Band; index?: number }[] = [];
   let done = 0;
   bands.forEach((band, index) => {
@@ -211,14 +211,18 @@ export function overlayChains({ width, height, fps, layers }: ResolvedVideo, foo
       return;
     }
 
-    // FFmpeg 6.1 loses the final sample duration through mergeplanes. Expand holds after
-    // colour conversion but before merging, and copy planes only for frames in this band.
+    // On 7.1+ hold references to the merged picture instead of copying its planes on every
+    // frame. On 6.1 mergeplanes loses the last sample duration, so time each branch first.
+    // Use the conservative order for unrecognised versions and unverified 7.0 builds.
+    const afterMerge = Number.parseFloat(version) >= 7.1;
     const clock = `fps=${fps}:start_time=0,${cut}`;
+    const before = afterMerge ? "" : `${clock},`;
+    const after = afterMerge ? `,${clock}` : "";
     chains.push(
       `${raw}${preTrim}${prep}split[b${index}a][b${index}b]`,
-      `[b${index}a]scale=out_color_matrix=bt709:out_range=tv:flags=neighbor+accurate_rnd,format=yuva420p,${clock},extractplanes=y+a[b${index}y][b${index}al]`,
-      `[b${index}b]format=gbrap,premultiply=inplace=1,scale=iw/2:ih/2:flags=area,unpremultiply=inplace=1,scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd,format=yuv444p,${clock},extractplanes=u+v[b${index}u][b${index}v]`,
-      `[b${index}y][b${index}u][b${index}v][b${index}al]mergeplanes=map0s=0:map0p=0:map1s=1:map1p=0:map2s=2:map2p=0:map3s=3:map3p=0:format=yuva420p[above${i}]`,
+      `[b${index}a]scale=out_color_matrix=bt709:out_range=tv:flags=neighbor+accurate_rnd,format=yuva420p,${before}extractplanes=y+a[b${index}y][b${index}al]`,
+      `[b${index}b]format=gbrap,premultiply=inplace=1,scale=iw/2:ih/2:flags=area,unpremultiply=inplace=1,scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd,format=yuv444p,${before}extractplanes=u+v[b${index}u][b${index}v]`,
+      `[b${index}y][b${index}u][b${index}v][b${index}al]mergeplanes=map0s=0:map0p=0:map1s=1:map1p=0:map2s=2:map2p=0:map3s=3:map3p=0:format=yuva420p${after}[above${i}]`,
       `[part${i}]${cut}[below${i}]`,
       `[below${i}][above${i}]overlay=0:${rect.top}:format=yuv420:alpha=straight:eof_action=pass[done${i}]`,
     );
