@@ -288,7 +288,7 @@ decides who can turn effects on; switch it per platform in `/admin`.
 | `STORY_CRITIC_MODEL` | empty | The OpenRouter model (`maker/model`, needs `OPENROUTER_API_KEY`) that [watches a cut as a small film with its sound](dynamic-edits.md#story-cuts) before it is rendered, about 0.4 cents a look. Empty: the story model judges it by its words and pictures |
 | `FINAL_LOOK` | `on` | With story cuts, the story model [looks at each finished clip](dynamic-edits.md#story-cuts). Poor ones are left out when better ones are there. `off` delivers every clip |
 | `AIM_FRAMING`, `AIM_MODEL`, `AIM_EFFORT` | `auto`, `gpt-6-luna`, `medium` | Lets a vision model [frame shots without a close face](automatic-framing.md#framing-by-what-a-shot-shows) in vertical clips. For this and `STORY_CUT`: `auto` is clips made with Fleece, `on` every clip, `off` none |
-| `FLEECE_RENDER_TIMEOUT_SECONDS`, `FLEECE_CONCURRENCY`, `FLEECE_THREADS` | `420`, `2`, `4` | Limits for drawing one clip |
+| `FLEECE_RENDER_TIMEOUT_SECONDS`, `FLEECE_CONCURRENCY`, `FLEECE_THREADS` | `420`, `2`, `4` | Render timeout, Chrome processes and FFmpeg thread budget. Up to 1080p decoding gets half the budget, filtering and encoding a quarter each, rounded up. Larger frames use the budget per stage. |
 | `FLEECE_PICTURES` | all | Photos in clips with animated graphics: a list of `pexels` (uses `PEXELS_API_KEY`), `wikimedia`, `openverse`, or `off`. [What to set up](dynamic-edits.md#fleece) |
 | `PICTURES_USER_AGENT` | empty | Name and contact for Wikimedia, `Name/1.0 (contact)`; needed to search there |
 | `OPENVERSE_CLIENT_ID`, `OPENVERSE_CLIENT_SECRET` | empty | Openverse registration; without it about ten searches a day |

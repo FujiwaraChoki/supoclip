@@ -92,6 +92,22 @@ test("the file is what upload pages expect", async () => {
   assert.ok(head.indexOf("moov") < head.indexOf("mdat"), "faststart");
 });
 
+test("the default encoder keeps detail and frame timing across hard cuts at upload quality", async () => {
+  const src = at("detail.mp4");
+  ffmpeg("-f", "lavfi", "-i", "testsrc2=s=540x960:r=30:d=3,negate=enable='between(n,31,62)'",
+    ...encode, "-colorspace", "bt709", "-color_range", "tv", src);
+  const out = await render(makeVideo([makeClip(src, 0, 3, 0)], small), undefined, { crf: 21 });
+  const frames = ffprobe(out, "frame=media_type,key_frame,pict_type").frames
+    .filter((frame: { media_type: string }) => frame.media_type === "video");
+  assert.equal(frames.length, 90);
+  assert.ok(frames[0].key_frame && frames.slice(1, 61).some((frame: { key_frame: number }) => frame.key_frame));
+  assert.ok(frames.some((frame: { pict_type: string }) => frame.pict_type === "B"));
+  const stats = ffmpeg("-i", src, "-i", out, "-filter_complex", "[0:v][1:v]ssim=stats_file=-", "-an", "-f", "null", "-").toString();
+  const scores = Array.from(stats.matchAll(/All:([\d.]+)/g), (match) => Number(match[1]));
+  assert.equal(scores.length, frames.length);
+  assert.ok(Math.min(...scores) > 0.98, `lowest frame SSIM ${Math.min(...scores)}`);
+});
+
 test("rotated, anamorphic and odd-sized sources keep their shape", async () => {
   // A white square on black in each source must stay square.
   const square = (w: number, h: number, sar = 1) => `color=black:s=${w}x${h}:r=30:d=0.5,drawbox=x=${w / 2 - 60 / sar}:y=${h / 2 - 60}:w=${120 / sar}:h=120:t=fill:color=white,setsar=${sar}`;

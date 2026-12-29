@@ -18,7 +18,7 @@ import { prepare, type Input, type PrepareContext, type Prepared } from "./prepa
 export interface FleeceOptions {
   /** Chrome processes that may draw at the same time, over all jobs. Default: half the processor threads, at most 4. */
   concurrency?: number;
-  /** Threads for each stage of FFmpeg. Default: 4, or as many as there are. */
+  /** FFmpeg thread budget, shared up to 1080p with the default preset. Default 4 or as many as there are. */
   threads?: number;
   /** Where the built-in sounds are kept between renders. Default: ~/.cache/fleece. */
   cacheDir?: string;
