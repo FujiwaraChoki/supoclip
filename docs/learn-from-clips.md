@@ -10,7 +10,7 @@ nothing of it.
 1. **Create → Presets → Learn from your clips** opens `/learn`. The page follows the run's status, so every tab and
    device shows the same step, and it makes a run when there is none (`components/style-learning/learn-page.tsx`).
 2. **Add clips**, two ways that end in the same tray: files or a folder dropped on the page (three at a time, each with
-   its own progress, retry and reason when it can't be used), or a prompt for the person's own AI agent. The prompt
+   its own progress, retry and reason when it can't be used; they go on while somebody is elsewhere in the app), or a prompt for the person's own AI agent. The prompt
    carries a key that can only add clips and notes to this one run and stops working after 24 hours. It is made when the
    prompt is first copied or shown, kept in the tab, and is not on the page while it is blurred. The agent reads
    `/learn.md` (`agent-guide.ts`), and its clips and notes appear as they arrive.

@@ -64,7 +64,7 @@ export function LearnPage() {
   const client = useQueryClient();
   const { data: session, isPending } = useSession();
   const user = session?.user?.id;
-  const { enabled, run, loading } = useLearning();
+  const { enabled, run, loading, unreachable } = useLearning();
   const [failed, setFailed] = useState(false);
   /** The run whose learning was on this screen, until its ending has been seen. */
   const [watched, setWatched] = useState<string | null>(null);
@@ -98,21 +98,21 @@ export function LearnPage() {
   useEffect(() => {
     if (isPending || finished) return;
     if (!user) { router.replace(signInPath("/learn")); return; }
-    if (loading) return;
+    if (loading || unreachable) return;
     if (!enabled) { router.replace("/"); return; }
     if (open) { seen.current = true; return; }
     if (seen.current) router.replace("/");
     else if (!failed) void begin();
-  }, [isPending, user, loading, enabled, open, finished, failed, begin, router]);
+  }, [isPending, user, loading, unreachable, enabled, open, finished, failed, begin, router]);
 
   const refresh = useCallback(() => void client.invalidateQueries({ queryKey: learningKeys.of(user) }), [client, user]);
 
-  /** The run is finished with: nothing of it stays behind. */
-  const close = (done: LearningRun) => {
-    setFinished(done);
+  /** The run is over: nothing of it stays behind. */
+  const forget = (done: LearningRun) => {
     forgetKey(done.id);
     client.setQueryData<LearningAccess>(learningKeys.of(user), (old) => (old ? { ...old, run: null } : old));
   };
+  const close = (done: LearningRun) => { setFinished(done); forget(done); };
   const saved = (done: LearningRun) => (presets: ClipPreset[]) => {
     close(done);
     client.setQueryData<ClipPreset[]>(presetKeys.all, (old = []) => [...old.filter((item) => !presets.some((made) => made.id === item.id)), ...presets].sort((a, b) => a.name.localeCompare(b.name)));
@@ -132,6 +132,7 @@ export function LearnPage() {
     }
   };
 
+  if (unreachable) return <PageError message={t("openFailed")} retry={refresh} />;
   if (failed && !open) return <PageError message={t("openFailed")} retry={() => void begin()} />;
   if (!open || !enabled) return <Waiting />;
   if (open.status === "adding") return <AddClips key={open.id} run={open} onChange={setRun} onGone={refresh} />;
@@ -148,7 +149,8 @@ export function LearnPage() {
             if (movedOn(error)) refresh();
           }
         }}
-        onStartOver={async () => { if (await discard(open.id)) { forgetKey(open.id); await begin(); } }} />
+        // Without a run this page opens a new one, and says so when that doesn't work.
+        onStartOver={async () => { if (await discard(open.id)) { seen.current = false; forget(open); } }} />
     );
   }
   return (

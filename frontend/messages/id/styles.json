@@ -101,6 +101,7 @@
     "bigger": "Teks lebih besar",
     "noTitle": "Tanpa judul",
     "addTitle": "Tambahkan judul",
+    "addCaptions": "Tambahkan teks",
     "fill": "Penuhi layar",
     "whole": "Tampilkan gambar utuh",
     "faster": "Potongan lebih cepat",
@@ -221,8 +222,7 @@
     "remove": "Hapus {name}",
     "uploading": "Mengunggah {name}",
     "retry": "Coba lagi",
-    "removeFailed": "{name} tidak bisa dihapus. Coba lagi.",
-    "leave": "Klipmu masih diunggah. Tetap keluar dan hentikan?"
+    "removeFailed": "{name} tidak bisa dihapus. Coba lagi."
   },
   "problems": {
     "notVideo": "bukan video.",

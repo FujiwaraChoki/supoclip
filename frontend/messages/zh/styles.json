@@ -101,6 +101,7 @@
     "bigger": "字幕大一点",
     "noTitle": "不要标题",
     "addTitle": "加上标题",
+    "addCaptions": "加上字幕",
     "fill": "铺满屏幕",
     "whole": "显示完整画面",
     "faster": "剪得快一点",
@@ -221,8 +222,7 @@
     "remove": "移除 {name}",
     "uploading": "正在上传 {name}",
     "retry": "重试",
-    "removeFailed": "无法移除 {name}，请重试。",
-    "leave": "片段仍在上传。仍要离开并停止上传吗？"
+    "removeFailed": "无法移除 {name}，请重试。"
   },
   "problems": {
     "notVideo": "不是视频。",

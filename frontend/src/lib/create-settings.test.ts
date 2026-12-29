@@ -35,6 +35,12 @@ describe("parseCreateSettings", () => {
     for (const value of [null, "x", 3, []]) expect(parseCreateSettings(value)).toEqual({});
   });
 
+  it("keeps the exact size and color a preset had", () => {
+    const preset = { id: "p1", version: "1", font: { fontSize: 72, fontColor: "#FFFFFF" } };
+    expect(parseCreateSettings({ preset })).toEqual({ preset });
+    expect(parseCreateSettings({ preset: { ...preset, font: { fontSize: 500, fontColor: null } } })).toEqual({ preset: { id: "p1", version: "1" } });
+  });
+
   it("keeps a well-formed edit style, value by value", () => {
     expect(parseCreateSettings({ editStyle: { intensity: "nuclear", sfx: false, grade: "sepia", reactions: true, extra: 1 } }))
       .toEqual({ editStyle: { sfx: false, reactions: true } });

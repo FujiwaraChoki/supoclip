@@ -502,11 +502,12 @@ export default function HomeApp({ agentMoved = false, preview }: {
             setClipLength(preferences.clipLength);
           }
           // Caption defaults from Settings; anything picked here meanwhile wins.
-          const captionDefaults = savedCaptionDefaults(preferences);
+          const saved = parseCreateSettings(preferences?.createSettings);
+          const captionDefaults = { ...savedCaptionDefaults(preferences), ...saved.preset?.font };
           setFontFamily((current) => current ?? captionDefaults.fontFamily);
           setFontSize((current) => current ?? captionDefaults.fontSize);
           setFontColor((current) => current ?? captionDefaults.fontColor);
-          if (preferences) applyCreateSettings(parseCreateSettings(preferences.createSettings));
+          if (preferences) applyCreateSettings(saved);
         })
         .catch(() => {})
         .finally(() => { if (!cancelled) setIsClipLengthLoading(false); });
@@ -568,9 +569,11 @@ export default function HomeApp({ agentMoved = false, preview }: {
   const presets = presetsQuery.data;
   const selectedPreset = presets?.find((preset) => preset.id === presetRef?.id) ?? null;
 
-  /** Show a preset in the form. Leaving presets keeps the settings but takes the show's logo off. */
+  /** Show a preset in the form. Leaving presets keeps the settings but takes off what the form doesn't show: the show's logo
+   *  and the captions and title learned from clips. */
   function selectPreset(preset: ClipPreset | null, keepLook = false) {
     setPresetRef(preset ? { id: preset.id, version: preset.updated_at } : null);
+    if (!preset) setEditStyle((style) => ({ ...style, look: undefined }));
     if (keepLook) return;
     if (!preset) { setLogo(null); return; }
     const next = lookFromPreset(preset);
@@ -1090,7 +1093,8 @@ export default function HomeApp({ agentMoved = false, preview }: {
       // Kept while the feature is off for this account, so it comes back when the flag does.
       ...(Object.keys(rememberedEdits).length ? { editStyle: rememberedEdits } : {}),
       ...(logo ? { logo } : {}),
-      ...(presetRef ? { preset: presetRef } : {}),
+      // The defaults below can't hold a preset's white or its big letters.
+      ...(presetRef ? { preset: { ...presetRef, font: { fontSize, fontColor } } } : {}),
       ...(Number.isInteger(Number(pauseThresholdMs)) && Number(pauseThresholdMs) >= 250 && Number(pauseThresholdMs) <= 3000 ? { pauseThresholdMs: Number(pauseThresholdMs) } : {}),
     },
     // Back to the template's own look is stored as the stock defaults, which read back as "not customized".

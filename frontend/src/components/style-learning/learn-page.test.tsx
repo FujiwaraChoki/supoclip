@@ -87,6 +87,18 @@ describe("the way through a run", () => {
     expect(calls).toEqual([]);
   });
 
+  it("stays and offers another try when the server doesn't answer", async () => {
+    current = learned();
+    serve();
+    server.use(http.get("*/api/style-learning", () => HttpResponse.json({}, { status: 502 })));
+    render(<LearnPage />);
+    const again = await screen.findByRole("button", { name: "Try again" }, { timeout: 4000 });
+    expect(router.replace).not.toHaveBeenCalled();
+    serve();
+    await userEvent.click(again);
+    expect(await screen.findByRole("heading", { name: "We found 2 styles" })).toBeInTheDocument();
+  });
+
   it("opens a run, waits for three clips, and starts", async () => {
     serve();
     render(<LearnPage />);
@@ -126,6 +138,31 @@ describe("the way through a run", () => {
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Your clips (1 of 20)")).toBeInTheDocument();
     expect(screen.queryByText("didn't upload.")).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it("goes on uploading when somebody leaves the page, and shows it when they come back", async () => {
+    serve();
+    const sent: { abort: ReturnType<typeof vi.fn>; finish: () => void }[] = [];
+    vi.stubGlobal("XMLHttpRequest", class {
+      upload = {}; status = 0; responseText = ""; onload?: () => void;
+      open() {}
+      abort = vi.fn();
+      send() { sent.push({ abort: this.abort, finish: () => { this.status = 201; this.responseText = JSON.stringify({ clip: clip("a") }); this.onload?.(); } }); }
+    });
+    const asks = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+    const { unmount } = render(<LearnPage />);
+    fireEvent.change(await screen.findByTestId("clip-files"), { target: { files: [new File(["x"], "long.mp4", { type: "video/mp4" })] } });
+    await waitFor(() => expect(sent).toHaveLength(1));
+    unmount();
+    expect(sent[0].abort).not.toHaveBeenCalled();
+    expect(asks()).toBe(true);
+    render(<LearnPage />);
+    expect(await screen.findByRole("progressbar", { name: /long\.mp4/ })).toBeInTheDocument();
+    sent[0].finish();
+    expect(await screen.findByText("Your clips (1 of 20)")).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(asks()).toBe(false);
     vi.unstubAllGlobals();
   });
 
@@ -173,6 +210,39 @@ describe("the way through a run", () => {
     refuse();
     await waitFor(() => expect(screen.getByRole("button", { name: "Save 2 presets" })).toBeEnabled());
     expect(calls).not.toContain("save");
+  });
+
+  it("saves only once a correction is done or its style is taken out", async () => {
+    current = learned();
+    serve();
+    let answer = () => {};
+    server.use(http.post("*/api/style-learning/correct", () => new Promise<Response>((resolve) => { answer = () => resolve(HttpResponse.json({ settings, reply: "Done." })); })));
+    render(<LearnPage />);
+    const quiet = await screen.findByRole("article", { name: "Quiet" });
+    const correct = async (card: HTMLElement) => {
+      await userEvent.click(within(card).getByRole("button", { name: "Correct with AI" }));
+      await userEvent.type(within(card).getByRole("textbox", { name: "What should change?" }), "Smaller{Enter}");
+    };
+    await correct(screen.getByRole("article", { name: "Talk" }));
+    expect(screen.getByRole("button", { name: "Save 2 presets" })).toBeDisabled();
+    answer();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save 2 presets" })).toBeEnabled());
+    await correct(quiet);
+    await userEvent.click(screen.getByRole("button", { name: "Remove Quiet" }));
+    expect(screen.getByRole("button", { name: "Save one preset" })).toBeEnabled();
+  });
+
+  it("says so when starting over can't open a new run", async () => {
+    current = run("failed", { error_code: "no_styles" });
+    serve();
+    server.use(http.post("*/api/style-learning/runs", () => HttpResponse.json({ detail: { code: "TOO_MANY_REQUESTS" } }, { status: 429 })));
+    render(<LearnPage />);
+    await userEvent.click(await screen.findByRole("button", { name: "Start over with other clips" }));
+    expect(await screen.findByText("Couldn't open this page. Try again.")).toBeInTheDocument();
+    serve();
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Add at least 3 clips to start.")).toBeInTheDocument();
+    expect(router.replace).not.toHaveBeenCalled();
   });
 
   it("starts over with a new run when no style was found, and tries the same clips again otherwise", async () => {

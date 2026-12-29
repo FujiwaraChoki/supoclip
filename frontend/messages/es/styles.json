@@ -101,6 +101,7 @@
     "bigger": "Subtítulos más grandes",
     "noTitle": "Sin título",
     "addTitle": "Añade un título",
+    "addCaptions": "Añade subtítulos",
     "fill": "Llena la pantalla",
     "whole": "Muestra la imagen entera",
     "faster": "Cortes más rápidos",
@@ -221,8 +222,7 @@
     "remove": "Quitar {name}",
     "uploading": "Subiendo {name}",
     "retry": "Reintentar",
-    "removeFailed": "No se pudo quitar {name}. Inténtalo de nuevo.",
-    "leave": "Tus clips todavía se están subiendo. ¿Salir de todos modos y detenerlos?"
+    "removeFailed": "No se pudo quitar {name}. Inténtalo de nuevo."
   },
   "problems": {
     "notVideo": "no es un video.",
