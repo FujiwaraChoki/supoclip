@@ -97,7 +97,7 @@ test("when sound outlasts picture, late samples hold the final frame identically
     "-c:a", "aac", path,
   );
   const video = makeVideo([makeClip(path, 0, 30, 0, { layout: "fit" })], { width: 320, height: 180 });
-  const samples = [Math.round(25.625 * 30), Math.round(28.125 * 30), Math.round(29.375 * 30)];
+  const samples = [Math.round(25.625 * 30), Math.round(27.125 * 30), Math.round(29.375 * 30)];
 
   // One-pass reference starting before the picture ends so tpad holds the final frame to 29.375 s.
   const first = samples[0]!, last = samples.at(-1)!;
