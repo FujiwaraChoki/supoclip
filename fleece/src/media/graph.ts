@@ -123,10 +123,10 @@ export async function buildGraph(video: ResolvedVideo, overlay: string | undefin
 
 /**
  * Lays the scenes over the footage. Normal bands convert each unique overlay picture once before `fps` into
- * alpha-weighted `yuva420p` (premultiply, 2x2 box-average, unpremultiply) and blend directly onto the `yuv420p`
- * footage, preserving coloured text edges and keeping untouched footage lossless without per-frame YUV<->RGB
- * conversions. Bands with continuous per-frame animations (such as `wave@1` or `data-loop`) have no frame reuse,
- * so they keep the original `scale` `gbrp` path instead.
+ * alpha-weighted `yuva420p` (via SIMD `zscale` for BT.709 matrix and exact 2x2 box-averaged premultiplied chroma)
+ * and blend directly onto the `yuv420p` footage, preserving coloured text edges and keeping untouched footage
+ * lossless without per-frame YUV<->RGB conversions. Bands with continuous per-frame animations (such as `wave@1`
+ * or `data-loop`) have no frame reuse, so they keep the original `scale` `gbrp` path instead.
  */
 export function overlayChains({ width, height, fps, layers }: ResolvedVideo, footage: string, input: number, bands: Band[], frames: number, version = "unknown"): string[] {
   const parts: { from: number; to: number; band?: Band; index?: number }[] = [];
@@ -219,9 +219,10 @@ export function overlayChains({ width, height, fps, layers }: ResolvedVideo, foo
     const before = afterMerge ? "" : `${clock},`;
     const after = afterMerge ? `,${clock}` : "";
     chains.push(
-      `${raw}${preTrim}${prep}split[b${index}a][b${index}b]`,
-      `[b${index}a]scale=out_color_matrix=bt709:out_range=tv:flags=neighbor+accurate_rnd,format=yuva420p,${before}extractplanes=y+a[b${index}y][b${index}al]`,
-      `[b${index}b]format=gbrap,premultiply=inplace=1,scale=iw/2:ih/2:flags=area,unpremultiply=inplace=1,scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd,format=yuv444p,${before}extractplanes=u+v[b${index}u][b${index}v]`,
+      `${raw}${preTrim}${prep}format=gbrap,split=3[b${index}a][b${index}b][b${index}c]`,
+      `[b${index}a]${before}extractplanes=a[b${index}al]`,
+      `[b${index}b]format=gbrp,zscale=matrix=709:range=limited,format=yuv444p,${before}extractplanes=y[b${index}y]`,
+      `[b${index}c]premultiply=inplace=1,scale=iw/2:ih/2:flags=area,unpremultiply=inplace=1,format=gbrp,zscale=matrix=709:range=limited,format=yuv444p,${before}extractplanes=u+v[b${index}u][b${index}v]`,
       `[b${index}y][b${index}u][b${index}v][b${index}al]mergeplanes=map0s=0:map0p=0:map1s=1:map1p=0:map2s=2:map2p=0:map3s=3:map3p=0:format=yuva420p${after}[above${i}]`,
       `[part${i}]${cut}[below${i}]`,
       `[below${i}][above${i}]overlay=0:${rect.top}:format=yuv420:alpha=straight:eof_action=pass[done${i}]`,
