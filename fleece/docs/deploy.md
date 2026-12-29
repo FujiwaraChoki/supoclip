@@ -109,9 +109,14 @@ try {
 
 ### Comparing CPU use
 
-Run `node scripts/bench-cpu.ts cut.mp4 base.mp4 short` alone in a Linux container with a private cgroup v2. The test image in `tests/Dockerfile.test` includes the script. Mount the same two demo files for each build. Supply a 14-second cut in the source dimensions and its 1080 × 1920, 30 fps reframed base. Choose `short`, `clean`, `pop` or `type` for the captions.
+Run `node scripts/bench-cpu.ts cut.mp4 base.mp4 short 14` alone in a fresh Linux container with a private cgroup v2. The test image in `tests/Dockerfile.test` includes the script. Mount the same two demo files for each build. Choose `short`, `clean`, `pop` or `type` for the captions. The last argument is the length of both inputs in whole seconds. Try 14, 30 and 60 seconds.
+
+- Encode the planning cut in the source dimensions and frame rate with `-c:v libx264 -preset ultrafast -crf 16 -g 30 -pix_fmt yuv420p`. Keyframe spacing determines how much work an individual seek does. Include both 30 and 60 fps and try a 4K source.
+- Supply its reframed 1080 × 1920, 30 fps base with sound, encoded with `-c:v libx264 -preset ultrafast -crf 12 -g 60 -pix_fmt yuv420p`.
 
 The script measures planning up to a local substitute for the model, shot and face detection on the base, and a render at CRF 21 with two Chrome processes and four FFmpeg threads. It counts CPU seconds for the entire container, including Chrome's children. It excludes making the inputs and the final verification pass. Use the same Chrome, FFmpeg, fonts and hardware for each build. Alternate builds and compare medians across several runs. Check the hashes of the contact sheets, analysis and timed audio and video packets before comparing costs.
+
+`peakMiB` measures the whole cgroup including the file cache. To check memory with simultaneous jobs, start both in one fresh container. Read the larger peak and ignore the individual CPU figures because the jobs share a counter.
 
 ## Chrome's sandbox
 
