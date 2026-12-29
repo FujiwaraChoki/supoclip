@@ -10,8 +10,11 @@ from __future__ import annotations
 
 import hashlib
 import os
+import queue
+import selectors
 import subprocess
 import threading
+import time
 from collections import OrderedDict
 from dataclasses import dataclass, replace
 from functools import cache
@@ -268,6 +271,137 @@ def boxes_from_samples(samples: Sequence[Tuple[float, Sequence[Rect]]], duration
     return boxes
 
 
+def _stream_caption_strips(
+    command: List[str],
+    strip_h: int,
+    detect: Callable[[np.ndarray], Sequence[Rect]],
+    dedup_thumb: Callable[[np.ndarray], Optional[np.ndarray]],
+    same_picture: Callable[[Optional[np.ndarray], Optional[np.ndarray]], bool],
+    *,
+    timeout: float = 300.0,
+) -> Tuple[List[int], Dict[int, List[Rect]]]:
+    """Stream raw BGR strips from ffmpeg into bounded reusable buffers and ``ContextPool``.
+
+    ``timeout`` bounds time spent waiting for ffmpeg (not detector runtime), matching the
+    previous ``subprocess.run(..., timeout=300)`` contract while keeping peak RAM O(1).
+    """
+    size = TRACK_WIDTH * strip_h * 3
+    workers = min(4, max(1, (os.cpu_count() or 2) // 2))
+    free_bufs: "queue.Queue[Tuple[memoryview, np.ndarray]]" = queue.Queue()
+    for _ in range(workers + 1):
+        raw = bytearray(size)
+        arr = np.frombuffer(raw, dtype=np.uint8).reshape(strip_h, TRACK_WIDTH, 3)
+        arr.flags.writeable = False
+        free_bufs.put((memoryview(raw), arr))
+
+    proc: Optional[subprocess.Popen] = None
+    err_thread: Optional[threading.Thread] = None
+    stderr_tail = bytearray()
+    first_of: List[int] = []
+    futures: List[Tuple[int, Any]] = []
+    failed = threading.Event()
+    previous: Optional[np.ndarray] = None
+    remaining = float(timeout)
+
+    def _drain_stderr(stream: Any) -> None:
+        try:
+            while chunk := stream.read(8192):
+                stderr_tail.extend(chunk)
+                if len(stderr_tail) > 4096:
+                    del stderr_tail[:-4096]
+        finally:
+            stream.close()
+
+    def _run_detect(slot: Tuple[memoryview, np.ndarray]) -> List[Rect]:
+        try:
+            return list(detect(slot[1]))
+        except BaseException:
+            failed.set()
+            raise
+        finally:
+            free_bufs.put(slot)
+
+    def _raise_timeout() -> None:
+        assert proc is not None and err_thread is not None
+        proc.kill()
+        proc.wait()
+        err_thread.join(timeout=5.0)
+        raise subprocess.TimeoutExpired(command, timeout, stderr=bytes(stderr_tail)) from None
+
+    try:
+        proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+        assert proc.stdout is not None and proc.stderr is not None
+        thread = threading.Thread(target=_drain_stderr, args=(proc.stderr,), daemon=True)
+        thread.start()
+        err_thread = thread
+
+        with ContextPool(max_workers=workers) as pool:
+            slot = free_bufs.get()
+            aborted = True
+            try:
+                with selectors.PollSelector() as selector:
+                    selector.register(proc.stdout, selectors.EVENT_READ)
+                    while not failed.is_set():
+                        view, arr = slot
+                        got = 0
+                        while got < size:
+                            wait_t0 = time.monotonic()
+                            ready = selector.select(remaining) if remaining > 0 else []
+                            remaining -= time.monotonic() - wait_t0
+                            if not ready:
+                                _raise_timeout()
+                            n = proc.stdout.readinto(view[got:])
+                            if not n:
+                                break
+                            got += n
+                        if got < size:
+                            break
+                        thumb = dedup_thumb(arr)
+                        if same_picture(thumb, previous):
+                            first_of.append(first_of[-1])
+                        else:
+                            index = len(first_of)
+                            first_of.append(index)
+                            previous = thumb
+                            futures.append((index, pool.submit(_run_detect, slot)))
+                            slot = free_bufs.get()
+                aborted = False
+            finally:
+                free_bufs.put(slot)
+                proc.stdout.close()
+                if aborted or failed.is_set():
+                    for _, fut in futures:
+                        fut.cancel()
+                    if proc.poll() is None:
+                        proc.kill()
+            if failed.is_set():
+                for _, fut in futures:
+                    if not fut.cancelled():
+                        fut.result()
+            try:
+                rc = proc.wait(timeout=max(0.0, remaining))
+            except subprocess.TimeoutExpired:
+                _raise_timeout()
+            err_thread.join(timeout=5.0)
+            if rc != 0 or not first_of:
+                reason = bytes(stderr_tail).decode("utf-8", "replace").strip()[-300:]
+                raise RuntimeError(f"the caption rows could not be decoded: {reason or 'no frames'}")
+            found = {index: fut.result() for index, fut in futures}
+    finally:
+        if proc is not None:
+            if proc.stdout is not None and not proc.stdout.closed:
+                proc.stdout.close()
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+            if err_thread is not None:
+                err_thread.join(timeout=5.0)
+            elif proc.stderr is not None and not proc.stderr.closed:
+                proc.stderr.close()
+
+    return first_of, found
+
+
 def track_caption_boxes(
     video_path: Path, band: Tuple[float, float], columns: Tuple[float, float], width: int, height: int,
     duration: float, detect: Callable[[np.ndarray], Sequence[Rect]] = detect_text, *,
@@ -293,30 +427,12 @@ def track_caption_boxes(
     else:
         seek = ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}"] if clip_duration is not None else []
         in_args, flt_args = [*seek, "-i", str(video_path)], ["-vf", vf]
-    result = subprocess.run(
+    # A held picture is looked at once; stream frames into bounded reusable buffers so long clips stay O(1) RAM.
+    first_of, found = _stream_caption_strips(
         ["ffmpeg", "-v", "error", "-nostdin", *fast_decode_input_args(), *in_args, "-an", "-sn", *flt_args,
          "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
-        capture_output=True, timeout=300,
+        strip_h, detect, dedup_thumb, same_picture,
     )
-    size = TRACK_WIDTH * strip_h * 3
-    count = len(result.stdout) // size
-    if result.returncode != 0 or not count:
-        reason = result.stderr.decode("utf-8", "replace").strip()[-300:]
-        raise RuntimeError(f"the caption rows could not be decoded: {reason or 'no frames'}")
-    strips = np.frombuffer(result.stdout[:count * size], dtype=np.uint8).reshape(count, strip_h, TRACK_WIDTH, 3)
-    # A held picture is looked at once.
-    first_of: List[int] = []
-    previous: Optional[np.ndarray] = None
-    for index, strip in enumerate(strips):
-        thumb = dedup_thumb(strip)
-        if same_picture(thumb, previous):
-            first_of.append(first_of[-1])
-        else:
-            first_of.append(index)
-            previous = thumb
-    todo = sorted(set(first_of))
-    with ContextPool(max_workers=min(4, max(1, (os.cpu_count() or 2) // 2))) as pool:
-        found = dict(zip(todo, pool.map(lambda index: list(detect(strips[index])), todo)))
     aspect = width / height
     span = (bottom - top) / height
     lines = {
