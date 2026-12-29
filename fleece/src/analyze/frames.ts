@@ -35,23 +35,20 @@ export function readViews(path: string, views: View[], { from = 0, to, signal }:
   signal?.throwIfAborted();
   if (!views.length) return [];
   // Keep showinfo for every view on one graph so their log lines cannot interleave.
-  // Tiny stretched thumbnails (e.g. 64x36 shot detection) use fast_bilinear; larger or letterboxed views keep area to protect faces and light.
   // Letterboxed views skip FFmpeg pad so black bars are not piped across IPC; padding happens directly while assembling each frame.
   const parts = views.map(({ width, height, select, letterbox }, i) => {
     const input = views.length === 1 ? "[0:v:0]" : `[in${i}]`;
-    const flags = !letterbox && width * height <= 16_384 ? "fast_bilinear" : "area";
     return `${input}${[
-      select, `scale=${width}:${height}:flags=${flags}${letterbox ? ":force_original_aspect_ratio=decrease" : ""}`,
+      select, `scale=${width}:${height}:flags=area${letterbox ? ":force_original_aspect_ratio=decrease" : ""}`,
       // showinfo prints one line per frame, with its time and its unpadded picture size.
       "format=rgb24", `showinfo@view${i}=checksum=0`,
     ].filter(Boolean).join(",")}[view${i}]`;
   });
   const graph = views.length === 1 ? parts[0]! : `[0:v:0]split=${views.length}${views.map((_, i) => `[in${i}]`).join("")};${parts.join(";")}`;
-  // One decode thread avoids frame-threading sync overhead and fits concurrency without oversubscription; skipping the in-loop deblocking
-  // filter trims decode CPU while keeping downscaled shot, face and light outputs equivalently accurate.
+  // One decode thread avoids frame-threading sync overhead and fits concurrency without oversubscription.
   const outputs = views.flatMap((_, i) => ["-map", `[view${i}]`, "-fps_mode", "passthrough", "-threads", "1", "-f", "rawvideo", `pipe:${i + 3}`]);
   const child = spawn("ffmpeg", [
-    "-hide_banner", "-nostats", "-nostdin", "-filter_complex_threads", "1", "-threads", "1", "-skip_loop_filter", "all", "-an", "-sn", "-dn",
+    "-hide_banner", "-nostats", "-nostdin", "-filter_complex_threads", "1", "-threads", "1", "-an", "-sn", "-dn",
     ...(from > 0 ? ["-ss", from.toFixed(6)] : []), ...(to === undefined ? [] : ["-t", (to - from).toFixed(6)]),
     ...CONFINED, ...MAX_PIXELS, "-i", fileUrl(path), "-filter_complex", graph, ...outputs,
   ], { stdio: ["ignore", "ignore", "pipe", ...views.map(() => "pipe" as const)] });
