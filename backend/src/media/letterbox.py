@@ -22,6 +22,7 @@ import cv2
 import numpy as np
 
 from ..edit_fx import env as fx_env
+from . import keyframes
 from .capture import key_picture, open_video
 from .common import logger
 from .ffmpeg import (
@@ -494,6 +495,7 @@ def _subtitles(pack: Any, height: int, known: float = 0.0) -> int:
 
 
 RECORDING_FRAMES = 24            # looks at a whole recording
+SCAN_SECONDS = 360               # longer recordings rarely have few enough keyframes for just 24 looks
 RECORDING_SAME = 0.5             # of them end on the same rows, above and below
 CLIP_SAME = 0.7                  # of the looks at the clip are black there
 IN_BAR_MOST = 0.02               # of the pixels in a bar of the recording are lit in a clip that has the same bar
@@ -503,11 +505,16 @@ _recording_lock = threading.Lock()
 def _recording_frames(path: Path, duration: float, probe_h: int) -> np.ndarray:
     """``probe_frames`` of a whole recording: the key frame of each part of it, a tenth of the work, or the frame in the middle of one without."""
     reach, size = duration / RECORDING_FRAMES / 2, FACE_PROBE_W * probe_h * 3
+    times = [duration * (index + 0.5) / RECORDING_FRAMES for index in range(RECORDING_FRAMES)]
+    batch = {}
+    if fx_env.fleece_job() and 0 < duration <= SCAN_SECONDS:
+        batch = keyframes.read(path, times, reach, FACE_PROBE_W, bgr_height=probe_h)
     frames, film = [], None
     try:
-        for index in range(RECORDING_FRAMES):
-            at = duration * (index + 0.5) / RECORDING_FRAMES
-            found = key_picture(path, at, reach, ["-vf", f"scale={FACE_PROBE_W}:{probe_h}:flags=area", "-pix_fmt", "bgr24", "-f", "rawvideo"])
+        for at in times:
+            found = batch.get(at)
+            if at not in batch:
+                found = key_picture(path, at, reach, ["-vf", f"scale={FACE_PROBE_W}:{probe_h}:flags=area", "-pix_fmt", "bgr24", "-f", "rawvideo"])
             if found is not None and len(found[1]) == size:
                 frames.append(np.frombuffer(found[1], np.uint8).reshape(probe_h, FACE_PROBE_W, 3))
                 continue
