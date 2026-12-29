@@ -50,6 +50,17 @@ def parse_edit_style(raw: object) -> EditStyle:
         raise EditStyleError(f"Invalid edit_style setting: {', '.join(problems)}") from None
 
 
+def keep_look(requested: EditStyle, stored: EditStyle, raw: object, *, captions_picked: bool) -> EditStyle:
+    """A learned look stays when a change says nothing about it (``raw`` is the request's ``edit_style``); ``"look": null``
+    drops it. Captions picked by hand since then win over the look's: people get the ones they see."""
+    if requested.active and requested.look is None and not (isinstance(raw, dict) and "look" in raw):
+        requested = requested.model_copy(update={"look": stored.look})
+    look = requested.look
+    if captions_picked and look is not None and look == stored.look:
+        requested = requested.model_copy(update={"look": look.model_copy(update={"template_captions": True})})
+    return requested
+
+
 def task_edit_style(raw: object) -> EditStyle:
     """``read_edit_style`` for a task that renders now: with ``FLEECE_DEFAULT`` its clips get the graphics."""
     style = read_edit_style(raw)

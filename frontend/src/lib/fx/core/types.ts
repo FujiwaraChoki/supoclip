@@ -63,7 +63,11 @@ export type OwnTitle = {
   color: string; background: string; accent: string | null; position: number; stay: boolean;
 };
 // Types, not interfaces: a look is stored as JSON.
-export type OwnLook = { captions: OwnCaptions; title: OwnTitle; pace: Pace; notes: string };
+export type OwnLook = {
+  captions: OwnCaptions; title: OwnTitle; pace: Pace; notes: string;
+  /** Another caption style was picked by hand afterwards: the captions are that template's, the title and pace stay. */
+  template_captions?: true;
+};
 
 export interface EditStyle {
   intensity: Intensity; sfx: boolean; music: boolean; music_mood: "auto" | Mood; zooms: boolean; shake: boolean;

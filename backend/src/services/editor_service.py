@@ -18,6 +18,7 @@ import uuid
 from typing import get_args
 
 from ..brand_logo import LogoOverlay, LogoPlacement, clip_placement
+from ..edit_fx.settings import read_edit_style
 from ..media.render_ranges import burned_hook_title
 from ..repositories.branding_repository import BrandingRepository, Workspace
 from ..editor_document import (
@@ -720,7 +721,7 @@ def upgrade_document(
     return {
         **document,
         "captions": captions,
-        "hookTitle": document.get("hookTitle", (burned_hook_title(clip) or "")[:200]),
+        "hookTitle": document.get("hookTitle", (burned_hook_title(clip, read_edit_style(task.get("edit_style"))) or "")[:200]),
         # Drafts saved before the editor had B-roll pick up the generated clip's.
         "broll": document.get(
             "broll",
@@ -1168,7 +1169,7 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
                         "segments": [{"id": "original", "start": 0, "end": duration}],
                         "framing": {"aspect": "original" if original_format else "vertical", "fit": "auto" if metadata.get("hasLayout") else "cover"},
                         "captions": initial_captions,
-                        "hookTitle": (burned_hook_title(clip) or "")[:200],
+                        "hookTitle": (burned_hook_title(clip, read_edit_style(task.get("edit_style"))) or "")[:200],
                         "broll": editor_broll_from_placements(broll_placements, duration),
                         "words": [
                             {

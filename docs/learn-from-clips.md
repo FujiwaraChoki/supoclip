@@ -30,12 +30,27 @@ adding ──start──▶ learning ──▶ ready ──save──▶ saved
 word, box, outline, position, words per line), title and pace. It is part of `edit_style`, so presets, projects,
 parts, retries and re-renders carry it with no other plumbing. It is left out of everything when it isn't set.
 
-- **Only Fleece draws it**, from a caption and a title template the backend writes for the clip out of the checked
-  values. Released templates (`fleece/templates`, `templates.lock.json`) don't change.
+- **Only Fleece draws it**, from a caption and a title template that `media/own_templates.py` writes for the clip and
+  passes in the project's own `templates`. Released templates (`fleece/templates`, `templates.lock.json`) don't change.
+  Numbers, `#RRGGBB` colours and names from fixed lists are all that gets into them: never CSS, URLs or a word somebody
+  or a model wrote. `fleece/tests/fixtures/looks/looks.json` holds a few of them; the engine's tests check that it takes
+  them, the web app's that the preview has the same rules (`UPDATE_LOOKS=1 pytest tests/unit/test_own_templates.py`).
+- **The preview** (`components/style-learning/look-preview.tsx`) follows `lib/own-look-layout.ts`, the mirror of
+  `own_templates.py`: change both. In a clip the engine also divides at the ends of phrases, keeps captions with
+  `position: "auto"` off faces, and the planner chooses the marked words.
+- **What is adjusted.** Text shrinks when it doesn't fit (two lines of captions, three of a title). Text that couldn't be
+  read on its box turns black or white, and a key word whose colour can't be read on a card gets that colour behind it.
+- **Pace** is how often the picture changes (slow `calm`, normal `bold`, fast `max`), nothing else. Emojis, sounds and
+  inserted pictures follow the captions: plain ones (no highlight, no capitals, no heavy edge) get no emojis or sounds,
+  and no pictures at a slow pace. A grave subject keeps its calm, a game its free picture. `notes` go to the planner
+  as a quoted wish.
+- **The title** stands at the look's place, also over a face, and is always set, whether or not the plan has one. The kept plan
+  never knows about the look, so another look, or none, needs no new plan and brings nothing old back.
 - Every other renderer uses the `caption_template`, `font_options` and `output_format` stored next to it, which are
-  the closest standard ones. A title that is off (`title.show: false`) is off there as well.
-- A look never contains CSS, URLs or anything else that isn't one of the listed values.
-- A project settings change that says nothing about the look keeps it.
+  the closest standard ones. A title that is off (`title.show: false`) is off there and in the studio as well.
+- A project settings change, or a create request with a preset, that says nothing about the look keeps it;
+  `"look": null` drops it. When only the caption style, font, size or colour changes, `template_captions: true` is set:
+  the captions are the picked ones, title and pace stay. The create form does the same with `withPickedCaptions`.
 
 ## API
 
