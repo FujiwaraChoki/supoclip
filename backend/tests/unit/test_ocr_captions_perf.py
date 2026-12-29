@@ -196,12 +196,90 @@ def test_analyze_source_captions_stage1_early_exit_skips_full_scan(tmp_path, mon
         return real_scan(*args, **kwargs)
 
     monkeypatch.setattr(source_captions, "_scan_text_moments", _spy_scan)
+    centred_called = 0
+
+    def _spy_centred(*args, **kwargs):
+        nonlocal centred_called
+        centred_called += 1
+        return None
+
+    monkeypatch.setattr(source_captions, "_centred_text_row", _spy_centred)
     screen_text._OCR_CACHE.clear()
     found = source_captions.analyze_source_captions(video, words, clip_start=0.0, clip_duration=12.0)
     assert found is not None
     assert found.kind == "speech"
     assert found.coverage >= 0.75
     assert scan_called == 0
+    assert centred_called == 0
+
+
+def test_centred_text_row_stops_early_after_impossible_misses(monkeypatch):
+    seen = 0
+
+    def _empty(_frame):
+        nonlocal seen
+        seen += 1
+        return []
+
+    monkeypatch.setattr(source_captions, "detect_text_in_frame", _empty)
+    imgs = [np.zeros((16, 16, 3), dtype=np.uint8) for _ in range(4)]
+    assert source_captions._centred_text_row(imgs) is None
+    assert seen == 2
+
+    # When 3 of 4 frames have a centred line, all 4 are checked and the band is found.
+    boxes = iter([[], [(0.2, 0.75, 0.8, 0.80)], [(0.2, 0.75, 0.8, 0.80)], [(0.2, 0.75, 0.8, 0.80)]])
+    seen = 0
+
+    def _three(_frame):
+        nonlocal seen
+        seen += 1
+        return next(boxes)
+
+    monkeypatch.setattr(source_captions, "detect_text_in_frame", _three)
+    band = source_captions._centred_text_row(imgs)
+    assert band == (0.75, 0.80)
+    assert seen == 4
+
+
+def test_box_reader_reuses_decoded_frame_and_cached_box_reads(tmp_path, monkeypatch):
+    from src.media.caption_paint import PaintBox
+
+    frame = np.full((120, 240, 3), 20, dtype=np.uint8)
+    cv2.putText(frame, "HELLO", (40, 70), cv2.FONT_HERSHEY_DUPLEX, 1.0, (255, 255, 255), 3, cv2.LINE_AA)
+    seeks = 0
+    ocr_calls = 0
+
+    class _FakeCap:
+        def set(self, _prop, _val):
+            nonlocal seeks
+            seeks += 1
+            return True
+
+        def read(self):
+            return True, frame
+
+        def release(self):
+            pass
+
+    monkeypatch.setattr(source_captions, "open_video", lambda _p: _FakeCap())
+
+    def _fake_ocr(_gray):
+        nonlocal ocr_calls
+        ocr_calls += 1
+        return "hello"
+
+    monkeypatch.setattr(screen_text, "ocr_gray_text", _fake_ocr)
+    b1 = PaintBox(0.0, 2.0, 0.1, 0.2, 0.9, 0.8, 0.2)
+    b2 = PaintBox(0.0, 2.0, 0.1, 0.25, 0.9, 0.85, 0.2)
+    read, close = source_captions._box_reader(tmp_path / "v.mp4", lambda m: m)
+    try:
+        assert read(b1, 1.0)[0] == ["hello"]
+        assert read(b1, 1.0)[0] == ["hello"]
+        assert read(b2, 1.0)[0] == ["hello"]
+    finally:
+        close()
+    assert seeks == 1
+    assert ocr_calls == 2
 
 
 def test_caption_lines_in_frame_consistent_across_resolutions():
