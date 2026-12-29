@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { after, before, test } from "node:test";
+import { mixSoundtrack } from "../../src/audio/index.ts";
+import { createFleece } from "../../src/engine/engine.ts";
 import { drawFrames } from "../../src/engine/pictures.ts";
 import { prepare } from "../../src/engine/prepare.ts";
 import { buildGraph } from "../../src/media/graph.ts";
@@ -47,6 +49,8 @@ async function countFfprobes<T>(work: () => Promise<T>): Promise<{ result: T; ca
 
 before(() => {
   ffmpeg("-f", "lavfi", "-i", "color=black:s=320x180:r=30:d=2", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", at("clip.mp4"));
+  ffmpeg("-f", "lavfi", "-i", "color=black:s=320x180:r=30:d=2", "-f", "lavfi", "-i", "sine=440:r=48000:d=2", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", at("talk.mp4"));
+  ffmpeg("-f", "lavfi", "-i", "sine=880:r=44100:d=1", at("music.wav"));
   ffmpeg("-f", "lavfi", "-i", "color=red:s=200x200", "-frames:v", "1", at("photo.png"));
 });
 after(dir.remove);
@@ -93,4 +97,28 @@ test("buildGraph only probes media overlapping the requested window and reuses s
   assert.equal(graph.sources.size, 1);
   assert.strictEqual(graph.sources.get(at("clip.mp4")), clipDetails);
   assert.deepEqual(calls, []);
+});
+
+test("mixSoundtrack and engine.render reuse prepared details without extra ffprobe spawns", async () => {
+  const project = {
+    fleece: 1 as const,
+    size: { width: 320, height: 180 },
+    sources: { main: { path: at("talk.mp4") } },
+    clips: [{ from: 0, to: 2 }],
+    audio: { music: { path: at("music.wav"), volume: 0.2, duck: true } },
+    captions: false as const,
+  };
+  const prepared = await prepare(project, {});
+  const { calls: mixCalls } = await countFfprobes(() =>
+    mixSoundtrack(prepared.video, at("sound.wav"), { cacheDir: at("sounds"), details: prepared.details }));
+  assert.deepEqual(mixCalls, []);
+
+  const engine = await createFleece({ threads: 2, cacheDir: at("sounds") });
+  try {
+    const { calls: renderCalls } = await countFfprobes(() => engine.render(project, at("rendered.mp4"), { preset: "ultrafast" }));
+    assert.equal(renderCalls.filter((c) => c.includes("talk.mp4")).length, 1);
+    assert.equal(renderCalls.filter((c) => c.includes("music.wav")).length, 1);
+  } finally {
+    await engine.close();
+  }
 });

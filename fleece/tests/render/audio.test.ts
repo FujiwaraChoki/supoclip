@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { mixSoundtrack, soundFile } from "../../src/audio/index.ts";
 import { renderVideo } from "../../src/media/index.ts";
+import { probeDetails } from "../../src/media/probe.ts";
 import type { ResolvedVideo, SoundCue } from "../../src/types.ts";
 import { ffmpeg, ffprobe, makeClip, makeVideo, scratchDir } from "./media-helpers.ts";
 
@@ -164,4 +166,13 @@ test("every built-in sound, a sound file and music in one mix, then in the finis
 test("sound files are playable 48 kHz stereo", async () => {
   const [s] = ffprobe(await soundFile("ding", at("sounds")), "stream=sample_rate,channels").streams;
   assert.deepEqual([s.sample_rate, s.channels], ["48000", 2]);
+});
+
+test("reusing pre-probed details produces the exact same WAV and loudness", async () => {
+  const video = makeVideo([makeClip(at("speech.mkv"), 0, 5, 0)], audio({ music: bed({ fadeIn: 0.2, fadeOut: 0.5 }) }));
+  const details = { [at("speech.mkv")]: await probeDetails(at("speech.mkv")), [at("music.wav")]: await probeDetails(at("music.wav")) };
+  const plain = await mixSoundtrack(video, at("plain.wav"), { cacheDir: at("sounds") });
+  const reused = await mixSoundtrack(video, at("reused.wav"), { cacheDir: at("sounds"), details });
+  assert.deepEqual(reused, plain);
+  assert.ok(readFileSync(at("reused.wav")).equals(readFileSync(at("plain.wav"))));
 });

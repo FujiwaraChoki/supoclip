@@ -188,7 +188,7 @@ export async function createFleece(options: FleeceOptions = {}): Promise<Fleece>
           browser: await browser(), signal, timeoutMs, compact: true,
           onProgress: (done, total) => onProgress?.({ stage: "draw", progress: PREPARED + (DRAWN - PREPARED) * (done / total) }),
         }));
-        const mixing = timed("soundtrack", mixSoundtrack(video, soundtrack, { cacheDir, signal, timeoutMs }));
+        const mixing = timed("soundtrack", mixSoundtrack(video, soundtrack, { cacheDir, details: prepared.details, signal, timeoutMs }));
         const both = Promise.all([drawing, mixing]);
         // When one fails, the other must be over before its folder goes.
         await both.catch((error: unknown) => { stop.abort(error); return Promise.allSettled([drawing, mixing]); });
