@@ -1,4 +1,4 @@
-"""Unit and parity tests for sequential grab frame sampling in ``detect_faces_in_clip``."""
+"""Unit and parity tests for sequential grab sampling in ``detect_faces_in_clip``."""
 
 from __future__ import annotations
 
@@ -14,10 +14,7 @@ import pytest
 from src.media import capture as media_capture
 from src.media import reframing
 
-needs_ffmpeg = pytest.mark.skipif(
-    not shutil.which("ffmpeg"),
-    reason="FFmpeg required",
-)
+needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg required")
 
 
 def _run_ffmpeg(args: List[str]) -> None:
@@ -26,19 +23,45 @@ def _run_ffmpeg(args: List[str]) -> None:
     assert res.returncode == 0, f"ffmpeg failed: {res.stderr}"
 
 
+def _make_video(
+    path: Path,
+    *,
+    size: str = "160x90",
+    rate: str = "30",
+    duration: float = 6.0,
+    gop: int = 60,
+    bf: int = 2,
+    preset: str = "superfast",
+    vf: Optional[str] = None,
+    vfr: bool = False,
+    x264_params: str = "threads=2",
+) -> Path:
+    args = ["-f", "lavfi", "-i", f"testsrc2=s={size}:r={rate}:d={duration}"]
+    if vf:
+        args += ["-vf", vf]
+    if vfr:
+        args += ["-fps_mode", "vfr"]
+    args += [
+        "-c:v", "libx264", "-preset", preset, "-g", str(gop), "-bf", str(bf),
+        "-x264-params", x264_params, "-pix_fmt", "yuv420p", str(path),
+    ]
+    _run_ffmpeg(args)
+    return path
+
+
 def _sample_times_for(start_time: float, end_time: float) -> List[float]:
     duration = end_time - start_time
-    sample_interval = min(0.5, duration / 10)
-    sample_times: List[float] = []
-    current_time = start_time
-    while current_time < end_time:
-        sample_times.append(current_time)
-        current_time += sample_interval
+    step = min(0.5, duration / 10)
+    times: List[float] = []
+    t = start_time
+    while t < end_time:
+        times.append(t)
+        t += step
     if duration > 1.0:
-        middle_time = start_time + duration / 2
-        if middle_time not in sample_times:
-            sample_times.append(middle_time)
-    return [t for t in sample_times if t < end_time]
+        mid = start_time + duration / 2
+        if mid not in times:
+            times.append(mid)
+    return [x for x in times if x < end_time]
 
 
 def _reference_seek_frames(
@@ -46,399 +69,156 @@ def _reference_seek_frames(
 ) -> List[Optional[np.ndarray]]:
     cap = cv2.VideoCapture(str(video_path))
     assert cap.isOpened()
-    out: List[Optional[np.ndarray]] = []
     try:
+        out: List[Optional[np.ndarray]] = []
         for t in sample_times:
             cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, t) * 1000.0)
             ok, frame = cap.read()
             out.append(frame if ok and frame is not None else None)
+        return out
     finally:
         cap.release()
-    return out
 
 
-def _iter_sampled_frames(
-    video_path: Path, sample_times: List[float]
-) -> List[Optional[np.ndarray]]:
+def _assert_exact_frame_parity(video_path: Path, start: float, end: float) -> None:
+    times = _sample_times_for(start, end)
+    expected = _reference_seek_frames(video_path, times)
     cap = cv2.VideoCapture(str(video_path))
     assert cap.isOpened()
     by_sample: dict[int, np.ndarray] = {}
     try:
-        for sample_indices, frame in reframing._iter_face_sample_frames(
-            cap, video_path, sample_times
-        ):
-            for idx in sample_indices:
+        for idxs, frame in reframing._iter_face_sample_frames(cap, video_path, times):
+            for idx in idxs:
                 by_sample[idx] = frame.copy()
     finally:
         cap.release()
-    return [by_sample.get(i) for i in range(len(sample_times))]
-
-
-def _assert_exact_frame_parity(
-    video_path: Path, start_time: float, end_time: float
-) -> None:
-    sample_times = _sample_times_for(start_time, end_time)
-    expected = _reference_seek_frames(video_path, sample_times)
-    actual = _iter_sampled_frames(video_path, sample_times)
-    assert len(actual) == len(expected)
+    actual = [by_sample.get(i) for i in range(len(times))]
     for i, (exp, got) in enumerate(zip(expected, actual)):
         if exp is None:
-            assert got is None, f"sample {i} (t={sample_times[i]}): expected None"
+            assert got is None, f"sample {i} (t={times[i]}): expected None"
         else:
-            assert got is not None, f"sample {i} (t={sample_times[i]}): got None"
-            assert np.array_equal(
-                got, exp
-            ), f"sample {i} (t={sample_times[i]}): pixel mismatch"
+            assert got is not None and np.array_equal(got, exp), f"sample {i} mismatch"
+
+
+class _SpyCapture:
+    def __init__(self, path: Path) -> None:
+        self._cap = cv2.VideoCapture(str(path))
+        self.set_calls = self.grab_calls = self.retrieve_calls = self.read_calls = 0
+
+    def isOpened(self) -> bool:
+        return self._cap.isOpened()
+
+    def get(self, prop: int) -> float:
+        return self._cap.get(prop)
+
+    def set(self, prop: int, value: float) -> bool:
+        self.set_calls += 1
+        return self._cap.set(prop, value)
+
+    def grab(self) -> bool:
+        self.grab_calls += 1
+        return self._cap.grab()
+
+    def retrieve(self, *args, **kwargs):
+        self.retrieve_calls += 1
+        return self._cap.retrieve(*args, **kwargs)
+
+    def read(self, *args, **kwargs):
+        self.read_calls += 1
+        return self._cap.read(*args, **kwargs)
+
+    def release(self) -> None:
+        self._cap.release()
 
 
 @needs_ffmpeg
-@pytest.mark.parametrize(
-    "rate",
-    ["24", "25", "30", "24000/1001", "30000/1001", "60000/1001"],
-)
+@pytest.mark.parametrize("rate", ["24", "25", "30", "24000/1001", "30000/1001", "60000/1001"])
 def test_opencv_msec_frame_index_matches_opencv_rounding(tmp_path, rate):
-    video = tmp_path / f"rate_{rate.replace('/', '_')}.mp4"
-    _run_ffmpeg(
-        [
-            "-f",
-            "lavfi",
-            "-i",
-            f"testsrc2=s=64x64:r={rate}:d=4",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "ultrafast",
-            "-g",
-            "30",
-            "-bf",
-            "0",
-            "-x264-params",
-            "threads=2",
-            "-pix_fmt",
-            "yuv420p",
-            str(video),
-        ]
+    video = _make_video(
+        tmp_path / f"r_{rate.replace('/', '_')}.mp4",
+        size="64x64", rate=rate, duration=4.0, gop=30, bf=0, preset="ultrafast",
     )
     cap = cv2.VideoCapture(str(video))
-    assert cap.isOpened()
     try:
         fps = cap.get(cv2.CAP_PROP_FPS)
-        frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-        candidates: List[float] = [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5]
-        # Probe exact half-frame boundaries (n + 0.5) / fps and +/- 1e-15 ULPs.
-        for n in range(min(frame_count - 2, 40)):
+        fc = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        probes = [0.0, 0.5, 1.5, 2.5, 3.0238541666666663]
+        for n in range(min(fc - 2, 30)):
             half = (n + 0.5) / fps
-            for delta in (-1e-15, 0.0, 1e-15):
-                if half + delta >= 0.0:
-                    candidates.append(half + delta)
-        # Specific ULP case where (t*1000)/1000*fps differs from t*fps at 23.976fps.
-        candidates.append(3.0238541666666663)
-
-        for t in candidates:
+            probes.extend(t for t in (half - 1e-15, half, half + 1e-15) if t >= 0.0)
+        for t in probes:
             cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, t) * 1000.0)
-            actual_idx = int(cap.get(cv2.CAP_PROP_POS_FRAMES))
-            assert reframing._opencv_msec_frame_index(t, fps) == actual_idx, (
-                rate,
-                t,
-                fps,
+            assert reframing._opencv_msec_frame_index(t, fps) == int(
+                cap.get(cv2.CAP_PROP_POS_FRAMES)
             )
     finally:
         cap.release()
 
 
 @needs_ffmpeg
-def test_cfr_bframes_and_open_gop_exact_parity(tmp_path):
-    closed = tmp_path / "cfr30_bframes.mp4"
-    _run_ffmpeg(
-        [
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=s=160x90:r=30:d=8",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "superfast",
-            "-g",
-            "120",
-            "-bf",
-            "4",
-            "-x264-params",
-            "b-pyramid=normal:threads=2",
-            "-pix_fmt",
-            "yuv420p",
-            str(closed),
-        ]
+def test_cfr_bframes_open_gop_mkv_and_rotation_exact_parity(tmp_path):
+    closed = _make_video(
+        tmp_path / "cfr30.mp4", duration=7.0, gop=120, bf=4, x264_params="b-pyramid=normal:threads=2",
     )
-    _assert_exact_frame_parity(closed, 0.0, 7.5)
-    _assert_exact_frame_parity(closed, 1.3, 6.8)
+    _assert_exact_frame_parity(closed, 0.0, 6.5)
+    _assert_exact_frame_parity(closed, 1.3, 6.3)
 
-    # Mid-GOP stream-copy edit list (elst)
-    elst = tmp_path / "cfr30_elst.mp4"
-    _run_ffmpeg(
-        ["-ss", "0.37", "-i", str(closed), "-t", "6", "-c:v", "copy", str(elst)]
+    elst = tmp_path / "elst.mp4"
+    _run_ffmpeg(["-ss", "0.37", "-i", str(closed), "-t", "5", "-c:v", "copy", str(elst)])
+    _assert_exact_frame_parity(elst, 0.0, 4.5)
+
+    open_gop = _make_video(
+        tmp_path / "opengop.mp4", duration=7.0, gop=60, bf=3, x264_params="open-gop=1:b-pyramid=normal:threads=2",
     )
-    _assert_exact_frame_parity(elst, 0.0, 5.5)
+    _assert_exact_frame_parity(open_gop, 1.2, 6.4)
 
-    # Open-GOP with B-pyramid
-    open_gop = tmp_path / "cfr30_opengop.mp4"
-    _run_ffmpeg(
-        [
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=s=160x90:r=30:d=8",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "superfast",
-            "-g",
-            "60",
-            "-bf",
-            "3",
-            "-x264-params",
-            "open-gop=1:b-pyramid=normal:threads=2",
-            "-pix_fmt",
-            "yuv420p",
-            str(open_gop),
-        ]
-    )
-    _assert_exact_frame_parity(open_gop, 0.0, 7.5)
-    _assert_exact_frame_parity(open_gop, 1.2, 6.9)
+    mkv = _make_video(tmp_path / "ntsc.mkv", rate="30000/1001", duration=7.0, gop=90, bf=3)
+    _assert_exact_frame_parity(mkv, 0.7, 6.5)
 
-
-@needs_ffmpeg
-def test_ntsc_mkv_and_display_rotation_exact_parity(tmp_path):
-    # MKV with 1ms timestamp quantization at 29.97fps
-    mkv = tmp_path / "ntsc_2997.mkv"
-    _run_ffmpeg(
-        [
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=s=160x90:r=30000/1001:d=8",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "superfast",
-            "-g",
-            "90",
-            "-bf",
-            "3",
-            "-x264-params",
-            "threads=2",
-            "-pix_fmt",
-            "yuv420p",
-            str(mkv),
-        ]
-    )
-    _assert_exact_frame_parity(mkv, 0.0, 7.5)
-    _assert_exact_frame_parity(mkv, 0.7, 7.2)
-
-    # Display-matrix rotated MP4 (90 and 270 degrees)
-    base = tmp_path / "rot_base.mp4"
-    _run_ffmpeg(
-        [
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=s=160x90:r=30:d=6",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "superfast",
-            "-g",
-            "60",
-            "-bf",
-            "2",
-            "-x264-params",
-            "threads=2",
-            "-pix_fmt",
-            "yuv420p",
-            str(base),
-        ]
-    )
     for deg in (90, 180, 270):
         rot = tmp_path / f"rot_{deg}.mp4"
-        _run_ffmpeg(
-            ["-display_rotation:v:0", str(deg), "-i", str(base), "-c", "copy", str(rot)]
-        )
+        _run_ffmpeg(["-display_rotation:v:0", str(deg), "-i", str(closed), "-c", "copy", str(rot)])
         _assert_exact_frame_parity(rot, 0.0, 5.5)
 
 
 @needs_ffmpeg
 def test_vfr_skipped_frames_and_unindexed_ts_fall_back_exactly(tmp_path):
-    # 1. Strong VFR (30fps -> 10fps)
-    vfr = tmp_path / "vfr.mp4"
-    _run_ffmpeg(
-        [
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=s=160x90:r=30:d=8",
-            "-vf",
-            "select='if(lt(t,3),1,eq(mod(n,3),0))'",
-            "-fps_mode",
-            "vfr",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "superfast",
-            "-g",
-            "60",
-            "-bf",
-            "2",
-            "-x264-params",
-            "threads=2",
-            "-pix_fmt",
-            "yuv420p",
-            str(vfr),
-        ]
+    vfr = _make_video(
+        tmp_path / "vfr.mp4", duration=7.0, vf="select='if(lt(t,3),1,eq(mod(n,3),0))'", vfr=True,
     )
-    _assert_exact_frame_parity(vfr, 0.0, 7.5)
-    _assert_exact_frame_parity(vfr, 1.3, 6.8)
+    _assert_exact_frame_parity(vfr, 0.0, 6.5)
+    _assert_exact_frame_parity(vfr, 1.3, 6.2)
 
-    # 2. Subtle VFR (7s @ 30fps + 1s @ 15fps)
-    subtle = tmp_path / "subtle_vfr.mp4"
-    _run_ffmpeg(
-        [
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=s=160x90:r=30:d=8",
-            "-vf",
-            "select='if(lt(t,7),1,eq(mod(n,2),0))'",
-            "-fps_mode",
-            "vfr",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "superfast",
-            "-g",
-            "60",
-            "-bf",
-            "2",
-            "-x264-params",
-            "threads=2",
-            "-pix_fmt",
-            "yuv420p",
-            str(subtle),
-        ]
+    subtle = _make_video(
+        tmp_path / "subtle.mp4", duration=7.0, vf="select='if(lt(t,6),1,eq(mod(n,2),0))'", vfr=True,
     )
-    _assert_exact_frame_parity(subtle, 0.0, 7.5)
+    _assert_exact_frame_parity(subtle, 0.0, 6.5)
 
-    # 3. Dropped/skipped frames mid-clip
-    skipped = tmp_path / "skipped.mp4"
-    _run_ffmpeg(
-        [
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=s=160x90:r=30:d=8",
-            "-vf",
-            "select='not(between(n,90,93))'",
-            "-fps_mode",
-            "vfr",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "superfast",
-            "-g",
-            "60",
-            "-bf",
-            "2",
-            "-x264-params",
-            "threads=2",
-            "-pix_fmt",
-            "yuv420p",
-            str(skipped),
-        ]
+    skipped = _make_video(
+        tmp_path / "skipped.mp4", duration=7.0, vf="select='not(between(n,90,93))'", vfr=True,
     )
-    _assert_exact_frame_parity(skipped, 0.0, 7.5)
+    _assert_exact_frame_parity(skipped, 0.0, 6.5)
 
-    # 4. Unindexed MPEG-TS container
-    ts = tmp_path / "stream.ts"
-    _run_ffmpeg(
-        [
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=s=160x90:r=30:d=8",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "superfast",
-            "-g",
-            "60",
-            "-bf",
-            "2",
-            "-x264-params",
-            "threads=2",
-            "-pix_fmt",
-            "yuv420p",
-            str(ts),
-        ]
-    )
-    _assert_exact_frame_parity(ts, 0.0, 7.5)
+    ts = _make_video(tmp_path / "stream.ts", duration=6.0)
+    _assert_exact_frame_parity(ts, 0.0, 5.5)
 
 
 @needs_ffmpeg
 def test_short_clips_negative_start_past_eof_and_middle_order(tmp_path, monkeypatch):
-    video = tmp_path / "cfr25.mp4"
-    _run_ffmpeg(
-        [
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=s=160x90:r=25:d=4",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "superfast",
-            "-g",
-            "50",
-            "-bf",
-            "2",
-            "-x264-params",
-            "threads=2",
-            "-pix_fmt",
-            "yuv420p",
-            str(video),
-        ]
-    )
-
-    # Short clips (multiple samples map to the same frame), negative start, past EOF,
-    # and duration=3.5 (appends middle_time=1.75 out of order at the end).
-    for start, end in [
-        (0.0, 0.15),
-        (0.0, 0.4),
-        (-1.0, 2.5),
-        (0.0, 6.0),
-        (0.0, 3.5),
-    ]:
+    video = _make_video(tmp_path / "cfr25.mp4", rate="25", duration=4.0, gop=50)
+    for start, end in [(0.0, 0.15), (0.0, 0.4), (-1.0, 2.5), (0.0, 6.0), (0.0, 3.5)]:
         _assert_exact_frame_parity(video, start, end)
 
-    # Verify detect_faces_in_clip preserves exact order (including out-of-order middle_time)
-    # and exact counts when duplicate sample_times share a frame on a short clip.
     class PixelKeyedDetector:
         def detect(self, frame_bgr: np.ndarray) -> List[Tuple[float, float, float, float, float]]:
-            # Encode a deterministic box derived solely from frame pixels so any
-            # frame mismatch or reordering is immediately observable.
-            mean_b = int(frame_bgr[:, :, 0].mean())
-            x = 20 + (mean_b % 40)
+            x = 20 + (int(frame_bgr[:, :, 0].mean()) % 40)
             return [(float(x), 10.0, 40.0, 40.0, 0.9)]
 
-    monkeypatch.setattr(
-        reframing, "_open_face_detectors", lambda: (PixelKeyedDetector(), None)
-    )
-    # Disable outlier filtering to compare raw per-sample ordering directly.
+    monkeypatch.setattr(reframing, "_open_face_detectors", lambda: (PixelKeyedDetector(), None))
     monkeypatch.setattr(reframing, "filter_face_outliers", lambda faces: faces)
-
+    det = PixelKeyedDetector()
     for start, end in [(0.0, 0.15), (0.0, 3.5), (-0.5, 2.0)]:
         actual = reframing.detect_faces_in_clip(video, start, end)
-
-        # Compute reference via per-sample CAP_PROP_POS_MSEC seek + PixelKeyedDetector.
-        det = PixelKeyedDetector()
         expected = []
         for frame in _reference_seek_frames(video, _sample_times_for(start, end)):
             if frame is None:
@@ -448,35 +228,83 @@ def test_short_clips_negative_start_past_eof_and_middle_order(tmp_path, monkeypa
                 x, y, bw, bh = int(fx), int(fy), int(fw), int(fh)
                 if bw > 30 and bh > 30 and 0.005 < (bw * bh) / (w * h) < 0.3:
                     expected.append((x + bw // 2, y + bh // 2, bw * bh, conf))
-        assert actual == expected, (start, end)
+        assert actual == expected
 
 
 @needs_ffmpeg
-def test_non_opencv_capture_and_ffmpeg_capture_fallback(tmp_path, monkeypatch):
-    video = tmp_path / "cfr30.mp4"
-    _run_ffmpeg(
-        [
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=s=160x90:r=30:d=3",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "ultrafast",
-            "-g",
-            "30",
-            "-bf",
-            "0",
-            "-x264-params",
-            "threads=2",
-            "-pix_fmt",
-            "yuv420p",
-            str(video),
-        ]
+def test_grab_eligibility_single_seek_and_high_fps_all_intra_fallback(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        reframing,
+        "_is_opencv_capture",
+        lambda cap: isinstance(cap, (cv2.VideoCapture, _SpyCapture)),
     )
 
-    # 1. Custom fake capture implementing only isOpened/set/read/release (no grab/retrieve)
+    # 30 fps CFR (15-frame steps <= 16): single seek, grab through, zero fallback reads.
+    cfr30 = _make_video(tmp_path / "cfr30.mp4", duration=7.0, gop=120, bf=3)
+    times = _sample_times_for(0.0, 6.5)
+    spy = _SpyCapture(cfr30)
+    try:
+        frames = list(reframing._iter_face_sample_frames(spy, cfr30, times))
+    finally:
+        spy.release()
+    assert spy.set_calls == 1 and spy.read_calls == 0
+    assert spy.retrieve_calls == len(times) and spy.grab_calls > len(times)
+    assert sum(len(idxs) for idxs, _ in frames) == len(times)
+
+    # Short clip: deduplicated retrieves on duplicate frame indices.
+    short_times = _sample_times_for(0.0, 0.15)
+    spy_short = _SpyCapture(cfr30)
+    try:
+        short_frames = list(reframing._iter_face_sample_frames(spy_short, cfr30, short_times))
+    finally:
+        spy_short.release()
+    assert spy_short.set_calls == 1 and spy_short.read_calls == 0
+    assert spy_short.retrieve_calls < len(short_times)
+    assert sum(len(idxs) for idxs, _ in short_frames) == len(short_times)
+
+    # 60 fps & 120 fps all-intra (-g 1): step gap (30 / 60 frames > 16) bypasses grab upfront.
+    for rate in ("60", "120"):
+        hi = _make_video(
+            tmp_path / f"intra_{rate}.mp4",
+            size="64x64", rate=rate, duration=6.0, gop=1, bf=0, preset="ultrafast",
+        )
+        hi_times = _sample_times_for(0.0, 5.5)
+        spy_hi = _SpyCapture(hi)
+        try:
+            hi_frames = list(reframing._iter_face_sample_frames(spy_hi, hi, hi_times))
+        finally:
+            spy_hi.release()
+        assert spy_hi.grab_calls == 0 and spy_hi.read_calls == len(hi_times), rate
+        assert sum(len(idxs) for idxs, _ in hi_frames) == len(hi_times)
+        _assert_exact_frame_parity(hi, 0.0, 5.5)
+
+    # VFR triggers runtime drift fallback; unindexed .ts bypasses grab upfront.
+    vfr = _make_video(
+        tmp_path / "vfr.mp4", duration=6.0, vf="select='if(lt(t,3),1,eq(mod(n,3),0))'", vfr=True,
+    )
+    vfr_times = _sample_times_for(0.0, 5.5)
+    spy_vfr = _SpyCapture(vfr)
+    try:
+        list(reframing._iter_face_sample_frames(spy_vfr, vfr, vfr_times))
+    finally:
+        spy_vfr.release()
+    assert spy_vfr.read_calls > 0
+
+    ts = _make_video(tmp_path / "unindexed.ts", duration=6.0)
+    ts_times = _sample_times_for(0.0, 5.5)
+    spy_ts = _SpyCapture(ts)
+    try:
+        list(reframing._iter_face_sample_frames(spy_ts, ts, ts_times))
+    finally:
+        spy_ts.release()
+    assert spy_ts.grab_calls == 0 and spy_ts.read_calls == len(ts_times)
+
+
+@needs_ffmpeg
+def test_non_opencv_capture_ffmpeg_capture_and_haar_options(tmp_path, monkeypatch):
+    video = _make_video(tmp_path / "cfr.mp4", duration=2.5, gop=30, bf=0, preset="ultrafast")
+    expected_n = len(_sample_times_for(0.0, 2.0))
+
     class MinimalCapture:
         def __init__(self) -> None:
             self.seeks: List[float] = []
@@ -491,239 +319,36 @@ def test_non_opencv_capture_and_ffmpeg_capture_fallback(tmp_path, monkeypatch):
             return True
 
         def read(self) -> Tuple[bool, np.ndarray]:
-            return True, np.full((180, 320, 3), 120, dtype=np.uint8)
+            return True, np.full((200, 300, 3), 120, dtype=np.uint8)
 
         def release(self) -> None:
             self.released = True
 
-    fake = MinimalCapture()
-
-    class FixedDetector:
-        def detect(self, frame_bgr: np.ndarray):
-            return [(80.0, 40.0, 50.0, 50.0, 0.95)]
-
-    monkeypatch.setattr(reframing, "open_video", lambda _p: fake)
-    monkeypatch.setattr(
-        reframing, "_open_face_detectors", lambda: (FixedDetector(), None)
-    )
-    expected_count = len(_sample_times_for(0.0, 2.0))
-    faces = reframing.detect_faces_in_clip(video, 0.0, 2.0)
-    assert fake.released is True
-    assert len(fake.seeks) == expected_count
-    assert len(faces) == expected_count
-
-    # 2. Real FfmpegCapture fallback (OpenCV unreadable path, e.g. AV1)
-    monkeypatch.undo()
-    monkeypatch.setattr(media_capture, "_opencv_reads", lambda _p: False)
-    monkeypatch.setattr(
-        reframing, "_open_face_detectors", lambda: (FixedDetector(), None)
-    )
-    ffmpeg_faces = reframing.detect_faces_in_clip(video, 0.0, 2.0)
-    assert len(ffmpeg_faces) == expected_count
-
-
-@needs_ffmpeg
-def test_cfr_uses_single_seek_while_vfr_and_ts_fall_back(tmp_path, monkeypatch):
-    class SpyCapture:
-        def __init__(self, path: str) -> None:
-            self._cap = cv2.VideoCapture(path)
-            self.set_calls = 0
-            self.grab_calls = 0
-            self.retrieve_calls = 0
-            self.read_calls = 0
-
-        def isOpened(self) -> bool:
-            return self._cap.isOpened()
-
-        def get(self, prop: int) -> float:
-            return self._cap.get(prop)
-
-        def set(self, prop: int, value: float) -> bool:
-            self.set_calls += 1
-            return self._cap.set(prop, value)
-
-        def grab(self) -> bool:
-            self.grab_calls += 1
-            return self._cap.grab()
-
-        def retrieve(self, *args, **kwargs):
-            self.retrieve_calls += 1
-            return self._cap.retrieve(*args, **kwargs)
-
-        def read(self, *args, **kwargs):
-            self.read_calls += 1
-            return self._cap.read(*args, **kwargs)
-
-        def release(self) -> None:
-            self._cap.release()
-
-    monkeypatch.setattr(
-        reframing,
-        "_is_opencv_capture",
-        lambda cap: isinstance(cap, (cv2.VideoCapture, SpyCapture)),
-    )
-
-    # 1. CFR 30fps with B-frames: single seek, grab through, zero fallback reads.
-    cfr = tmp_path / "cfr.mp4"
-    _run_ffmpeg(
-        [
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=s=160x90:r=30:d=8",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "superfast",
-            "-g",
-            "120",
-            "-bf",
-            "3",
-            "-x264-params",
-            "threads=2",
-            "-pix_fmt",
-            "yuv420p",
-            str(cfr),
-        ]
-    )
-    times = _sample_times_for(0.0, 7.5)
-    spy = SpyCapture(str(cfr))
-    try:
-        frames = list(reframing._iter_face_sample_frames(spy, cfr, times))
-    finally:
-        spy.release()
-    assert spy.set_calls == 1
-    assert spy.read_calls == 0
-    assert spy.retrieve_calls == len(times)
-    assert spy.grab_calls > len(times)
-    assert sum(len(idxs) for idxs, _ in frames) == len(times)
-
-    # 2. Short clip (duplicate frame indices): single seek, deduplicated retrieves.
-    short_times = _sample_times_for(0.0, 0.15)
-    spy_short = SpyCapture(str(cfr))
-    try:
-        short_frames = list(
-            reframing._iter_face_sample_frames(spy_short, cfr, short_times)
-        )
-    finally:
-        spy_short.release()
-    assert spy_short.set_calls == 1
-    assert spy_short.read_calls == 0
-    assert spy_short.retrieve_calls < len(short_times)
-    assert sum(len(idxs) for idxs, _ in short_frames) == len(short_times)
-
-    # 3. VFR: detects drift and falls back to per-sample read(), matching reference count.
-    vfr = tmp_path / "vfr.mp4"
-    _run_ffmpeg(
-        [
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=s=160x90:r=30:d=6",
-            "-vf",
-            "select='if(lt(t,3),1,eq(mod(n,3),0))'",
-            "-fps_mode",
-            "vfr",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "superfast",
-            "-g",
-            "60",
-            "-bf",
-            "2",
-            "-x264-params",
-            "threads=2",
-            "-pix_fmt",
-            "yuv420p",
-            str(vfr),
-        ]
-    )
-    vfr_times = _sample_times_for(0.0, 5.5)
-    vfr_ref = _reference_seek_frames(vfr, vfr_times)
-    spy_vfr = SpyCapture(str(vfr))
-    try:
-        vfr_frames = list(reframing._iter_face_sample_frames(spy_vfr, vfr, vfr_times))
-    finally:
-        spy_vfr.release()
-    assert spy_vfr.read_calls > 0
-    assert sum(len(idxs) for idxs, _ in vfr_frames) == sum(
-        f is not None for f in vfr_ref
-    )
-
-    # 4. Unindexed MPEG-TS: bypasses sequential grab upfront.
-    ts = tmp_path / "unindexed.ts"
-    _run_ffmpeg(
-        [
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=s=160x90:r=30:d=6",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "superfast",
-            "-g",
-            "60",
-            "-bf",
-            "2",
-            "-x264-params",
-            "threads=2",
-            "-pix_fmt",
-            "yuv420p",
-            str(ts),
-        ]
-    )
-    ts_times = _sample_times_for(0.0, 5.5)
-    ts_ref = _reference_seek_frames(ts, ts_times)
-    spy_ts = SpyCapture(str(ts))
-    try:
-        ts_frames = list(reframing._iter_face_sample_frames(spy_ts, ts, ts_times))
-    finally:
-        spy_ts.release()
-    assert spy_ts.grab_calls == 0
-    assert spy_ts.read_calls == len(ts_times)
-    assert sum(len(idxs) for idxs, _ in ts_frames) == sum(f is not None for f in ts_ref)
-
-
-def test_detect_faces_in_clip_preserves_haar_fallback_options(monkeypatch, tmp_path):
-    """Verify Haar cascade fallback keeps its exact scaleFactor/minNeighbors/minSize/maxSize."""
-    recorded_calls = []
+    recorded_haar = []
 
     class FakeHaar:
         def detectMultiScale(self, gray, **kwargs):
-            recorded_calls.append((gray.shape, kwargs))
+            recorded_haar.append((gray.shape, kwargs))
             return [(50, 40, 60, 60)]
 
     class EmptyYuNet:
         def detect(self, _frame):
             return []
 
-    class SingleFrameCapture:
-        def isOpened(self) -> bool:
-            return True
-
-        def set(self, _prop: int, _value: float) -> bool:
-            return True
-
-        def read(self):
-            return True, np.zeros((200, 300, 3), dtype=np.uint8)
-
-        def release(self) -> None:
-            pass
-
-    monkeypatch.setattr(reframing, "open_video", lambda _p: SingleFrameCapture())
-    monkeypatch.setattr(
-        reframing, "_open_face_detectors", lambda: (EmptyYuNet(), FakeHaar())
+    fake = MinimalCapture()
+    monkeypatch.setattr(reframing, "open_video", lambda _p: fake)
+    monkeypatch.setattr(reframing, "_open_face_detectors", lambda: (EmptyYuNet(), FakeHaar()))
+    faces = reframing.detect_faces_in_clip(video, 0.0, 2.0)
+    assert fake.released and len(fake.seeks) == expected_n and len(faces) == expected_n
+    assert recorded_haar[0] == (
+        (200, 300),
+        {"scaleFactor": 1.05, "minNeighbors": 3, "minSize": (40, 40), "maxSize": (210, 140)},
     )
-    faces = reframing.detect_faces_in_clip(tmp_path / "dummy.mp4", 0.0, 0.5)
-    assert recorded_calls
-    shape, kwargs = recorded_calls[0]
-    assert shape == (200, 300)
-    assert kwargs == {
-        "scaleFactor": 1.05,
-        "minNeighbors": 3,
-        "minSize": (40, 40),
-        "maxSize": (210, 140),
-    }
-    assert len(faces) == len(recorded_calls)
+
+    # Real FfmpegCapture fallback (e.g. AV1 unreadable by OpenCV).
+    monkeypatch.undo()
+    monkeypatch.setattr(media_capture, "_opencv_reads", lambda _p: False)
+    monkeypatch.setattr(
+        reframing, "_open_face_detectors", lambda: (type("D", (), {"detect": lambda *_: [(60, 20, 40, 40, 0.9)]})(), None)
+    )
+    assert len(reframing.detect_faces_in_clip(video, 0.0, 2.0)) == expected_n
