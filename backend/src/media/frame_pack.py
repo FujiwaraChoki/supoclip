@@ -10,12 +10,15 @@ video decode passes across those stages while preserving exact framing outputs.
 from __future__ import annotations
 
 from collections import OrderedDict
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
+import mmap
 import os
 from pathlib import Path
 import subprocess
 import threading
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
@@ -28,6 +31,7 @@ DEFAULT_PACK_WIDTH = 480
 MAX_CACHE_ENTRIES = 8
 MAX_CACHE_BYTES = 256 * 1024 * 1024   # 256 MiB total across cached clips
 MAX_SINGLE_PACK_BYTES = 128 * 1024 * 1024  # skip caching very long clips (>~5 min @ 3fps 480x270)
+MAX_ANALYSIS_BYTES = 512 * 1024 * 1024  # room for two long portrait clips across the worker
 
 
 def resolve_analysis_decode_threads() -> int:
@@ -215,6 +219,57 @@ _LOCK = threading.Lock()
 _CACHE: "OrderedDict[tuple, ClipFramePack]" = OrderedDict()
 _CACHE_BYTES = 0
 _INFLIGHT: Dict[tuple, threading.Event] = {}
+_ANALYSIS_BYTES = 0
+
+
+@dataclass
+class _AnalysisFrames:
+    """One large pack for a clip's readers, charged to the worker until encoding."""
+
+    key: Optional[tuple] = None
+    pack: Optional[ClipFramePack] = None
+    closed: bool = False
+
+    def retain(self, key: tuple, pack: ClipFramePack) -> None:
+        global _ANALYSIS_BYTES
+        with _LOCK:
+            if self.closed:  # A parallel reader finished decoding after the clip was released.
+                return
+            previous = self.pack.nbytes if self.pack is not None else 0
+            total = _ANALYSIS_BYTES - previous + pack.nbytes
+            if total <= MAX_ANALYSIS_BYTES:
+                self.key, self.pack = key, pack
+                _ANALYSIS_BYTES = total
+
+    def clear(self) -> None:
+        global _ANALYSIS_BYTES
+        with _LOCK:
+            self.closed = True
+            if self.pack is not None:
+                _ANALYSIS_BYTES -= self.pack.nbytes
+                self.key, self.pack = None, None
+
+
+_CLIP_PACK: ContextVar[Optional[_AnalysisFrames]] = ContextVar("clip_frames", default=None)
+
+
+@contextmanager
+def share_analysis_frames() -> Iterator[_AnalysisFrames]:
+    """Keep one large decode just for the stages planning this clip.
+
+    A minute of portrait frames is over the shared cache's per-entry limit.
+    ContextPool passes the same slot to the clip's parallel readers. A cache-only
+    caller still sees a miss, so it keeps using its usual full-resolution input.
+    """
+    from ..edit_fx.env import fleece_job
+
+    slot = _AnalysisFrames()
+    token = _CLIP_PACK.set(slot if fleece_job() else None)
+    try:
+        yield slot
+    finally:
+        _CLIP_PACK.reset(token)
+        slot.clear()
 
 
 def clear_frame_pack_cache() -> None:
@@ -238,6 +293,68 @@ def _cache_store(key: tuple, pack: ClipFramePack) -> None:
         while len(_CACHE) > MAX_CACHE_ENTRIES or _CACHE_BYTES > MAX_CACHE_BYTES:
             _, evicted = _CACHE.popitem(last=False)
             _CACHE_BYTES -= evicted.nbytes
+
+
+_SINGLE_THREAD_MAX_PIXELS = 1920 * 1080
+
+
+def _resolve_pack_decode_threads(width: int, height: int) -> int:
+    """Decoder thread budget for ``_decode_pack``.
+
+    Honors an explicit ``FFMPEG_ANALYSIS_THREADS`` override; otherwise uses 1 thread up to
+    1920x1080 pixels to avoid H.264 frame-threading CPU overhead, and keeps at least 2 threads
+    (``resolve_analysis_decode_threads()``) above 1080p so 4K clips keep decode headroom.
+    """
+    raw = os.getenv("FFMPEG_ANALYSIS_THREADS", "").strip()
+    if raw:
+        try:
+            val = int(raw)
+            if val >= 1:
+                return val
+        except ValueError:
+            pass
+    if width * height > _SINGLE_THREAD_MAX_PIXELS:
+        return max(2, resolve_analysis_decode_threads())
+    return 1
+
+
+def _run_raw_decode(
+    command: List[str],
+    *,
+    frame_bytes: int,
+    timeout: int,
+) -> Tuple[int, Optional[object], int]:
+    """Run ffmpeg rawvideo decode, returning ``(returncode, buffer_obj, byte_len)``.
+
+    On Linux, writes straight into an anonymous memfd and returns a read-only mmap so
+    Python avoids pipe chunk assembly and frame-buffer copies. Falls back cleanly to pipe
+    capture on other platforms or when ``memfd_create`` or ``mmap`` fails.
+    """
+    if hasattr(os, "memfd_create"):
+        try:
+            fd = os.memfd_create("clip_frame_pack", os.MFD_CLOEXEC)
+        except OSError:
+            fd = -1
+        if fd >= 0:
+            try:
+                result = subprocess.run(
+                    command, stdout=fd, stderr=subprocess.DEVNULL, timeout=timeout
+                )
+                size = os.lseek(fd, 0, os.SEEK_END)
+                if result.returncode == 0 and size > 0 and size % frame_bytes == 0:
+                    try:
+                        mm = mmap.mmap(fd, size, access=mmap.ACCESS_READ)
+                        return 0, mm, size
+                    except OSError:
+                        pass
+                else:
+                    return result.returncode, None, size
+            finally:
+                os.close(fd)
+
+    result = subprocess.run(command, capture_output=True, timeout=timeout)
+    out = result.stdout or b""
+    return result.returncode, out if out else None, len(out)
 
 
 def _decode_pack(
@@ -264,20 +381,23 @@ def _decode_pack(
             return None
 
     vf_base = f"fps={sample_fps:.3f},scale={proc_w}:{proc_h}:flags=fast_bilinear"
-    decode_args = fast_decode_input_args(duration_hint=clip_duration)
+    decode_threads = _resolve_pack_decode_threads(width, height)
+    fast_flags = ["-flags2", "fast", "-skip_loop_filter", "all"]
     if keep_ranges and len(keep_ranges) >= 2:
         in_args, flt_args = build_analysis_range_args(
             input_path,
             list(keep_ranges),
             vf_base,
             list(output_offsets) if output_offsets is not None else None,
+            decoder_threads=decode_threads,
         )
         command = [
             "ffmpeg", "-v", "error", "-nostdin", "-an", "-sn",
-            *decode_args,
+            "-filter_complex_threads", "1",
+            *fast_flags,
             *in_args,
             *flt_args,
-            "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
+            "-threads", "1", "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
         ]
     else:
         seek_args: List[str] = []
@@ -285,33 +405,42 @@ def _decode_pack(
             seek_args = ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}"]
         command = [
             "ffmpeg", "-v", "error", "-nostdin", "-an", "-sn",
-            *decode_args,
+            "-filter_threads", "1",
+            "-threads", str(decode_threads),
+            *fast_flags,
             *seek_args,
             "-i", str(input_path),
             "-vf", vf_base,
-            "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
+            "-threads", "1", "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
         ]
     timeout = max(60, int((clip_duration or 60.0) * 3))
+    returncode = -1
+    raw_buf: Optional[object] = None
+    raw_len = 0
     for attempt in range(2):
         try:
-            result = subprocess.run(command, capture_output=True, timeout=timeout)
+            returncode, raw_buf, raw_len = _run_raw_decode(
+                command, frame_bytes=frame_bytes, timeout=timeout
+            )
         except (OSError, subprocess.SubprocessError) as exc:
             logger.warning("ClipFramePack decode failed (%s)", type(exc).__name__)
             return None
-        if result.returncode == 0 and result.stdout and len(result.stdout) % frame_bytes == 0:
+        if returncode == 0 and raw_buf is not None and raw_len > 0 and raw_len % frame_bytes == 0:
             break
         # Everything that looks at the picture is worse without it, and a busy machine fails now and then.
-        logger.warning("ClipFramePack decode failed (exit %s, %d bytes, attempt %d)", result.returncode, len(result.stdout), attempt + 1)
-    if result.returncode != 0 or not result.stdout:
+        logger.warning("ClipFramePack decode failed (exit %s, %d bytes, attempt %d)", returncode, raw_len, attempt + 1)
+    if returncode != 0 or raw_buf is None or raw_len <= 0:
         return None
-    count = len(result.stdout) // frame_bytes
+    count = raw_len // frame_bytes
     if count <= 0:
         return None
-    if len(result.stdout) % frame_bytes != 0:
+    if raw_len % frame_bytes != 0:
         # Incomplete trailing frame indicates truncated stream; reject to match analyze_vertical_clip.
         return None
-    arr = np.frombuffer(result.stdout, dtype=np.uint8).reshape(count, proc_h, proc_w, 3).copy()
-    arr.flags.writeable = False
+    arr = np.frombuffer(raw_buf, dtype=np.uint8).reshape(count, proc_h, proc_w, 3)  # type: ignore[arg-type]
+    if arr.flags.writeable:
+        arr = arr.copy()
+        arr.flags.writeable = False
     return ClipFramePack(
         source_width=width,
         source_height=height,
@@ -385,15 +514,7 @@ def get_clip_frame_pack(
         keep_ranges=keep_ranges,
         output_offsets=output_offsets,
     )
-    # Fast cache hit check before entering single-flight wait loop.
-    with _LOCK:
-        cached = _CACHE.get(key)
-        if cached is not None:
-            _CACHE.move_to_end(key)
-            return cached
-        if not create:
-            return None
-
+    slot = _CLIP_PACK.get()
     while True:
         with _LOCK:
             cached = _CACHE.get(key)
@@ -402,6 +523,8 @@ def get_clip_frame_pack(
                 return cached
             if not create:
                 return None
+            if slot is not None and slot.key == key:
+                return slot.pack
             inflight = _INFLIGHT.get(key)
             if inflight is None:
                 my_ev = threading.Event()
@@ -420,7 +543,10 @@ def get_clip_frame_pack(
             output_offsets=output_offsets,
         )
         if pack is not None:
-            _cache_store(key, pack)
+            if slot is not None and MAX_SINGLE_PACK_BYTES < pack.nbytes <= MAX_CACHE_BYTES:
+                slot.retain(key, pack)
+            else:
+                _cache_store(key, pack)
         return pack
     finally:
         with _LOCK:

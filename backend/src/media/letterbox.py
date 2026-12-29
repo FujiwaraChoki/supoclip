@@ -22,6 +22,7 @@ import cv2
 import numpy as np
 
 from ..edit_fx import env as fx_env
+from . import keyframes
 from .capture import key_picture, open_video
 from .common import logger
 from .ffmpeg import (
@@ -399,7 +400,9 @@ def _ticker(pack: Any, height: int) -> int:
     grey = colour.mean(axis=3).astype(np.uint8)
     share = ticker_from_frames(grey)
     if share is None and fx_env.aim_enabled():
-        share = headline_bar(grey, _text_lines(colour))
+        lines = _text_lines(colour, headline=True)
+        if lines:
+            share = headline_bar(grey, lines)
     if share is None:
         return 0
     # Where the shots are aimed, a large face gets a wider window instead of a cut one.
@@ -440,10 +443,14 @@ def _blocks(lines: Sequence[Sequence[float]]) -> List[List[Sequence[float]]]:
     return blocks
 
 
+def _low_line(line: Sequence[float]) -> bool:
+    return ((line[1] + line[3]) / 2 >= SUBTITLE_FROM
+            and SUBTITLE_LINE[0] <= line[3] - line[1] <= SUBTITLE_LINE[1])
+
+
 def subtitles_from_lines(frames: Sequence[Sequence[Sequence[float]]]) -> Optional[float]:
     """Share of the height to cut at the bottom for subtitles, from the text lines of each frame (fractions), or None."""
-    low = [[line for line in lines if (line[1] + line[3]) / 2 >= SUBTITLE_FROM and SUBTITLE_LINE[0] <= line[3] - line[1] <= SUBTITLE_LINE[1]]
-           for lines in frames]
+    low = [[line for line in lines if _low_line(line)] for lines in frames]
     # A channel's logo or the plate on a desk stands among the subtitles and never moves.
     still = [line for lines in low for line in lines
              if sum(any(_same_place(line, other) for other in others) for others in low)
@@ -472,10 +479,29 @@ def faces_need_rows(faces: Sequence[Sequence[Tuple[float, float]]], share: float
     return sum(any(needs(*face) for face in frame) for frame in faces) >= SUBTITLE_FACES * max(1, len(faces))
 
 
-def _text_lines(colour: np.ndarray) -> List[List[Sequence[float]]]:
+def _possible_headline(line: Sequence[float]) -> bool:
+    # The headline itself may first appear later. Count even a shorter line
+    # that could match it under _same_place, allowing slack on both edges.
+    margin = SUBTITLE_STILL[0] + 1e-9
+    return line[1] >= TICKER_FROM - margin and line[2] - line[0] >= THIRD_LINE - 2 * margin
+
+
+def _text_lines(colour: np.ndarray, *, headline: bool = False) -> List[List[Sequence[float]]]:
+    """Read until even a line on every remaining frame could no longer make a bar."""
     from .caption_paint import detect_text_in_frame, join_pieces
 
-    return [join_pieces(detect_text_in_frame(frame), frame.shape[1] / frame.shape[0]) for frame in colour]
+    required = (TICKER_SUPPORT if headline else SUBTITLE_SHARE) * len(colour)
+    possible = _possible_headline if headline else _low_line
+    max_support = len(colour)
+    found = []
+    for frame in colour:
+        lines = join_pieces(detect_text_in_frame(frame), frame.shape[1] / frame.shape[0])
+        found.append(lines)
+        if not any(possible(line) for line in lines):
+            max_support -= 1
+            if max_support < required:
+                return []
+    return found
 
 
 def _subtitles(pack: Any, height: int, known: float = 0.0) -> int:
@@ -484,7 +510,8 @@ def _subtitles(pack: Any, height: int, known: float = 0.0) -> int:
     colour = pack.sample_uniform_bgr(TICKER_FRAMES)
     lines = _text_lines(colour)
     share = subtitles_from_lines(lines) or known or None
-    logger.info("Subtitle strip: %s of the height, text in %d of %d frames", share and round(share, 3), sum(map(bool, lines)), len(lines))
+    if lines:
+        logger.info("Subtitle strip: %s of the height, text in %d of %d frames", share and round(share, 3), sum(map(bool, lines)), len(lines))
     if share is None or height * (1 - share) * 9 / 16 < SUBTITLE_CROP_LEAST:
         return 0
     if faces_need_rows(face_rows(colour), share):
@@ -494,6 +521,7 @@ def _subtitles(pack: Any, height: int, known: float = 0.0) -> int:
 
 
 RECORDING_FRAMES = 24            # looks at a whole recording
+SCAN_SECONDS = 360               # longer recordings rarely have few enough keyframes for just 24 looks
 RECORDING_SAME = 0.5             # of them end on the same rows, above and below
 CLIP_SAME = 0.7                  # of the looks at the clip are black there
 IN_BAR_MOST = 0.02               # of the pixels in a bar of the recording are lit in a clip that has the same bar
@@ -503,11 +531,16 @@ _recording_lock = threading.Lock()
 def _recording_frames(path: Path, duration: float, probe_h: int) -> np.ndarray:
     """``probe_frames`` of a whole recording: the key frame of each part of it, a tenth of the work, or the frame in the middle of one without."""
     reach, size = duration / RECORDING_FRAMES / 2, FACE_PROBE_W * probe_h * 3
+    times = [duration * (index + 0.5) / RECORDING_FRAMES for index in range(RECORDING_FRAMES)]
+    batch = {}
+    if fx_env.fleece_job() and 0 < duration <= SCAN_SECONDS:
+        batch = keyframes.read(path, times, reach, FACE_PROBE_W, bgr_height=probe_h)
     frames, film = [], None
     try:
-        for index in range(RECORDING_FRAMES):
-            at = duration * (index + 0.5) / RECORDING_FRAMES
-            found = key_picture(path, at, reach, ["-vf", f"scale={FACE_PROBE_W}:{probe_h}:flags=area", "-pix_fmt", "bgr24", "-f", "rawvideo"])
+        for at in times:
+            found = batch.get(at)
+            if at not in batch:
+                found = key_picture(path, at, reach, ["-vf", f"scale={FACE_PROBE_W}:{probe_h}:flags=area", "-pix_fmt", "bgr24", "-f", "rawvideo"])
             if found is not None and len(found[1]) == size:
                 frames.append(np.frombuffer(found[1], np.uint8).reshape(probe_h, FACE_PROBE_W, 3))
                 continue

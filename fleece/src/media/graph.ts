@@ -1,7 +1,7 @@
 import type { Band } from "../capture/bands.ts";
 import { FleeceError } from "../errors.ts";
 import type { Box, FocusKey, Grade, ResolvedClip, ResolvedMedia, ResolvedVideo } from "../types.ts";
-import { fileUrl, MAX_PIXELS } from "./ffmpeg.ts";
+import { ffmpegVersion, fileUrl, MAX_PIXELS } from "./ffmpeg.ts";
 import { arrival, constant, focusTrack, number, punchTrack, ramp } from "./motion.ts";
 import { overlayBands, probeDetails } from "./probe.ts";
 import type { MediaDetails } from "./probe.ts";
@@ -116,19 +116,19 @@ export async function buildGraph(video: ResolvedVideo, overlay: string | undefin
     const bands = options.overlayBands ?? await overlayBands(overlay) ?? [{ from: 0, to: window.frames, top: 0, bottom: video.height }];
     const dual = bands.some((b) => b.strip) && bands.some((b) => !b.strip);
     const input = open([], overlay, dual ? 1 : decoderThreads);
-    graph.chains.push(...overlayChains(video, picture, input, bands, window.frames));
+    graph.chains.push(...overlayChains(video, picture, input, bands, window.frames, await ffmpegVersion()));
   } else graph.chains.push(`${picture}format=yuv420p,setparams=${BT709}[picture]`);
   return graph;
 }
 
 /**
  * Lays the scenes over the footage. Normal bands convert each unique overlay picture once before `fps` into
- * alpha-weighted `yuva420p` (via SIMD `zscale` for BT.709 matrix and premultiplied half-res chroma downsampling)
+ * alpha-weighted `yuva420p` (via SIMD `zscale` for BT.709 matrix and exact 2x2 box-averaged premultiplied chroma)
  * and blend directly onto the `yuv420p` footage, preserving coloured text edges and keeping untouched footage
  * lossless without per-frame YUV<->RGB conversions. Bands with continuous per-frame animations (such as `wave@1`
  * or `data-loop`) have no frame reuse, so they keep the original `scale` `gbrp` path instead.
  */
-export function overlayChains({ width, height, fps, layers }: ResolvedVideo, footage: string, input: number, bands: Band[], frames: number): string[] {
+export function overlayChains({ width, height, fps, layers }: ResolvedVideo, footage: string, input: number, bands: Band[], frames: number, version = "unknown"): string[] {
   const parts: { from: number; to: number; band?: Band; index?: number }[] = [];
   let done = 0;
   bands.forEach((band, index) => {
@@ -211,12 +211,19 @@ export function overlayChains({ width, height, fps, layers }: ResolvedVideo, foo
       return;
     }
 
+    // On 7.1+ hold references to the merged picture instead of copying its planes on every
+    // frame. On 6.1 mergeplanes loses the last sample duration, so time each branch first.
+    // Use the conservative order for unrecognised versions and unverified 7.0 builds.
+    const afterMerge = Number.parseFloat(version) >= 7.1;
+    const clock = `fps=${fps}:start_time=0,${cut}`;
+    const before = afterMerge ? "" : `${clock},`;
+    const after = afterMerge ? `,${clock}` : "";
     chains.push(
       `${raw}${preTrim}${prep}format=gbrap,split=3[b${index}a][b${index}b][b${index}c]`,
-      `[b${index}a]extractplanes=a[b${index}al]`,
-      `[b${index}b]format=gbrp,zscale=matrix=709:range=limited,format=gray[b${index}y]`,
-      `[b${index}c]premultiply=inplace=1,zscale=w=iw/2:h=ih/2:f=bilinear,unpremultiply=inplace=1,format=gbrp,zscale=matrix=709:range=limited,format=yuv444p,extractplanes=u+v[b${index}u][b${index}v]`,
-      `[b${index}y][b${index}u][b${index}v][b${index}al]mergeplanes=map0s=0:map0p=0:map1s=1:map1p=0:map2s=2:map2p=0:map3s=3:map3p=0:format=yuva420p,fps=${fps}:start_time=0,${cut}[above${i}]`,
+      `[b${index}a]${before}extractplanes=a[b${index}al]`,
+      `[b${index}b]format=gbrp,zscale=matrix=709:range=limited,format=yuv444p,${before}extractplanes=y[b${index}y]`,
+      `[b${index}c]premultiply=inplace=1,scale=iw/2:ih/2:flags=area,unpremultiply=inplace=1,format=gbrp,zscale=matrix=709:range=limited,format=yuv444p,${before}extractplanes=u+v[b${index}u][b${index}v]`,
+      `[b${index}y][b${index}u][b${index}v][b${index}al]mergeplanes=map0s=0:map0p=0:map1s=1:map1p=0:map2s=2:map2p=0:map3s=3:map3p=0:format=yuva420p${after}[above${i}]`,
       `[part${i}]${cut}[below${i}]`,
       `[below${i}][above${i}]overlay=0:${rect.top}:format=yuv420:alpha=straight:eof_action=pass[done${i}]`,
     );

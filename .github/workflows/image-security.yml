@@ -53,7 +53,8 @@ jobs:
         run: >-
           docker run --rm --network none supoclip-security:backend
           .venv/bin/python -c "import numpy as np; from src.media import caption_paint as paint;
-          assert paint._portrait_text(np.zeros((1312, 736, 3), np.uint8)) is not None"
+          assert all(paint._cpu_text(np.zeros((h, w, 3), np.uint8), (w, h)) is not None
+          for w, h in paint._CPU_SHAPES)"
       - name: Reject fixable critical vulnerabilities in the final image
         run: >-
           docker run --rm

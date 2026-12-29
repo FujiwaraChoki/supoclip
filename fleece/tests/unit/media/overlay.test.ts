@@ -11,13 +11,25 @@ const layer = (templateId: string, start: number, end: number, html = ""): Resol
   ({ id: templateId, kind: "scene", template: { id: templateId }, start, end, expanded: { html } }) as ResolvedLayer;
 
 test("overlayChains converts unique overlay frames once before fps and blends directly in yuv420", () => {
-  const chains = overlayChains(video(), "[footage]", 1, [{ from: 0, to: 120, top: 0, bottom: 1920 }], 120);
+  const chains = overlayChains(video(), "[footage]", 1, [{ from: 0, to: 120, top: 0, bottom: 1920 }], 120, "7.1.6");
   const joined = chains.join(";");
   assert.doesNotMatch(joined, /format=gbrp\[below/, "footage stays in yuv420p");
   assert.doesNotMatch(joined, /concat=/, "single band skips concat");
   assert.doesNotMatch(joined, /\[footage\]format=yuv420p,split=/, "single band skips footage split");
-  assert.ok(joined.indexOf("mergeplanes=") < joined.indexOf("fps=30:start_time=0"), "alpha-weighted yuva420p conversion runs before fps");
+  assert.doesNotMatch(joined, /format=gray/, "luma uses yuv444p so zscale keeps BT.709 limited range on FFmpeg 6.1 and 7.1");
+  assert.match(joined, /scale=iw\/2:ih\/2:flags=area/, "chroma keeps exact 2x2 box averaging");
+  assert.ok(joined.indexOf("mergeplanes=") < joined.indexOf("fps=30:start_time=0"), "the merged picture is held by reference");
   assert.match(joined, /overlay=0:0:format=yuv420:alpha=straight:eof_action=pass/);
+});
+
+test("older or unknown FFmpeg builds time the final sample before merging planes", () => {
+  for (const version of ["6.1.1", "7.0", "unknown"]) {
+    const joined = overlayChains(video(), "[footage]", 1, [{ from: 0, to: 120, top: 0, bottom: 1920 }], 120, version).join(";");
+    assert.match(joined, /\[b0a\]fps=30:start_time=0,trim=start_frame=0:end_frame=120,settb=1\/30,setpts=N,extractplanes=a\[b0al\]/);
+    assert.match(joined, /format=yuv444p,fps=30:start_time=0,trim=start_frame=0:end_frame=120,settb=1\/30,setpts=N,extractplanes=y\[b0y\]/);
+    assert.match(joined, /format=yuv444p,fps=30:start_time=0,trim=start_frame=0:end_frame=120,settb=1\/30,setpts=N,extractplanes=u\+v\[b0u\]\[b0v\]/);
+    assert.ok(joined.lastIndexOf("fps=") < joined.indexOf("mergeplanes="), version);
+  }
 });
 
 test("overlayChains splits, time-trims, and crops distant bands separately instead of converting their union", () => {

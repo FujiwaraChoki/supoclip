@@ -13,7 +13,6 @@ import os
 import subprocess
 import threading
 from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
@@ -22,6 +21,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
+from ..context_pool import ContextPool
 from ..edit_fx.env import fleece_job
 from .common import logger
 
@@ -79,8 +79,9 @@ class PaintBox:
 _local = threading.local()
 _compile_lock = threading.Lock()
 _MEAN_BGR = (122.67891434, 116.66876762, 104.00698793)
-# The same 9:16 frame at either export resolution, rounded to the network's 32-pixel grid.
-_PORTRAIT = (TRACK_WIDTH, 32 * round(TRACK_WIDTH * 16 / 9 / 32))
+# Whole frames and the near-full-height band for captions that follow speakers,
+# at either export resolution. Only compile these common shapes on the 32-pixel grid.
+_CPU_SHAPES = {(TRACK_WIDTH, h) for h in (416, 1280, 1312)}
 
 
 def _detector(net: Any) -> Any:
@@ -102,7 +103,7 @@ def _text_model(width: int, height: int) -> Any:
 
 
 @cache
-def _portrait_model() -> Any:
+def _cpu_model(size: tuple[int, int]) -> Any:
     """Compile one fixed shape of the shipped model, shared across clips in the worker."""
     os.environ["OPENVINO_TELEMETRY_OPTOUT"] = "1"
     try:
@@ -117,7 +118,7 @@ def _portrait_model() -> Any:
         ov.Type.f32.to_dtype()
         core = ov.Core()
         net = core.read_model(str(TEXT_MODEL_PATH))
-        width, height = _PORTRAIT
+        width, height = size
         net.reshape([1, 3, height, width])
         # The worker already distributes pictures among threads. Reduced precision can move the boxes.
         return core.compile_model(net, "CPU", {"INFERENCE_PRECISION_HINT": "f32", "ENABLE_CPU_PINNING": False,
@@ -127,30 +128,30 @@ def _portrait_model() -> Any:
         return None
 
 
-def _portrait_text(frame: np.ndarray) -> Any:
+def _cpu_text(frame: np.ndarray, size: tuple[int, int]) -> Any:
     """Use OpenCV for both the input and the boxes. Run the network itself on the CPU in full precision."""
     try:
-        if not hasattr(_local, "portrait"):
+        if getattr(_local, "cpu_size", None) != size:
+            _local.cpu_size, _local.cpu = size, None
             with _compile_lock:
-                model = _portrait_model()
+                model = _cpu_model(size)
             if model is None:
-                _local.portrait = None
                 return None
             # TextDetectionModel_DB takes a network. Feed it the already computed probability map,
             # collapsing the two singleton axes of its input (1 x 1 x H x W) back to H x W.
             identity = cv2.dnn.Net()
             identity.addLayerToPrev("map", "Flatten", cv2.CV_32F, {"axis": 0, "end_axis": 2})
             detector = _detector(identity)
-            detector.setInputParams(1.0, _PORTRAIT)
-            _local.portrait = (model.create_infer_request(), detector)
-        if _local.portrait is None:
+            detector.setInputParams(1.0, size)
+            _local.cpu = (model.create_infer_request(), detector)
+        if _local.cpu is None:
             return None
-        request, detector = _local.portrait
-        blob = cv2.dnn.blobFromImage(frame, 1 / 255.0, _PORTRAIT, _MEAN_BGR)
+        request, detector = _local.cpu
+        blob = cv2.dnn.blobFromImage(frame, 1 / 255.0, size, _MEAN_BGR)
         scores = request.infer(blob, share_inputs=True, share_outputs=True)[0]
         return detector.detect(scores)[0]
     except Exception as exc:
-        _local.portrait = None
+        _local.cpu = None
         logger.warning("text_inference_failed error=%s", type(exc).__name__)
         return None
 
@@ -158,7 +159,8 @@ def _portrait_text(frame: np.ndarray) -> Any:
 def detect_text(strip: np.ndarray) -> List[Rect]:
     """Level lines of text in a BGR picture, as fractions of it."""
     height, width = strip.shape[:2]
-    quads = _portrait_text(strip) if (width, height) == _PORTRAIT and fleece_job() else None
+    size = (width, height)
+    quads = _cpu_text(strip, size) if size in _CPU_SHAPES and fleece_job() else None
     if quads is None:
         quads, _scores = _text_model(width, height).detect(strip)
     found: List[Rect] = []
@@ -313,7 +315,7 @@ def track_caption_boxes(
             first_of.append(index)
             previous = thumb
     todo = sorted(set(first_of))
-    with ThreadPoolExecutor(max_workers=min(4, max(1, (os.cpu_count() or 2) // 2))) as pool:
+    with ContextPool(max_workers=min(4, max(1, (os.cpu_count() or 2) // 2))) as pool:
         found = dict(zip(todo, pool.map(lambda index: list(detect(strips[index])), todo)))
     aspect = width / height
     span = (bottom - top) / height
