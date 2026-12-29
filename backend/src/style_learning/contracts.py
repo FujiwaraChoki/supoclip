@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal, Mapping
 
 MIN_CLIPS = 3                       # to start, and in one style
 MAX_CLIPS = 20
@@ -16,6 +16,13 @@ MAX_NOTE_CHARS = 200
 MAX_INSTRUCTION_CHARS = 500
 RUNS_PER_DAY = 3                    # runs that reached the model, per person
 CORRECTIONS_PER_DAY = 60
+# What the run itself doesn't limit, per person: files that are refused or taken out again also cost work.
+STARTS_PER_DAY = 10                 # a failed run may start again without being a new one
+UPLOADS_PER_DAY = 200
+NEW_RUNS_PER_DAY = 50
+KEYS_PER_DAY = 50
+AGENT_MESSAGES_PER_DAY = 200
+UPLOADS_AT_ONCE = 4                 # per person and API process; the next ones wait
 MAX_LIVE_KEYS = 5
 KEY_HOURS = 24
 KEY_PREFIX = "slk_"
@@ -26,8 +33,12 @@ STALE_AFTER_SECONDS = 90            # a run whose heartbeat is older is taken ov
 
 LEARNER_MODEL = "claude-sonnet-5-5"
 
+# The languages of the app: what the learner writes and the email come in the run's.
+LOCALES = ("en", "es", "pt", "de", "zh", "id")
+
 RunStatus = Literal["adding", "learning", "ready", "failed", "saved", "cancelled"]
 OPEN_STATUSES: tuple[str, ...] = ("adding", "learning", "ready", "failed")
+LIVE_STATUSES: tuple[str, ...] = ("adding", "learning")   # there is something to listen to
 ClipStatus = Literal["added", "looking", "learned", "failed"]
 # look: something it noticed. found: this clip completed a style. odd: it fits no other clip.
 Mood = Literal["look", "found", "odd"]
@@ -42,3 +53,9 @@ ErrorCode = Literal["no_styles", "clips_unreadable", "learner_unavailable", "int
 #   note  {"clip_id", "text", "mood", "group", "learned", "total"}   one clip looked at
 #   step  {"text"}                                           work that belongs to no clip, such as naming the styles
 Event = Literal["run", "clip", "note", "step"]
+
+
+def tries(run: Mapping[str, Any]) -> int:
+    """How many workers had the run since it was started. ``attempts`` itself also counts earlier starts and always
+    begins one at a multiple of ``MAX_ATTEMPTS``."""
+    return 0 if run["heartbeat_at"] is None else (run["attempts"] - 1) % MAX_ATTEMPTS + 1
