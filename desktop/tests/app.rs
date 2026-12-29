@@ -159,6 +159,11 @@ fn open_visit(w: &World, inside: bool, dark: bool, first_visit: bool) -> Test {
     t
 }
 impl Test {
+    /// Long enough for whatever moves to arrive. Not `TestApp::settle`: a ring that turns while a clip loads never settles, and that
+    /// lets ten seconds pass on the clock of the test. A message that comes meanwhile would be gone before anybody looks.
+    fn settle(&mut self) {
+        self.app.advance_ms(1200);
+    }
     fn wait(&mut self, what: &str, done: impl Fn(&Test) -> bool) {
         let end = Instant::now() + Duration::from_secs(10);
         while !done(self) {
@@ -166,7 +171,7 @@ impl Test {
             std::thread::sleep(Duration::from_millis(3));
             self.app.advance_ms(30);
         }
-        self.app.settle();
+        self.settle();
     }
     fn wait_for(&mut self, words: &str) {
         self.wait(words, |t| t.app.find(words).is_some());
@@ -177,9 +182,9 @@ impl Test {
     fn click(&mut self, role: Role, name: &str) {
         let el = self.app.get_role(role, name);
         el.reveal();
-        self.app.settle();
+        self.settle();
         self.app.click(el);
-        self.app.settle();
+        self.settle();
     }
     /// Closes the message that says this. On Windows the window has a "Close" of its own, which comes first.
     fn dismiss(&mut self, words: &str) {
@@ -195,7 +200,7 @@ impl Test {
             std::thread::sleep(Duration::from_millis(15));
             self.app.advance_ms(60);
         }
-        self.app.settle();
+        self.settle();
         let folder = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target"), Into::into).join("pictures");
         fs::create_dir_all(&folder).unwrap();
         self.app.picture().save(folder.join(format!("{name}.png"))).unwrap();
@@ -236,7 +241,7 @@ fn a_waiting_download_does_not_follow_a_new_sign_in() {
     t.s.local.set(Default::default());
     t.s.session.set(Session::In(t.f.api()));
     t.app.advance_ms(500);
-    t.app.settle();
+    t.settle();
     assert!(!t.s.local.with(|l| l.contains_key(&clip.id)));
 }
 
@@ -250,7 +255,7 @@ fn the_way_in() {
     t.press("Connect");
     t.wait("a reason", |t| t.s.trouble.peek().is_some());
     t.s.session.set(Session::SigningIn);
-    t.app.settle();
+    t.settle();
     t.shot("signing-in");
     t.press("Cancel");
     t.app.get("Sign in");
@@ -263,7 +268,7 @@ fn the_way_in_fits_a_small_window() {
     t.shot("sign-in-dark");
     t.app.resize(860.0, 560.0, 1.0);
     t.s.nearby.set(Some(t.f.api().server.as_ref().clone()));
-    t.app.settle();
+    t.settle();
     t.press("Use your own server");
     t.shot("small-sign-in");
     for name in ["Sign in", "Use SupoClip on this computer", "Connect"] {
@@ -297,7 +302,7 @@ fn edits_start_on_where_the_server_makes_graphics_until_turned_off() {
     assert!(t.app.find("Fleece").is_none());
     let make = |t: &mut Test| {
         t.s.place.set(Place::New);
-        t.app.settle();
+        t.settle();
         t.s.from.set(Some(supoclip_desktop::store::From::Link("https://youtu.be/abcdefghijk".into())));
         t.wait_for("Uses 42 of your 1088 minutes left");
         t.press("Get clips");
@@ -339,12 +344,12 @@ fn a_topic_needs_words() {
     t.wait_for("Uses 42 of your 1088 minutes left");
     let topic = t.app.get("Topic");
     t.app.click(topic);
-    t.app.settle();
+    t.settle();
     t.app.get("Enter a topic to look for.");
     let field = t.app.get_role(Role::TextInput, "Topic");
     t.app.click(field);
     t.app.type_text("bread");
-    t.app.settle();
+    t.settle();
     t.press("Find moments");
     t.wait("the project", |t| !t.f.asked("POST", "/tasks/").is_empty());
     assert_eq!(t.f.asked("POST", "/tasks/")[0].json()["workflow_options"], json!({ "topic": "bread" }));
@@ -514,7 +519,7 @@ fn settings_and_signing_out() {
 fn fits_a_small_window() {
     let mut t = open(&World::new(), true, false);
     t.app.resize(860.0, 560.0, 1.0);
-    t.app.settle();
+    t.settle();
     t.shot("small-new");
     t.s.place.set(Place::Project("p1".into()));
     t.wait_for("The first sentence decides everything");
@@ -529,7 +534,7 @@ fn pictures_from_the_cache_are_shown() {
     let mut seen = vec![];
     for _ in 0..2 {
         t.s.place.set(Place::Project("p4".into()));
-        t.app.settle();
+        t.settle();
         t.s.place.set(Place::Library);
         t.wait_for("6 clips");
         // The first time they come from the server, which may take a while.
@@ -578,15 +583,15 @@ fn a_new_version_is_offered() {
     let v = Version::read("0.1.7").unwrap();
     assert!(t.app.find("Restart").is_none());
     t.s.update.set(Update::Ready(v));
-    t.app.settle();
+    t.settle();
     t.app.get("Version 0.1.7 is ready");
     t.shot("update");
     t.s.sending.set(Sending::Uploading(0.4));
-    t.app.settle();
+    t.settle();
     assert!(t.app.find("Restart").is_none());
     t.s.sending.set(Sending::No);
     t.s.update.set(Update::ByHand(v));
-    t.app.settle();
+    t.settle();
     t.press("Download");
     assert!(t.app.requests.iter().any(|r| matches!(r, Request::OpenUrl(a) if a == "https://www.supoclip.com/downloads")));
 
@@ -606,7 +611,7 @@ fn a_new_version_is_offered() {
     t.wait("the second look", |t| t.f.asked("GET", "/none").len() == 2);
     t.wait("the reason", |t| matches!(t.s.update.peek(), Update::Failed(_)));
     t.s.update.set(Update::Ready(v));
-    t.app.settle();
+    t.settle();
     t.shot("settings-update");
 }
 
@@ -619,7 +624,7 @@ fn the_first_visit_offers_a_guided_tour() {
     t.wait_for("Start here");
     t.shot("tour");
     t.app.key(hayai::Key::Escape);
-    t.app.settle();
+    t.settle();
     t.s.place.set(Place::Settings);
     t.wait_for("Getting started");
     t.press("Start the tour: Publishing");
@@ -638,7 +643,7 @@ fn returning_from_checkout_keeps_the_link_and_refreshes_the_plan() {
     t.wait_for("Choose Creator");
     let yearly = t.app.get("Yearly");
     t.app.click(yearly);
-    t.app.settle();
+    t.settle();
     t.shot("plans");
     t.press("Choose Creator");
     assert!(t.app.requests.iter().any(|r| matches!(r, Request::OpenUrl(a) if a == &format!("{}/settings?desktopPlan=scale&interval=year#plan", t.f.at))));
@@ -665,10 +670,10 @@ fn preview_unlock_requires_payment_and_confirmation() {
     // The server lets the preview's own clip be posted without a plan, but no clip while it is being replaced.
     assert!(!t.app.semantics(t.app.get_role(Role::Button, "Post")).disabled);
     t.s.editing.set(Some("p1".into()));
-    t.app.settle();
+    t.settle();
     assert!(t.app.semantics(t.app.get_role(Role::Button, "Post")).disabled);
     t.s.editing.set(None);
-    t.app.settle();
+    t.settle();
     t.press("See plans");
     assert_eq!(t.s.place.peek(), Place::Plan);
     t.wait_for("Choose Creator");
@@ -695,14 +700,17 @@ fn sharing_and_posting_are_explicit() {
     t.wait_for("Create and copy link");
     assert!(t.f.asked("POST", "/tasks/p1/share").is_empty());
     t.press("Create and copy link");
+    let link = format!("{}/share/demo-share", t.f.at);
+    t.wait("the link", |t| t.app.requests.iter().any(|r| matches!(r, Request::CopyText(a) if *a == link)));
+    assert_eq!(t.f.asked("POST", "/tasks/p1/share").len(), 1);
+    // And it says so.
     t.wait_for("Public link copied");
-    assert!(t.app.requests.iter().any(|r| matches!(r, Request::CopyText(a) if a == &format!("{}/share/demo-share", t.f.at))));
     t.dismiss("Public link copied");
     t.press("Post");
     t.wait("connected accounts", |t| !t.s.publishing.accounts.peek().is_empty());
     t.shot("post");
     t.app.key(hayai::Key::Escape);
-    t.app.settle();
+    t.settle();
     assert!(t.f.asked("POST", "/social/posts").is_empty());
 }
 
@@ -731,7 +739,7 @@ fn restyling_a_project_requires_a_second_confirmation() {
     t.wait_for("The first sentence decides everything");
     t.press("More for this project");
     t.app.click(t.app.get("Restyle all clips…"));
-    t.app.settle();
+    t.settle();
     t.click(Role::Switch, "B-roll");
     t.press("Continue");
     assert!(t.f.asked("POST", "/tasks/p1/settings").is_empty());
