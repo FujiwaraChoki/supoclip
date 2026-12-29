@@ -58,32 +58,18 @@ class Slide:
     cover: bool = False                 # the one picture of the whole recording
 
 
-def _away_colour(frame: np.ndarray, colour_i: Tuple[int, int, int, int]) -> np.ndarray:
-    if frame.dtype == np.uint8 and frame.ndim == 3 and frame.shape[2] == 3:
-        d = cv2.absdiff(frame, colour_i)
-        return cv2.max(cv2.max(d[:, :, 0], d[:, :, 1]), d[:, :, 2])
-    return np.abs(frame.astype(np.int16) - np.array(colour_i[:3], dtype=np.int16)).max(axis=2)
-
-
 def _background(frames: np.ndarray) -> Optional[np.ndarray]:
     """The one colour that surrounds what the frames show, or None."""
     edge = np.concatenate([frames[:, :2].reshape(-1, 3), frames[:, -2:].reshape(-1, 3), frames[:, :, :2].reshape(-1, 3), frames[:, :, -2:].reshape(-1, 3)])
-    q = edge >> 2
-    levels = q[:, 0].astype(np.int32) + (q[:, 1].astype(np.int32) << 6) + (q[:, 2].astype(np.int32) << 12)
-    top_level = int(np.bincount(levels).argmax())
-    most = edge[levels == top_level]
+    levels = (edge.astype(np.int32) // 4) @ np.array([1, 64, 4096])
+    values, counts = np.unique(levels, return_counts=True)
+    most = edge[levels == values[np.argmax(counts)]]
     colour = np.median(most, axis=0)
     if (np.abs(edge - colour).max(axis=1) <= PLAIN).mean() < BORDER_PLAIN:
         return None
-    colour_i = (int(colour[0]), int(colour[1]), int(colour[2]), 0)
-    near_total = 0
-    plain_total = 0
-    total = frames.shape[0] * frames.shape[1] * frames.shape[2]
-    for frame in frames:
-        away = _away_colour(frame, colour_i)
-        near_total += int(np.count_nonzero(away <= NEARLY))
-        plain_total += int(np.count_nonzero(away <= PLAIN))
-    if near_total / total < EMPTY_LEAST or plain_total < PLAIN_SHARE * near_total * 0.97:
+    away = np.abs(frames.astype(np.int16) - colour.astype(np.int16)).max(axis=3)
+    near = away <= NEARLY
+    if near.mean() < EMPTY_LEAST or (away <= PLAIN).sum() < PLAIN_SHARE * near.sum() * 0.97:
         return None
     return colour
 
@@ -218,10 +204,7 @@ def slide_of(frames: np.ndarray, start: float, end: float, width: int, height: i
     colour = _background(frames)
     if colour is None:
         return None
-    colour_i = (int(colour[0]), int(colour[1]), int(colour[2]), 0)
-    marked = np.zeros(frames.shape[1:3], dtype=bool)
-    for frame in frames:
-        marked |= _away_colour(frame, colour_i) > NEARLY
+    marked = (np.abs(frames.astype(np.int16) - colour.astype(np.int16)).max(axis=3) > NEARLY).any(axis=0)
     lines = [line for frame in (frames[-1], frames[len(frames) // 2]) for line in join_pieces(detect_text_in_frame(frame), width / height)]
     things = _things(marked, lines)
     for bottom in (BOTTOM, LOW):
@@ -264,16 +247,6 @@ def cover_of(frames: Sequence[np.ndarray], duration: float, width: int, height: 
     if len(frames) < 4:
         return None
     looks = np.stack([frames[int(i)] for i in np.linspace(0, len(frames) - 1, min(LOOKS, len(frames))).round()])
-    # By the triangle inequality, if every look is within STILL_LEVELS of the median on all but STILL_SHARE
-    # of pixels, any two looks can differ by more than 2 * STILL_LEVELS on at most 2 * STILL_SHARE of pixels.
-    for other in (looks[len(looks) // 2], looks[-1]):
-        if looks.dtype == np.uint8 and looks.ndim == 4 and looks.shape[3] == 3:
-            d = cv2.absdiff(looks[0], other)
-            far = cv2.max(cv2.max(d[:, :, 0], d[:, :, 1]), d[:, :, 2]) > 2 * STILL_LEVELS
-        else:
-            far = np.abs(looks[0].astype(np.float32) - other.astype(np.float32)).max(axis=2) > 2 * STILL_LEVELS
-        if float(far.mean()) > 2 * STILL_SHARE:
-            return None
     typical = np.median(looks, axis=0)
     # A counter or a small wave may move. Somebody who sits still does more than that.
     moved = np.abs(looks.astype(np.float32) - typical).max(axis=3) > STILL_LEVELS

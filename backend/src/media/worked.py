@@ -6,9 +6,8 @@ which part that is."""
 
 from __future__ import annotations
 
-from typing import Any, List, Optional, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
 
-import cv2
 import numpy as np
 
 CHANGED = 40                 # levels between two looks
@@ -35,32 +34,15 @@ def _marks(rows: np.ndarray, reach: int) -> List[List[int]]:
     return found
 
 
-def _frame_diff_max(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    if a.dtype == np.uint8 and a.ndim == 3 and a.shape[2] == 3:
-        d = cv2.absdiff(a, b)
-        return cv2.max(cv2.max(d[:, :, 0], d[:, :, 1]), d[:, :, 2])
-    return np.abs(a.astype(np.int16) - b.astype(np.int16)).reshape(a.shape[0], a.shape[1], -1).max(axis=2)
-
-
 def _lines(picture: np.ndarray, changed: np.ndarray) -> List[Tuple[float, float]]:
     """From where to where the written lines go in which something changed."""
     width, found = picture.shape[1], []
     for top, bottom in _marks(np.flatnonzero(changed.sum(axis=1) >= 2), 2):
         if not 3 <= bottom - top <= 0.15 * len(picture):
             continue
-        strip = picture[top:bottom + 1]
-        if strip.dtype == np.uint8 and strip.ndim == 3 and strip.shape[2] == 3:
-            q = strip >> 4
-            packed = (q[:, :, 0].astype(np.uint16) << 8) | (q[:, :, 1].astype(np.uint16) << 4) | q[:, :, 2]
-            top_bin = int(np.bincount(packed.ravel(), minlength=4096).argmax())
-            bg = ((top_bin >> 8) * 16 + 8, ((top_bin >> 4) & 15) * 16 + 8, (top_bin & 15) * 16 + 8, 0)
-            d = cv2.absdiff(strip, bg)
-            away = cv2.max(cv2.max(d[:, :, 0], d[:, :, 1]), d[:, :, 2])
-        else:
-            part = strip.astype(np.int16)
-            coarse, counts = np.unique((part // 16).reshape(-1, part.shape[2]), axis=0, return_counts=True)
-            away = np.abs(part - (coarse[counts.argmax()] * 16 + 8)).max(axis=2)
-        ink = (away > INK).sum(axis=0) >= 2
+        part = picture[top:bottom + 1].astype(np.int16)
+        coarse, counts = np.unique((part // 16).reshape(-1, part.shape[2]), axis=0, return_counts=True)
+        ink = (np.abs(part - (coarse[counts.argmax()] * 16 + 8)).max(axis=2) > INK).sum(axis=0) >= 2
         here = changed[top:bottom + 1].any(axis=0)
         found += [(a / width, (b + 1) / width) for a, b in _marks(np.flatnonzero(ink | here), int(GAP * width)) if here[a:b + 1].sum() >= 4]
     return found
@@ -69,7 +51,7 @@ def _lines(picture: np.ndarray, changed: np.ndarray) -> List[Tuple[float, float]
 def done_between(before: np.ndarray, now: np.ndarray) -> Optional[Tuple[float, float]]:
     """From where to where, across, a screen changed between two looks. None when nothing did, or all of it."""
     rim = int(RIM * len(now))
-    changed = _frame_diff_max(now[rim:-rim], before[rim:-rim]) > CHANGED
+    changed = (np.abs(now[rim:-rim].astype(np.int16) - before[rim:-rim].astype(np.int16)).reshape(len(now) - 2 * rim, now.shape[1], -1).max(axis=2) > CHANGED)
     if changed.sum() < 12 or changed.mean() > ALL_OF_IT:
         return None
     columns = np.flatnonzero(changed) % now.shape[1]
@@ -97,7 +79,7 @@ def _done(looks: Sequence[np.ndarray]) -> Optional[Tuple[int, int, List[List[Tup
     """``(first column, how many)`` of the narrowest part that holds most of the work, and the lines changed at each look."""
     done, lines, moved = [], [], 0
     for before, now in zip(looks, looks[1:]):
-        changed = _frame_diff_max(before, now) > CHANGED
+        changed = np.abs(before.astype(np.int16) - now.astype(np.int16)).max(axis=2) > CHANGED
         rim = int(RIM * len(changed))
         changed[:rim] = changed[len(changed) - rim:] = False
         if changed.mean() > ALL_OF_IT:
@@ -121,23 +103,14 @@ def where(looks: Sequence[np.ndarray]) -> Optional[Tuple[float, float]]:
     return found and (found[0] / looks[0].shape[1], (found[0] + found[1]) / looks[0].shape[1])
 
 
-_UNSET: Any = object()
-
-
-def part(
-    looks: Sequence[np.ndarray],
-    levels: Sequence[float],
-    *,
-    done: Any = _UNSET,
-    bars: Optional[Tuple[float, float]] = None,
-) -> Optional[Tuple[float, float]]:
+def part(looks: Sequence[np.ndarray], levels: Sequence[float]) -> Optional[Tuple[float, float]]:
     """``(size, left edge)`` of the part of the width in which the work is done, the size being one of ``levels``. None when
     it is done all over the picture. ``looks``: pictures of one shot, about a second apart."""
-    found = _done(looks) if done is _UNSET else done
+    found = _done(looks)
     if found is None:
         return None
     (first, size, lines), width = found, looks[0].shape[1]
-    begins, ends = between_bars(looks) if bars is None else bars
+    begins, ends = between_bars(looks)
     for level in levels:
         if level < size / width + 2 * ROOM or level > ends - begins:
             continue

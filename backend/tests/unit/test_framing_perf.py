@@ -75,8 +75,15 @@ def test_uint8_median_and_percentile_helpers_match_numpy():
             two_films._percentile_ge(arr, 30, two_films.STEP),
             np.percentile(arr, 30, axis=0) >= two_films.STEP,
         )
-    frame = rng.integers(0, 256, (135, 240), dtype=np.uint8)
-    assert np.allclose(aim._col_percentile(frame, aim.BAR_ROWS), np.percentile(frame, aim.BAR_ROWS, axis=0))
+    # Explicitly cover boundary rounding cases (e.g. 5 looks with values 3 and 33 at q=30, threshold=9).
+    boundary = np.array([[3], [3], [33], [33], [33]], dtype=np.uint8)
+    assert np.array_equal(
+        two_films._percentile_ge(boundary, 30, two_films.STEP),
+        np.percentile(boundary, 30, axis=0) >= two_films.STEP,
+    )
+    for height in (90, 135, 180, 240, 270):
+        frame = rng.integers(0, 256, (height, 120), dtype=np.uint8)
+        assert np.array_equal(aim._col_percentile(frame, aim.BAR_ROWS), np.percentile(frame, aim.BAR_ROWS, axis=0))
 
 
 def test_keep_text_whole_calls_card_once_per_fit_shot(monkeypatch):
@@ -177,23 +184,20 @@ def test_near_batches_clustered_looks_with_exact_pixels_and_caches_detections(tm
     near._grabbed.clear()
     near._detected.clear()
 
-    # Verify _grab_cluster produces bit-exact frames vs single raw FFmpeg seeks.
-    crop = (218, 0, 202, 360)
-    targets = [0.5, 1.5, 2.5, 3.5, 4.5]
-    batched = near._grab_cluster(video, [(t, crop) for t in targets])
-    assert len(batched) == len(targets)
-    for t in targets:
-        raw = subprocess.run(
-            [
-                "ffmpeg", "-nostdin", "-v", "error", "-ss", f"{t:.3f}", "-threads", "1", "-i", str(video),
-                "-frames:v", "1", "-an", "-sn", "-vf", f"crop={crop[2]}:{crop[3]}:{crop[0]}:{crop[1]}",
-                "-pix_fmt", "bgr24", "-f", "rawvideo", "pipe:1",
-            ],
-            capture_output=True,
-            check=True,
-        ).stdout
-        single = np.frombuffer(raw, np.uint8).reshape(crop[3], crop[2], 3)
-        assert np.array_equal(batched[(t, crop)], single)
+    # Verify _grab_cluster produces byte-identical JPEGs to _grab with varying crop positions per look.
+    items = [
+        (0.5, (100, 0, 202, 360)),
+        (1.5, (180, 0, 202, 360)),
+        (2.5, (260, 0, 202, 360)),
+        (3.5, (340, 0, 202, 360)),
+        (4.5, (420, 0, 202, 360)),
+    ]
+    batched = near._grab_cluster(video, items)
+    assert len(batched) == len(items)
+    for at, crop in items:
+        expected_jpeg = near._grab(video, at, crop)
+        assert expected_jpeg is not None
+        assert batched[(at, crop)] == expected_jpeg
 
     # Verify _looked caches YuNet detections across centred() -> find() calls.
     detect_calls = 0

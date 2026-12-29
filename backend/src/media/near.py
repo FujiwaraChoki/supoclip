@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import subprocess
+import tempfile
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -51,8 +52,8 @@ EDGE = 0.3                   # of the crop: a small speaker who stands nearer to
 AT_THE_EDGE = 0.3            # ... in this share of the looks has the crop moved
 CENTRED_LEAST = 2.0          # seconds of such a shot
 GRAB_SECONDS = 20.0
-CLUSTER_GAP = 4.0            # seconds between looks decoded in a single sequential pass
-CLUSTER_SPAN = 30.0          # longest span decoded in one batched pass
+CLUSTER_GAP = 2.0            # seconds between looks decoded in a single sequential pass
+CLUSTER_SPAN = 12.0          # longest span decoded in one batched pass
 REMEMBERED = 200             # pictures, some 50 KB each: those of two clips
 ACT_LEVELS = (1.25, 1.5, 2.0)
 ACT_SHARP = 3.8              # times: people that small are seen by how they move, not by their skin
@@ -108,71 +109,59 @@ def _cache_put(cache: "OrderedDict[Tuple[Any, ...], Any]", key: Tuple[Any, ...],
 def _grab_cluster(
     path: Path,
     items: Sequence[Tuple[float, Tuple[int, int, int, int]]],
-) -> Dict[Tuple[float, Tuple[int, int, int, int]], np.ndarray]:
-    """Decode a time-adjacent cluster of full-res looks in one sequential FFmpeg pass."""
+) -> Dict[Tuple[float, Tuple[int, int, int, int]], bytes]:
+    """Decode a time-adjacent cluster of full-res looks into byte-identical ``-q:v 3`` JPEGs in one FFmpeg pass."""
     from .frame_pack import resolve_analysis_decode_threads
 
-    unique_ts = sorted({round(at, 3) for at, _ in items})
-    if len(unique_ts) < 2:
+    # Keep one crop per unique rounded timestamp; any duplicate-timestamp look falls back to _look.
+    ordered: List[Tuple[float, float, Tuple[int, int, int, int]]] = []
+    seen_ts: set[float] = set()
+    for at, crop in sorted(items, key=lambda it: it[0]):
+        rt = round(at, 3)
+        if rt not in seen_ts:
+            seen_ts.add(rt)
+            ordered.append((rt, at, crop))
+    if len(ordered) < 2:
         return {}
-    min_x = min(crop[0] for _, crop in items)
-    max_x2 = max(crop[0] + crop[2] for _, crop in items)
-    span_w, h = max_x2 - min_x, items[0][1][3]
-    if span_w <= 0 or h <= 0 or any(crop[1] != 0 or crop[3] != h for _, crop in items):
+    w, h = ordered[0][2][2], ordered[0][2][3]
+    if w <= 0 or h <= 0 or any(crop[1] != 0 or crop[2] != w or crop[3] != h for _, _, crop in ordered):
         return {}
-    base = max(0.0, unique_ts[0])
-    rel_ts = [round(max(0.0, t - base), 3) for t in unique_ts]
+    base = max(0.0, ordered[0][0])
+    rel_ts = [round(max(0.0, rt - base), 3) for rt, _, _ in ordered]
     sel = "+".join(f"gte(t,{r:.3f})*(isnan(prev_t)+lt(prev_t,{r:.3f}))" for r in rel_ts)
+    xs = [crop[0] for _, _, crop in ordered]
+    if len(set(xs)) == 1:
+        x_expr = str(xs[0])
+    else:
+        x_expr = str(xs[-1])
+        for i in range(len(xs) - 2, -1, -1):
+            x_expr = f"if(lt(n\\,{i + 1})\\,{xs[i]}\\,{x_expr})"
     threads = min(2, resolve_analysis_decode_threads())
-    command = [
-        "ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
-        "-ss", f"{base:.3f}", "-threads", str(threads), "-i", str(path),
-        "-t", f"{rel_ts[-1] + 0.5:.3f}", "-an", "-sn",
-        "-vf", f"select='{sel}',crop={span_w}:{h}:{min_x}:0",
-        "-fps_mode", "passthrough", "-frames:v", str(len(unique_ts)),
-        "-pix_fmt", "bgr24", "-f", "rawvideo", "pipe:1",
-    ]
-    by_time: Dict[float, List[Tuple[float, Tuple[int, int, int, int]]]] = {}
-    for at, crop in items:
-        by_time.setdefault(round(at, 3), []).append((at, crop))
-    frame_bytes = span_w * h * 3
-    out: Dict[Tuple[float, Tuple[int, int, int, int]], np.ndarray] = {}
-    try:
-        proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    except OSError:
-        return {}
-    timer = threading.Timer(GRAB_SECONDS * 2, proc.kill)
-    timer.daemon = True
-    timer.start()
-    count = 0
-    try:
-        assert proc.stdout is not None
-        for t in unique_ts:
-            raw = bytearray()
-            while len(raw) < frame_bytes:
-                chunk = proc.stdout.read(frame_bytes - len(raw))
-                if not chunk:
-                    break
-                raw.extend(chunk)
-            if len(raw) < frame_bytes:
-                break
-            frame = np.frombuffer(raw, np.uint8).reshape(h, span_w, 3)
-            for at, crop in by_time[t]:
-                ox = crop[0] - min_x
-                out[(at, crop)] = frame[:, ox:ox + crop[2]].copy()
-            count += 1
-        proc.stdout.close()
-        rc = proc.wait()
-    except OSError:
-        proc.kill()
-        proc.wait()
-        return {}
-    finally:
-        timer.cancel()
-        if proc.poll() is None:
-            proc.kill()
-            proc.wait()
-    return out if rc == 0 and count == len(unique_ts) else {}
+    with tempfile.TemporaryDirectory(prefix="near-looks-") as tmp_dir:
+        pattern = str(Path(tmp_dir) / "%04d.jpg")
+        command = [
+            "ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
+            "-ss", f"{base:.3f}", "-threads", str(threads), "-i", str(path),
+            "-t", f"{rel_ts[-1] + 0.5:.3f}", "-an", "-sn",
+            "-vf", f"select='{sel}',crop={w}:{h}:x='{x_expr}':y=0",
+            "-fps_mode", "passthrough", "-frames:v", str(len(ordered)),
+            "-q:v", "3", "-threads", "1", "-f", "image2", pattern,
+        ]
+        try:
+            done = subprocess.run(command, capture_output=True, timeout=GRAB_SECONDS, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            return {}
+        if done.returncode != 0:
+            return {}
+        files = sorted(Path(tmp_dir).glob("*.jpg"))
+        if len(files) != len(ordered):
+            return {}
+        out: Dict[Tuple[float, Tuple[int, int, int, int]], bytes] = {}
+        for (_, at, crop), jpg_path in zip(ordered, files):
+            data = jpg_path.read_bytes()
+            if len(data) > 500:
+                out[(at, crop)] = data
+        return out if len(out) == len(ordered) else {}
 
 
 def _look(path: Path, at: float, crop: Tuple[int, int, int, int]) -> Optional[np.ndarray]:
@@ -381,15 +370,13 @@ def _looked(path: Path, shots: Sequence[Mapping[str, Any]], width: int, height: 
             got = _grab_cluster(path, items) if len({round(t, 3) for t, _ in items}) >= 2 else {}
             for idx in cluster:
                 item = (requests[idx][3], requests[idx][4])
-                img = got.get(item)
-                if img is not None:
-                    pictures[idx] = img
+                jpeg = got.get(item)
+                if jpeg is not None:
                     key = keys[idx]
                     if key is not None:
-                        ok, encoded = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 90])
-                        if ok:
-                            with _lock:
-                                _cache_put(_grabbed, key, encoded.tobytes())
+                        with _lock:
+                            _cache_put(_grabbed, key, jpeg)
+                    pictures[idx] = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
                 else:
                     still_missing.append(idx)
         missing = still_missing

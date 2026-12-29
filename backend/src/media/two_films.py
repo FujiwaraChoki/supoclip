@@ -72,7 +72,10 @@ def _percentile_ge(arr: np.ndarray, q: float, thresh: float) -> np.ndarray:
     ambig = ge == n - hi
     if ambig.any():
         sub = np.partition(arr[:, ambig], (lo, hi), axis=0)
-        out[ambig] = (sub[lo] * (1.0 - frac) + sub[hi] * frac) >= thresh
+        a, b = sub[lo].astype(np.float64), sub[hi].astype(np.float64)
+        # Match NumPy's _lerp formula exactly.
+        interp = b - (1.0 - frac) * (b - a) if frac >= 0.5 else a + frac * (b - a)
+        out[ambig] = interp >= thresh
     return out
 
 

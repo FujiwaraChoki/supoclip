@@ -828,7 +828,9 @@ def _col_percentile(arr: np.ndarray, q: float) -> np.ndarray:
     if lo == hi or frac == 0.0:
         return np.partition(arr, lo, axis=0)[lo].astype(np.float64)
     p = np.partition(arr, (lo, hi), axis=0)
-    return p[lo].astype(np.float64) * (1.0 - frac) + p[hi].astype(np.float64) * frac
+    a, b = p[lo].astype(np.float64), p[hi].astype(np.float64)
+    # Match NumPy's _lerp formula exactly.
+    return b - (1.0 - frac) * (b - a) if frac >= 0.5 else a + frac * (b - a)
 
 
 def _film_between(frames: Sequence[np.ndarray]) -> Optional[Tuple[float, float]]:
