@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { updateLock } from "../../../scripts/lock-templates.ts";
 import { hasErrors } from "../../../src/errors.ts";
-import { catalog, expandTemplate, loadLibrary, loadProjectLibrary } from "../../../src/template/index.ts";
+import { catalog, expandTemplate, loadLibrary } from "../../../src/template/index.ts";
 import { codes, source } from "./helpers.ts";
 
 const ROOT = join(import.meta.dirname, "../../..");
@@ -49,38 +48,6 @@ describe("loadLibrary", () => {
 
   it("reports a folder that does not exist", () => {
     assert.deepEqual(codes(loadLibrary("/nowhere/at/all").problems), ["missing-folder"]);
-    assert.deepEqual(codes(loadProjectLibrary("/nowhere/at/all", {}, ["stat@1"]).problems), ["missing-folder"]);
-  });
-
-  it("loads only needed templates eagerly and materializes the rest on demand", () => {
-    const dir = mkdtempSync(join(tmpdir(), "fleece-lib-test-"));
-    try {
-      mkdirSync(join(dir, "good"));
-      mkdirSync(join(dir, "unused"));
-      mkdirSync(join(dir, "other"));
-      writeFileSync(join(dir, "good/1.html"), source({}).replace('name="demo"', 'name="good"'));
-      writeFileSync(join(dir, "other/1.html"), source({}).replace('name="demo"', 'name="other"'));
-      writeFileSync(join(dir, "unused/1.html"), "<broken");
-
-      // Only "good@1" is needed: broken unused template is not parsed eagerly.
-      const lazy = loadProjectLibrary(dir, {}, ["good@1"]);
-      assert.deepEqual(lazy.problems, []);
-      assert.equal(lazy.library.get("good@1")?.id, "good@1");
-      // On-demand get() and all() still find remaining valid templates.
-      assert.equal(lazy.library.get("other@1")?.id, "other@1");
-      assert.deepEqual(lazy.library.all().map((t) => t.id), ["good@1", "other@1"]);
-
-      // A broken template that IS needed is still reported eagerly.
-      const broken = loadProjectLibrary(dir, {}, ["unused@1"]);
-      assert.ok(hasErrors(broken.problems));
-
-      // Project extras still cannot overwrite a built-in template even when not in `needed`.
-      const conflict = loadProjectLibrary(dir, { "other@1": source({ style: ".a { color: red }" }).replace('name="demo"', 'name="other"') }, ["good@1"]);
-      assert.deepEqual(codes(conflict.problems), ["template-exists"]);
-      assert.equal(conflict.library.get("other@1")?.css, "");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
   });
 });
 

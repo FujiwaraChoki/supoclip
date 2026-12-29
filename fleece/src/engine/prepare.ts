@@ -4,7 +4,7 @@ import { checkFacts } from "../director/index.ts";
 import { FleeceError, hasErrors, type Problem } from "../errors.ts";
 import { probeDetails, type MediaDetails } from "../media/probe.ts";
 import { fileProblem, isSoundFile, loadProject, resolveProject, validateProject, type ParsedVideo } from "../project/index.ts";
-import { loadLibrary, loadProjectLibrary, type Library } from "../template/index.ts";
+import { loadLibrary, type Library } from "../template/index.ts";
 import type { ProbeInfo, Project, ResolvedVideo } from "../types.ts";
 
 /** The path of video.html or project.json, or the project itself. */
@@ -16,7 +16,7 @@ export interface Prepared {
   video: ResolvedVideo;
   library: Library;
   probes: Record<string, ProbeInfo>;
-  /** Full probe details from this prepare() run, reusable by mixSoundtrack and renderVideo. */
+  /** Full probe details from this prepare() run, reusable by renderVideo, planningFrames, and drawFrames. */
   details: Record<string, MediaDetails>;
   problems: Problem[];
   /** Ids of scenes, b-roll and caption groups that are not in the video because they had errors. */
@@ -33,8 +33,6 @@ export interface PrepareContext {
   strict?: boolean;
   /** Looks at every scene in Chrome, too. Left out, only what can be known without drawing is checked. */
   browser?: () => Promise<Browser>;
-  /** Load and validate every template in templatesDir eagerly (needed by plan() for the template catalog). */
-  allTemplates?: boolean;
   /** Already-loaded library to reuse within the same engine operation (e.g., plan()'s uncropped pass). */
   library?: Library;
   /** Already-probed media details to reuse within the same engine operation. */
@@ -53,9 +51,7 @@ export async function prepare(input: Input, context: PrepareContext): Promise<Pr
   try {
     const { library, problems: templates } = context.library
       ? { library: context.library, problems: [] }
-      : context.allTemplates
-        ? loadLibrary(context.templatesDir, opened.templates)
-        : loadProjectLibrary(context.templatesDir, opened.templates, neededTemplates(opened));
+      : loadLibrary(context.templatesDir, opened.templates);
     const { project: readable, probes, details, problems: files } = await readMedia(opened, mediaRoots, context.details);
     const found = [...loading, ...place([...templates, ...files])];
     const leftOut = files.flatMap((p) => p.scene ?? []);
@@ -94,17 +90,6 @@ export async function prepare(input: Input, context: PrepareContext): Promise<Pr
     if (!(error instanceof FleeceError)) throw error;
     throw new FleeceError(unique([...loading, ...place(error.problems)]));
   }
-}
-
-function neededTemplates(project: Project): Set<string> {
-  const ids = new Set<string>();
-  for (const scene of project.scenes ?? []) {
-    if (typeof scene?.template === "string" && scene.template) ids.add(scene.template);
-  }
-  if (project.captions !== false) ids.add(project.captions?.template ?? "caption-pop@1");
-  if ((project.media ?? []).some((item) => typeof item?.credit === "string" && item.credit.trim())) ids.add("credit@1");
-  if (project.wave?.levels && /[1-9]/.test(project.wave.levels)) ids.add("wave@1");
-  return ids;
 }
 
 const toProbeInfo = ({ duration, width, height, fps, hasAudio, hasVideo, hdr, rotation, still }: MediaDetails): ProbeInfo =>
@@ -206,11 +191,11 @@ const PICTURE_LIMIT = { bytes: 20e6, pixels: 40e6 };
 
 /** Pictures in scenes are drawn by Chrome, which would load anything they are, however large. */
 async function checkPictures(video: ResolvedVideo, details: Record<string, MediaDetails>): Promise<Problem[]> {
-  const uniquePaths = [...new Set(video.layers.flatMap(({ expanded }) => Object.values(expanded.assets)))];
-  const reasons = new Map(await Promise.all(uniquePaths.map(async (path) => [path, await pictureProblem(path, details)] as const)));
+  const reasons = new Map<string, { code: string; message: string; fix: string } | undefined>();
   const problems: Problem[] = [];
   for (const { id, expanded } of video.layers) {
     for (const path of Object.values(expanded.assets)) {
+      if (!reasons.has(path)) reasons.set(path, await pictureProblem(path, details));
       const reason = reasons.get(path);
       if (reason) problems.push({ ...reason, severity: "error", where: `scenes.${id}.props`, scene: id, message: `${path}: ${reason.message}` });
     }

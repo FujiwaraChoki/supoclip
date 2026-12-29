@@ -18,49 +18,21 @@ const MAX_EXTRA = 50;
 
 /** `extra` holds template sources by id. Templates with errors are left out and reported. */
 export function loadLibrary(dir: string = packageFile("templates"), extra: Record<string, string> = {}): { library: Library; problems: Problem[] } {
-  return loadFromDir(dir, extra);
-}
-
-/**
- * Loads only the templates named in `needed` (plus any project-supplied `extra` templates) immediately;
- * remaining files in `dir` are parsed on demand if `.get()`, `.list()`, or `.all()` asks for them.
- */
-export function loadProjectLibrary(
-  dir: string = packageFile("templates"),
-  extra: Record<string, string> = {},
-  needed: Iterable<string> = [],
-): { library: Library; problems: Problem[] } {
-  return loadFromDir(dir, extra, new Set(needed));
-}
-
-function loadFromDir(
-  dir: string,
-  extra: Record<string, string>,
-  needed?: Set<string>,
-): { library: Library; problems: Problem[] } {
   const out = new Report();
   const problems: Problem[] = [];
   const templates = new Map<string, Template>();
-  const pending = new Map<string, { path: string; name: string; version: string }>();
 
-  const parseEntry = ({ path, name, version }: { path: string; name: string; version: string }, reportOut: Report, reportProblems: Problem[]): void => {
+  for (const { path, name, version } of templateFiles(dir, out)) {
     const where = `templates/${name}/${version}.html`;
     const parsed = parseTemplate(readFileSync(path, "utf8"), where);
-    reportProblems.push(...parsed.problems);
-    if (!parsed.template) return;
+    problems.push(...parsed.problems);
+    if (!parsed.template) continue;
     const { id } = parsed.template;
-    if (id !== `${name}@${version}`) reportOut.error("template-path", where, `The file says it is ${id}.`, `Move it to templates/${id.replace("@", "/")}.html, or correct name and version.`);
+    if (id !== `${name}@${version}`) out.error("template-path", where, `The file says it is ${id}.`, `Move it to templates/${id.replace("@", "/")}.html, or correct name and version.`);
     else templates.set(id, parsed.template);
-  };
-
-  const extras = Object.entries(extra);
-  const extraIds = new Set(extras.slice(0, MAX_EXTRA).map(([id]) => id));
-  for (const file of templateFiles(dir, out)) {
-    const expectedId = `${file.name}@${file.version}`;
-    if (!needed || needed.has(expectedId) || extraIds.has(expectedId)) parseEntry(file, out, problems);
-    else pending.set(expectedId, file);
   }
 
+  const extras = Object.entries(extra);
   if (extras.length > MAX_EXTRA) out.error("too-many-templates", "templates", `The project brings ${extras.length} templates.`, `Keep at most ${MAX_EXTRA}.`);
   for (const [id, source] of extras.slice(0, MAX_EXTRA)) {
     const where = `templates["${id.slice(0, 60)}"]`;
@@ -76,33 +48,7 @@ function loadFromDir(
     else if (builtIn && builtIn.sha256 !== parsed.template.sha256) out.error("template-exists", where, `${id} is a built-in template and cannot be replaced.`, "Give your version another name.");
     else templates.set(id, parsed.template);
   }
-
-  if (pending.size === 0) {
-    return { library: createLibrary([...templates.values()]), problems: [...problems, ...out.problems] };
-  }
-
-  let materialized: Library | undefined;
-  const materialize = (): Library => {
-    if (materialized) return materialized;
-    for (const file of pending.values()) parseEntry(file, new Report(), []);
-    pending.clear();
-    return (materialized = createLibrary([...templates.values()]));
-  };
-  const library: Library = {
-    get(id) {
-      if (materialized) return materialized.get(id);
-      const hit = templates.get(id);
-      if (hit) return hit;
-      const file = pending.get(id);
-      if (!file) return undefined;
-      pending.delete(id);
-      parseEntry(file, new Report(), []);
-      return templates.get(id);
-    },
-    list: (kind) => materialize().list(kind),
-    all: () => materialize().all(),
-  };
-  return { library, problems: [...problems, ...out.problems] };
+  return { library: createLibrary([...templates.values()]), problems: [...problems, ...out.problems] };
 }
 
 export function createLibrary(templates: Template[]): Library {

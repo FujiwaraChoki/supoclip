@@ -118,8 +118,8 @@ export async function createFleece(options: FleeceOptions = {}): Promise<Fleece>
       throw error;
     }));
   };
-  const ready = (input: Input, job: JobOptions, layout = true, allTemplates = false): Promise<Prepared> => {
-    const context: PrepareContext = { templatesDir, mediaRoots, maxDuration, strict: job.strict, signal: job.signal, ...(allTemplates ? { allTemplates: true } : {}) };
+  const ready = (input: Input, job: JobOptions, layout = true): Promise<Prepared> => {
+    const context: PrepareContext = { templatesDir, mediaRoots, maxDuration, strict: job.strict, signal: job.signal };
     return prepare(input, layout ? { ...context, browser } : context);
   };
   const draw = async (video: ResolvedVideo, signal?: AbortSignal, details?: Record<string, MediaDetails>) => ({
@@ -205,7 +205,7 @@ export async function createFleece(options: FleeceOptions = {}): Promise<Fleece>
     },
 
     async plan(input, model, { signal, ...wishes } = {}) {
-      const { project: given, probes, details, library } = await ready(input, { signal }, false, true);
+      const { project: given, probes, details, library } = await ready(input, { signal }, false);
       const project = wishes.extras?.pictures ? await withShots(given, signal) : given;
       const { video } = await prepare(uncropped(project, probes), { templatesDir, mediaRoots, maxDuration, library, details, signal });
       const crops = project.clips.some((clip) => clip.layout !== "fit");
