@@ -10,14 +10,15 @@ const EVENTS = ["run", "clip", "note", "step"] as const;
 
 /**
  * May this account learn from its clips, and the run it has going. One cache for the presets menu, the sidebar and
- * the pages, so they never disagree. Only one place listens for live updates: `useLiveLearning`.
+ * the pages, so they never disagree. Only one place listens for live updates: `useLiveLearning`. `unreachable`: there was
+ * no answer, which says nothing about whether the account may.
  */
-export function useLearning(): LearningAccess & { loading: boolean; refresh: () => Promise<unknown> } {
+export function useLearning(): LearningAccess & { loading: boolean; unreachable: boolean; refresh: () => Promise<unknown> } {
   const { data: session } = useSession();
-  const { data, isLoading, refetch } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: learningKeys.of(session?.user?.id), queryFn: fetchLearning, enabled: !!session?.user?.id, staleTime: 60_000, retry: 1,
   });
-  return { ...(data ?? NO_LEARNING), loading: isLoading, refresh: refetch };
+  return { ...(data ?? NO_LEARNING), loading: isLoading, unreachable: isError && !data, refresh: refetch };
 }
 
 /** Keeps the run in the cache live over SSE, and hands each event to `onEvent` in order. */
