@@ -204,12 +204,10 @@ def test_a_picture_the_crop_still_shows_gets_no_sticker():
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
 def test_a_sticker_layout_renders(tmp_path):
     graph = gl.build_gaming_layout(sticker_profile(), 6.0)["video_filter"]
-    script = tmp_path / "graph.txt"
-    script.write_text(graph)
     out = tmp_path / "out.mp4"
     run = subprocess.run(
         ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=s={SRC_W}x{SRC_H}:r=10:d=6",
-         "-/filter_complex", str(script), "-map", "[vout]", "-c:v", "libx264", "-preset", "ultrafast", str(out)],
+         "-filter_complex", graph, "-map", "[vout]", "-c:v", "libx264", "-preset", "ultrafast", str(out)],
         capture_output=True, text=True,
     )
     assert run.returncode == 0, run.stderr
@@ -1011,12 +1009,10 @@ def test_a_sticker_mask_is_fully_opaque_on_a_full_range_source(tmp_path):
     graph = gl.build_gaming_layout(sticker_profile(), 6.0)["video_filter"]
     mask = graph.split("[gm_sk]")[0].split(";")[-1]                     # the chain that draws the mask
     assert "out_range=tv" in mask
-    script = tmp_path / "graph.txt"
-    script.write_text(graph)
     out = tmp_path / "out.mp4"
     run = subprocess.run(
         ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=s={SRC_W}x{SRC_H}:r=10:d=6,format=yuvj420p",
-         "-/filter_complex", str(script), "-map", "[vout]", "-c:v", "libx264", "-preset", "ultrafast", str(out)],
+         "-filter_complex", graph, "-map", "[vout]", "-c:v", "libx264", "-preset", "ultrafast", str(out)],
         capture_output=True, text=True,
     )
     assert run.returncode == 0, run.stderr
