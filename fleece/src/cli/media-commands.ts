@@ -1,4 +1,4 @@
-import { open, readFile, rm, writeFile } from "node:fs/promises";
+import { open, readFile, rm, writeFile, type FileHandle } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { detectShots, detectShotsAndFaces, importWords } from "../analyze/index.ts";
 import { readFrames } from "../analyze/frames.ts";
@@ -27,14 +27,21 @@ export const analyze: Command = {
         !Number.isInteger(height) || height < 2 || height > 960)) {
       throw new FleeceError(usageProblem("Invalid text sampling options.", "Use --writing-step 1 to 900 with faces on and a video at least half as wide as it is tall."));
     }
-    const samples = `${base}.writing.bgr`;
+    const samples = step ? `${base}.writing.bgr` : undefined;
     const thumbnails = values.thumbnails ? `${base}.thumbnails.mjpeg` : undefined;
     if (thumbnails && (!values["no-faces"] || !(info.duration > 0 && info.duration <= 120) || !info.width || info.height > info.width * 2)) {
       throw new FleeceError(usageProblem("Invalid thumbnail options.", "Use --no-faces on a video up to two minutes long and at least half as wide as it is tall."));
     }
-    const { shots, faces } = values["no-faces"]
-      ? { shots: await (thumbnails ? shotsAndThumbnails(file!, thumbnails, signal) : detectShots(file!, { signal })), faces: undefined }
-      : step ? await analyzeWithWriting(file!, samples, step, height, signal) : await detectShotsAndFaces(file!, { signal });
+    const { shots, faces } = await withSamples(samples ?? thumbnails, async (output) => {
+      if (values["no-faces"]) {
+        const shots = output
+          ? await shotsIn(readFrames(file!, { ...SHOT_VIEW, signal, thumbnails: output }))
+          : await detectShots(file!, { signal });
+        return { shots, faces: undefined };
+      }
+      const writing = output ? { step, height, file: output } : undefined;
+      return detectShotsAndFaces(file!, { signal, writing });
+    });
     const files: Record<string, string> = { shots: `${base}.shots.json` };
     await writeFile(files.shots!, JSON.stringify(shots));
     let found = "";
@@ -48,27 +55,18 @@ export const analyze: Command = {
   },
 };
 
-async function analyzeWithWriting(path: string, samples: string, step: number, height: number, signal: AbortSignal) {
-  const file = await open(samples, "wx");
+async function withSamples<T>(path: string | undefined, analyze: (output?: FileHandle) => Promise<T>): Promise<T> {
+  if (!path) return analyze();
+  const file = await open(path, "wx");
   try {
-    return await detectShotsAndFaces(path, { signal, writing: { step, height, file } });
+    try {
+      return await analyze(file);
+    } finally {
+      await file.close();
+    }
   } catch (error) {
-    await rm(samples, { force: true });
+    await rm(path, { force: true });
     throw error;
-  } finally {
-    await file.close();
-  }
-}
-
-async function shotsAndThumbnails(path: string, output: string, signal: AbortSignal) {
-  const thumbnails = await open(output, "wx");
-  try {
-    return await shotsIn(readFrames(path, { ...SHOT_VIEW, signal, thumbnails }));
-  } catch (error) {
-    await rm(output, { force: true });
-    throw error;
-  } finally {
-    await thumbnails.close();
   }
 }
 
