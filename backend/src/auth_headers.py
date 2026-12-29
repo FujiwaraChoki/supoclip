@@ -192,11 +192,14 @@ async def _resolve_api_key_context(
     creator leaves the team, on every route."""
     if raw_key.startswith(DESKTOP_ACCESS_PREFIX):
         return await _resolve_desktop_context(request, db, raw_key)
+    return await _resolve_key_hash_context(request, db, hash_api_key(raw_key))
 
+
+async def _resolve_key_hash_context(request: Request, db: "AsyncSession", key_hash: str) -> AuthContext:
     from .repositories.api_key_repository import ApiKeyRepository
     from .repositories.team_repository import TeamRepository
 
-    key_context = await ApiKeyRepository.resolve_key_context(db, hash_api_key(raw_key))
+    key_context = await ApiKeyRepository.resolve_key_context(db, key_hash)
     if not key_context or not key_context.get("user_id"):
         raise HTTPException(status_code=401, detail="Invalid or revoked API key")
     if key_context.get("suspended"):
@@ -264,6 +267,19 @@ async def resolve_auth_context(
         team_role=team_role,
         via_api_key=False,
     )
+
+
+async def resolve_upload_context(request: Request, db: "AsyncSession", config: Config) -> AuthContext:
+    """``resolve_auth_context`` for the routes that take a file: an upload ticket works there too, and nowhere else."""
+    from . import upload_tickets
+
+    raw_key = extract_api_key(request)
+    if raw_key and raw_key.startswith(upload_tickets.PREFIX):
+        key_hash = await upload_tickets.key_hash_of(raw_key)
+        if not key_hash:
+            raise HTTPException(status_code=401, detail="This upload ticket has expired. Ask for a new one.")
+        return await _resolve_key_hash_context(request, db, key_hash)
+    return await resolve_auth_context(request, db, config)
 
 
 async def resolve_authenticated_user_id(

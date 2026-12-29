@@ -8,6 +8,9 @@ hosted instance at ``https://api.supoclip.com``; set ``SUPOCLIP_API_URL`` to
 use a self-hosted backend. Authenticate by creating an API key in your SupoClip
 account and exposing it as ``SUPOCLIP_API_KEY``.
 
+The tools here find, make and fetch clips. Editing, the studio, posting, presets, learning and account links are in
+``clips``, ``studio``, ``social``, ``library``, ``learning`` and ``website``; ``core`` holds what they share.
+
 Typical workflow:
     1. ``supoclip_create_clip_task`` with a YouTube URL  -> returns a task_id
        (``workflow`` picks highlights, a series, topic clips, a recap or a trailer)
@@ -18,37 +21,26 @@ Typical workflow:
 from __future__ import annotations
 
 import asyncio
-import functools
-import json
-import os
 import re
 import time
 import unicodedata
-from dataclasses import replace
-from typing import Annotated, Any, Awaitable, Callable, Literal, Optional
+from typing import Annotated, Any, Literal, Optional
 
-from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.auth.middleware.auth_context import get_access_token
+from mcp.server.fastmcp import Context, FastMCP
 from pydantic import Field
 
+from . import core
 from .auth import AuthHelp, SupoClipApiKeyVerifier
-from .client import AuthNotConfiguredError, SupoClipClient, SupoClipError
-from .config import load_settings
+from .client import SupoClipError
+from .core import SETTINGS, destructive_tool, mcp, read_tool, write_tool
 from .http_app import build_http_app
 from .oauth import build_oauth_routes
 
-SETTINGS = load_settings()
-CLIENT = SupoClipClient(SETTINGS)
-
-
-def _build_mcp() -> FastMCP:
-    # Authentication is applied by the HTTP app (see http_app.py), identically
-    # on every transport, rather than by FastMCP's own per-transport apps.
-    return FastMCP(
-        "supoclip_mcp",
-        host=SETTINGS.mcp_host,
-        port=SETTINGS.mcp_port,
-    )
+_build_mcp = core.build_mcp
+_client = core.client
+_json = core.to_json
+_safe_filename = core.safe_filename
 
 
 def _public_url() -> str:
@@ -82,8 +74,6 @@ def build_app(server: Optional[FastMCP] = None):
     )
 
 
-mcp = _build_mcp()
-
 ExportPreset = Literal["tiktok", "reels", "shorts"]
 TERMINAL_STATES = {"completed", "error", "cancelled"}
 VALID_OUTPUT_FORMATS = {"vertical", "vertical_fit", "vertical_pan", "vertical_split", "original"}
@@ -116,63 +106,6 @@ _EXTRA_NEWLINES = re.compile(r"\n{3,}")
 _ONE_CHARACTER_WORD = re.compile(
     "^[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af\U00020000-\U0003134f]$"
 )
-
-
-# --------------------------------------------------------------------------- #
-# Helpers
-# --------------------------------------------------------------------------- #
-def _json(data: object) -> str:
-    return json.dumps(data, indent=2, default=str, ensure_ascii=False)
-
-
-def _client() -> SupoClipClient:
-    access_token = get_access_token()
-    if access_token and access_token.token:
-        return SupoClipClient(
-            replace(
-                SETTINGS,
-                api_key=access_token.token,
-                user_id=None,
-                auth_secret=None,
-            )
-        )
-    return CLIENT
-
-
-def _tool_errors(func: Callable[..., Awaitable[str]]) -> Callable[..., Awaitable[str]]:
-    """Wrap a tool so backend/auth errors come back as readable text, not stack traces."""
-
-    @functools.wraps(func)
-    async def wrapper(*args, **kwargs) -> str:
-        try:
-            return await func(*args, **kwargs)
-        except (AuthNotConfiguredError, SupoClipError) as exc:
-            return f"Error: {exc}"
-        except Exception as exc:  # pragma: no cover - defensive
-            return f"Error: unexpected {type(exc).__name__}: {exc}"
-
-    return wrapper
-
-
-def _tool(title: str, *, read_only: bool, idempotent: bool, destructive: bool = False):
-    """Register under the function name and keep error handling consistent for all tools."""
-    register = mcp.tool(annotations={
-        "title": title,
-        "readOnlyHint": read_only,
-        "destructiveHint": destructive,
-        "idempotentHint": idempotent,
-        "openWorldHint": True,
-    })
-
-    def decorate(func):
-        return register(_tool_errors(func))
-
-    return decorate
-
-
-read_tool = functools.partial(_tool, read_only=True, idempotent=True)
-write_tool = functools.partial(_tool, read_only=False, idempotent=False)
-destructive_tool = functools.partial(_tool, read_only=False, idempotent=True, destructive=True)
 
 
 def _normalize_text(value: str, *, keep_newlines: bool) -> str:
@@ -233,6 +166,23 @@ def _workflow_fields(workflow: str, topic: str, part_count: int, instructions: s
     return fields
 
 
+async def _own_edits(client: Any, preset_id: str) -> str:
+    """What "auto" means for this account: "bold" when its clips are made with SupoClip's own engine and the preset
+    doesn't say how hard to edit, else "". The website starts these accounts the same way."""
+    try:
+        info = await client.request("GET", "/tasks/edit-styles")
+        if not (isinstance(info, dict) and info.get("enabled") is True and info.get("graphics_available") is True):
+            return ""
+        if preset_id:
+            presets = (await client.request("GET", "/presets")).get("presets") or []
+            preset = next((preset for preset in presets if preset.get("id") == preset_id), None)
+            if preset is None or "edit_style" in (preset.get("settings") or {}):
+                return ""
+    except SupoClipError:
+        return ""
+    return "bold"
+
+
 def _edit_style_field(intensity: str, edit_style: Optional[dict]) -> dict:
     """The ``edit_style`` request field, or nothing.
 
@@ -256,9 +206,9 @@ def _edit_style_field(intensity: str, edit_style: Optional[dict]) -> dict:
             raise SupoClipError(f"edit_style.{key} must be true or false.")
         style[key] = value
     shortcut = (intensity or "").strip().lower()
-    if shortcut and shortcut != "off":
+    if shortcut and shortcut not in ("off", "auto"):
         if shortcut not in INTENSITIES:
-            raise SupoClipError("intensity must be off, subtle, bold or max.")
+            raise SupoClipError("intensity must be auto, off, subtle, bold or max.")
         style["intensity"] = shortcut
     if style["intensity"] == "off":
         return {}
@@ -277,15 +227,6 @@ async def _edit_styles_enabled(client: Any) -> bool:
     except SupoClipError:
         return False
     return isinstance(info, dict) and info.get("enabled") is True
-
-
-def _safe_filename(name: str, default: str) -> str:
-    """Reduce an arbitrary string to a safe ``.mp4`` basename (no path traversal)."""
-    base = os.path.basename((name or "").strip()) or default
-    base = re.sub(r"[^A-Za-z0-9._-]", "_", base)
-    if not base.lower().endswith(".mp4"):
-        base = f"{base}.mp4"
-    return base
 
 
 # --------------------------------------------------------------------------- #
@@ -434,7 +375,7 @@ async def supoclip_create_clip_task(
     topic: str = "",
     part_count: int = 0,
     instructions: str = "",
-    intensity: str = "off",
+    intensity: str = "auto",
     edit_style: Optional[dict] = None,
     start_seconds: Optional[float] = None,
     end_seconds: Optional[float] = None,
@@ -442,6 +383,12 @@ async def supoclip_create_clip_task(
     keep_clipping: bool = False,
     preset_id: str = "",
     use_logo: bool = True,
+    logo: Optional[dict] = None,
+    filtered_words: Optional[list[str]] = None,
+    pause_threshold_ms: int = 0,
+    whole_video: bool = False,
+    workflow_settings: Optional[dict] = None,
+    free_preview: bool = False,
 ) -> str:
     """Create a SupoClip task that downloads a video and generates viral short clips.
 
@@ -464,7 +411,9 @@ async def supoclip_create_clip_task(
     guidance for any workflow (max 500 characters), e.g. "skip the sponsor read"
     or "focus on the hiring story".
 
-    Dynamic edits: ``intensity`` ("off", "subtle", "bold", "max") edits like
+    Dynamic edits: leave ``intensity`` at "auto" unless the person says how hard to
+    edit: accounts with SupoClip's own engine get their full edits, others none,
+    and a preset's own choice is kept. "off", "subtle", "bold" and "max" edit like
     short-form editors do (subtle ≈ podcast clips, bold ≈ Hormozi, max ≈ MrBeast):
     hard reframes that hold, short pushes, hits on cuts and graphics, a steady
     music bed and the odd flash at a cut; ``edit_style`` fine-tunes them with the
@@ -480,7 +429,9 @@ async def supoclip_create_clip_task(
     limit and at least 60 s, only the part is downloaded and processed, and only
     its minutes are charged. A whole video longer than that limit fails with 422
     VIDEO_TOO_LONG (``detail.duration_seconds``, ``max_duration_seconds``,
-    ``range_allowed``); clip a part of it instead. Clip timestamps stay on the full video's timeline.
+    ``range_allowed``); clip a part of it, or pass ``whole_video`` (Creator plan) to
+    clip all of it in parts of about an hour, one task each. ``supoclip_check_source``
+    tells the length and the options before anything is charged. Clip timestamps stay on the full video's timeline.
     An invalid part fails with 422 INVALID_SOURCE_RANGE.
 
     Live streams (Creator plan): a link to a stream that is live right now (a
@@ -505,7 +456,8 @@ async def supoclip_create_clip_task(
     and its minutes are refunded.
 
     Args:
-        url: YouTube or direct video URL to clip.
+        url: YouTube, Twitch, Kick or direct video URL, or the ``upload://`` path of a
+            file sent with ``supoclip_upload_file``.
         title: Optional task title.
         processing_mode: 'fast' | 'balanced' | 'quality'.
         output_format: 'vertical' | 'vertical_fit' (full frame on 9:16) | 'vertical_pan' | 'vertical_split' | 'original'.
@@ -525,9 +477,9 @@ async def supoclip_create_clip_task(
         topic: The subject to find (workflow='topic' only), max 120 characters.
         part_count: Series parts, 0 = auto or 2-10 (workflow='series' only).
         instructions: Optional editorial guidance for any workflow, max 500 characters.
-        intensity: Dynamic edits: 'off' (default) | 'subtle' | 'bold' | 'max'.
+        intensity: Dynamic edits: 'auto' (default) | 'off' | 'subtle' | 'bold' | 'max'.
         edit_style: Optional dynamic-edits settings, e.g. {"music": false, "censor": "bleep"};
-            "intensity" may be set here too (the intensity argument wins when not "off").
+            "intensity" may be set here too (subtle, bold or max as the argument wins).
         start_seconds: Optional start of the part to clip, in seconds into the video
             (default 0 when only end_seconds is given).
         end_seconds: Optional end of the part to clip, in seconds into the video
@@ -537,6 +489,15 @@ async def supoclip_create_clip_task(
         keep_clipping: Live streams only: keep clipping every 30 minutes until the stream ends.
         preset_id: Optional id of a saved preset, from supoclip_list_presets.
         use_logo: Set to false to make this task without the preset's logo.
+        logo: Optional logo of its own for this task: {"id": from supoclip_upload_file, "x", "y",
+            "size", "opacity"}, all 0-1 (x 1 = right edge, y 0 = top; size of the frame's short side).
+        filtered_words: Words to cut out of the clips, e.g. ["basically"].
+        pause_threshold_ms: Shorten silences longer than this (250-3000; 0 = default).
+        whole_video: Clip a video over the plan's per-video limit whole, in parts (Creator plan).
+        workflow_settings: Advanced settings of the workflow; ``settings`` in
+            supoclip_list_workflows says which exist.
+        free_preview: Accounts without a plan: make the best clip for free and list the rest as
+            locked moments. ``supoclip_unlock_task`` makes the rest once there is a plan.
 
     Returns:
         str: JSON ``{"task_id": str, "job_id": str, "message": str}`` on success.
@@ -566,6 +527,10 @@ async def supoclip_create_clip_task(
         source[name] = value
     if start_seconds is not None and end_seconds is not None and end_seconds <= start_seconds:
         raise SupoClipError("end_seconds must be after start_seconds")
+    if whole_video:
+        if start_seconds is not None or end_seconds is not None or live_minutes or keep_clipping:
+            raise SupoClipError("whole_video can't be combined with start/end seconds or live options")
+        source["parts"] = "all"
     if live_minutes or keep_clipping:
         if start_seconds is not None or end_seconds is not None:
             raise SupoClipError("Use live_minutes/keep_clipping for a live stream, or start/end seconds, not both")
@@ -597,16 +562,37 @@ async def supoclip_create_clip_task(
 
     body["cut_long_pauses"] = bool(cut_long_pauses)
     body["remove_filler_words"] = bool(remove_filler_words)
+    if filtered_words:
+        body["filtered_words"] = [str(word).strip() for word in filtered_words if str(word).strip()][:200]
+    if pause_threshold_ms:
+        if not 250 <= pause_threshold_ms <= 3000:
+            raise SupoClipError("pause_threshold_ms must be 250-3000")
+        body["pause_threshold_ms"] = int(pause_threshold_ms)
+    if workflow_settings:
+        workflow_fields["workflow_options"] = {**workflow_fields.get("workflow_options", {}), "advanced": workflow_settings}
+    asked_off = "off" in ((intensity or "").strip().lower(), str((edit_style or {}).get("intensity")))
+    client = _client()
+    if not edit_fields and not asked_off and (own := await _own_edits(client, preset_id.strip())):
+        edit_fields = _edit_style_field(own, edit_style)
     if cleaned_preset := preset_id.strip():
         # A default is not a choice: sent along, it would overrule what the preset says.
         body = {key: value for key, value in body.items() if CREATE_DEFAULTS.get(key) != value}
         body["preset_id"] = cleaned_preset[:36]
         if not use_logo:
             body["logo"] = None
+        if asked_off and not edit_fields:
+            edit_fields = {"edit_style": {"intensity": "off"}}
+    if logo is not None:
+        body["logo"] = logo
+    if free_preview:
+        body["preview"] = True
     body.update(workflow_fields)
     body.update(edit_fields)
 
-    data = await _client().request("POST", "/tasks/", json_body=body)
+    # The server looks the video up before it answers.
+    data = await client.request("POST", "/tasks/", json_body=body, timeout=core.SLOW_SECONDS)
+    if edit_fields and isinstance(data, dict):
+        data = {**data, "edits": edit_fields["edit_style"]["intensity"]}
     return _json(data)
 
 
@@ -648,8 +634,7 @@ async def supoclip_list_presets() -> str:
     """List the clip presets saved in this account's workspace, one per show for many users.
 
     Pass a preset's ``id`` as ``preset_id`` to ``supoclip_create_clip_task``.
-    Presets and their logos are made on the SupoClip website. Requires
-    authentication.
+    ``supoclip_save_preset`` makes or changes one. Requires authentication.
 
     Returns:
         str: JSON ``{"presets": [{"id", "name", "settings": {...}, "logo":
@@ -666,7 +651,7 @@ async def supoclip_list_edit_styles() -> str:
 
     Call this before passing ``intensity``, ``edit_style`` or an animated
     caption template to ``supoclip_create_clip_task``. When ``enabled`` is
-    false, use intensity "off" and a classic caption template. Requires
+    false, leave intensity at "auto" and use a classic caption template. Requires
     authentication.
 
     Returns:
@@ -878,9 +863,10 @@ async def supoclip_download_clip(
         Field(default=None, description="Optional output filename; '.mp4' is enforced.", max_length=200),
     ] = None,
 ) -> str:
-    """Download a generated clip's MP4 to the local download directory.
+    """Get a generated clip's MP4.
 
-    The file is saved under ``SUPOCLIP_DOWNLOAD_DIR`` (default
+    On the hosted server this returns a download link for the person. Run
+    locally, it saves the file under ``SUPOCLIP_DOWNLOAD_DIR`` (default
     ``./supoclip-downloads``). Requires authentication and task ownership.
 
     Args:
@@ -889,14 +875,13 @@ async def supoclip_download_clip(
         filename: Optional output filename.
 
     Returns:
-        str: JSON ``{"path": str, "filename": str, "bytes": int}`` — the absolute
-        local path of the saved MP4.
+        str: JSON ``{"download_url", "filename"}`` on the hosted server, else
+        ``{"path": str, "filename": str, "bytes": int}`` with the absolute local path.
     """
     out_name = _safe_filename(filename or "", default=f"clip_{clip_id}.mp4")
-    result = await _client().download(
-        f"/tasks/{task_id}/clips/{clip_id}/file", SETTINGS.download_dir, out_name
-    )
-    return _json(result)
+    return _json(await core.fetch_file(
+        f"/tasks/{core.ident(task_id, 'task_id')}/clips/{core.ident(clip_id, 'clip_id')}/file", out_name
+    ))
 
 
 @read_tool("Export Clip (Platform Preset)")
@@ -912,10 +897,13 @@ async def supoclip_export_clip(
         Field(default=None, description="Optional output filename; '.mp4' is enforced.", max_length=200),
     ] = None,
 ) -> str:
-    """Export a clip re-encoded for a social platform and save the MP4 locally.
+    """Export a clip re-encoded for a social platform.
 
     Presets (tiktok/reels/shorts) produce 1080x1920 H.264 with platform-tuned
-    bitrates. Saved under ``SUPOCLIP_DOWNLOAD_DIR``. Requires authentication.
+    bitrates. Like ``supoclip_download_clip``, this returns a download link on the
+    hosted server and saves the file when run locally. If it answers
+    ``status: "running"``, call it again with the same arguments: the same export
+    goes on. Posting with ``supoclip_publish_clip`` needs no export. Requires authentication.
 
     Args:
         task_id: The owning task id.
@@ -924,16 +912,16 @@ async def supoclip_export_clip(
         filename: Optional output filename.
 
     Returns:
-        str: JSON ``{"path": str, "filename": str, "bytes": int}``.
+        str: JSON ``{"download_url", "filename"}`` or ``{"path", "filename", "bytes"}``.
     """
     out_name = _safe_filename(filename or "", default=f"clip_{clip_id}_{preset}.mp4")
-    result = await _client().download(
-        f"/tasks/{task_id}/clips/{clip_id}/export",
-        SETTINGS.download_dir,
-        out_name,
-        params={"preset": preset},
-    )
-    return _json(result)
+    base = f"/tasks/{core.ident(task_id, 'task_id')}/clips/{core.ident(clip_id, 'clip_id')}/exports"
+    export = await _client().request("POST", base, json_body={"preset": preset})
+    if export.get("status") not in {"succeeded", "failed"}:
+        export = await core.poll(f"{base}/{export['id']}", {"succeeded", "failed"}, 60)
+    if export.get("status") == "succeeded":
+        return _json(await core.fetch_file(f"{base}/{export['id']}/file", out_name))
+    return _json(export)
 
 
 # --------------------------------------------------------------------------- #
@@ -987,6 +975,10 @@ async def supoclip_delete_task(
     """
     data = await _client().request("DELETE", f"/tasks/{task_id}")
     return _json(data)
+
+
+# The rest of the website: these modules register their tools on the same server.
+from . import clips, learning, library, social, studio, website  # noqa: E402,F401
 
 
 def main() -> None:

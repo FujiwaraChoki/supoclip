@@ -65,8 +65,8 @@ parts, retries and re-renders carry it with no other plumbing. It is left out of
 
 ## API
 
-All under `/style-learning`, proxied at `/api/style-learning`. Session auth only: API keys, desktop tokens and learn
-keys get 401. 404 `NOT_AVAILABLE` for accounts without the feature, 404 for anybody else's run. Errors are
+All under `/style-learning`, proxied at `/api/style-learning`. Sessions and the person's own API key (`sk_`, which
+the MCP server uses) work; desktop tokens and learn keys get 401. 404 `NOT_AVAILABLE` for accounts without the feature, 404 for anybody else's run. Errors are
 `{detail: {code, message}}`.
 
 | Call | Answer |
@@ -79,6 +79,7 @@ keys get 401. 404 `NOT_AVAILABLE` for accounts without the feature, 404 for anyb
 | `POST /runs/{id}/clips` | multipart `file` → 201 `{clip}`; 409 `DUPLICATE_CLIP`, `RUN_FULL`; 413 `CLIP_TOO_LARGE`; 422 `NOT_A_VIDEO`, `CLIP_LENGTH`; 503 `STORAGE_UNAVAILABLE` |
 | `DELETE /runs/{id}/clips/{clip}` | 204, only while adding |
 | `GET /runs/{id}/clips/{clip}/poster` · `/video` | JPEG · the clip, for a `<video>` (ranges) |
+| `POST /runs/{id}/notes {notes}` | `{ok}`; what the person would like to be different, as `POST /learn/notes` below |
 | `POST /runs/{id}/start` | 202 `{run}`, also for a second click; 422 `NOT_ENOUGH_CLIPS`; 429 `DAILY_LIMIT`; 503 `LEARNER_UNAVAILABLE` when it can't be queued: the run is as it was |
 | `GET /runs/{id}/events?after=` | SSE, see below |
 | `POST /runs/{id}/watching {watcher, gone?}` | 204; somebody sees this run now, see below. `watcher` is a random id per tab or device, 8 to 64 of `A-Za-z0-9-`; `gone: true` takes it back. 422 `INVALID_WATCHER` |

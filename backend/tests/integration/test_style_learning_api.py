@@ -223,9 +223,17 @@ async def test_keys_open_one_door_each(app, client, learning, films, db_session)
                              {"id": str(uuid4()), "user": ME, "hash": hashlib.sha256(api_key.encode()).hexdigest()})
     await db_session.commit()
     assert (await client.get("/tasks/", headers={"Authorization": f"Bearer {api_key}"})).status_code == 200
-    for bearer in (api_key, "sda_" + "a" * 40, "slk_" + "a" * 43):
+    for bearer in ("sda_" + "a" * 40, "slk_" + "a" * 43):
         for path in ("/style-learning", "/learn"):
             assert (await client.get(path, headers={"Authorization": f"Bearer {bearer}"})).status_code == 401
+    # The person's own API key is the person, but no learn key.
+    own = {"Authorization": f"Bearer {api_key}"}
+    assert (await client.get("/learn", headers=own)).status_code == 401
+    assert (await client.get("/style-learning", headers=own)).json()["run"]["id"] == run["id"]
+    notes = f"/style-learning/runs/{run['id']}/notes"
+    assert (await client.post(notes, headers=own, json={"notes": "Bigger captions"})).json() == {"ok": True}
+    assert (await client.get("/style-learning", headers=signed())).json()["run"]["agent_notes"] == "Bigger captions"
+    assert code(await client.post(notes, headers=own, json={"notes": " "})) == (422, "INVALID_NOTES")
     # A session is not a learn key either.
     assert (await client.get("/learn", headers=signed())).status_code == 401
 

@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ...auth_headers import get_authenticated_user_id
+from ...auth_headers import resolve_authenticated_user_id
 from ...config import get_config
 from ...database import get_db
 from ...feature_flags import client_platform
@@ -32,7 +32,7 @@ class FeedbackRequest(BaseModel):
 
 @router.post("/feedback")
 async def submit_feedback(body: FeedbackRequest, request: Request, db: AsyncSession = Depends(get_db)):
-    user_id = get_authenticated_user_id(request, get_config())
+    user_id = await resolve_authenticated_user_id(request, db, get_config())
     if body.category not in CATEGORIES:
         # Keep the existing 422 + string detail contract for signed mobile clients.
         raise HTTPException(status_code=422, detail=f"Invalid category. Must be one of: {', '.join(CATEGORIES)}")

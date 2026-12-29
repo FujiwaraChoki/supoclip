@@ -36,6 +36,10 @@ USER_AGENT = f"supoclip-mcp/{__version__}"
 class SupoClipError(Exception):
     """A friendly, already-formatted error suitable for returning to the model."""
 
+    # Set when the API answered: its HTTP status and the machine-readable code of a structured error.
+    status: Optional[int] = None
+    code: Optional[str] = None
+
 
 class AuthNotConfiguredError(SupoClipError):
     """Raised when an authenticated operation is attempted without credentials."""
@@ -87,8 +91,10 @@ class SupoClipClient:
         params: Optional[Dict[str, Any]] = None,
         json_body: Optional[Dict[str, Any]] = None,
         authenticated: bool = True,
+        timeout: Optional[float] = None,
     ) -> Any:
-        """Make a JSON request and return the decoded body."""
+        """Make a JSON request and return the decoded body. ``timeout`` raises the configured one for slow routes."""
+        timeout = max(timeout or 0, self.settings.timeout)
         if authenticated:
             self._require_auth()
 
@@ -98,17 +104,67 @@ class SupoClipClient:
 
         url = f"{self.settings.api_url}{path}"
         try:
-            async with httpx.AsyncClient(timeout=self.settings.timeout) as client:
+            async with httpx.AsyncClient(timeout=timeout) as client:
                 response = await client.request(
                     method, url, params=params, json=json_body, headers=headers
                 )
         except httpx.TimeoutException as exc:
             raise SupoClipError(
-                f"Request to {path} timed out after {self.settings.timeout:g}s."
+                f"Request to {path} timed out after {timeout:g}s."
             ) from exc
         except httpx.HTTPError as exc:
             raise SupoClipError(f"Could not reach SupoClip at {url}: {exc}") from exc
 
+        return self._parse(response, path)
+
+    async def link(self, path: str) -> Optional[str]:
+        """The signed storage address a file route redirects to, or None when the API sends the file itself."""
+        self._require_auth()
+        try:
+            async with httpx.AsyncClient(timeout=self.settings.timeout) as client:
+                async with client.stream(
+                    "GET", f"{self.settings.api_url}{path}", headers={**self._auth_headers(), "User-Agent": USER_AGENT}
+                ) as response:
+                    if response.is_redirect:
+                        location = response.headers.get("location") or ""
+                        return location if urlsplit(location).scheme == "https" else None
+                    if response.status_code >= 400:
+                        await response.aread()
+                        self._parse(response, path)
+                    return None
+        except httpx.HTTPError as exc:
+            raise SupoClipError(f"Could not get a link for {path} ({type(exc).__name__}).") from exc
+
+    async def read_file(self, path: str, max_bytes: int) -> bytes:
+        """A small file, such as a picture, following a redirect to storage without the credentials."""
+        self._require_auth()
+        headers = {**self._auth_headers(), "User-Agent": USER_AGENT}
+        address = await self.link(path)
+        try:
+            async with httpx.AsyncClient(timeout=self.settings.timeout) as client:
+                response = await client.get(address or f"{self.settings.api_url}{path}", headers={} if address else headers)
+        except httpx.HTTPError as exc:
+            raise SupoClipError(f"Could not read {path} ({type(exc).__name__}).") from exc
+        if response.status_code != 200:
+            raise SupoClipError(f"Could not read {path} ({response.status_code}).")
+        if len(response.content) > max_bytes:
+            raise SupoClipError(f"{path} is too large to show.")
+        return response.content
+
+    async def upload(self, path: str, field: str, file: Path) -> Any:
+        """Send a file from this computer as multipart form data."""
+        self._require_auth()
+        headers = {**self._auth_headers(), "Accept": "application/json", "User-Agent": USER_AGENT}
+        try:
+            with file.open("rb") as handle:
+                async with httpx.AsyncClient(timeout=httpx.Timeout(self.settings.timeout, write=None, read=600)) as client:
+                    response = await client.post(
+                        f"{self.settings.api_url}{path}", headers=headers, files={field: (file.name, handle)}
+                    )
+        except OSError as exc:
+            raise SupoClipError(f"Could not read {file.name}: {exc.strerror}") from exc
+        except httpx.HTTPError as exc:
+            raise SupoClipError(f"Uploading {file.name} failed ({type(exc).__name__}).") from exc
         return self._parse(response, path)
 
     async def download(
@@ -182,15 +238,26 @@ class SupoClipClient:
     # -- helpers ------------------------------------------------------------
     def _parse(self, response: httpx.Response, path: str) -> Any:
         if response.status_code >= 400:
-            raise SupoClipError(
+            error = SupoClipError(
                 _error_message(response.status_code, response.text, path, self.settings.app_url)
             )
+            error.status, error.code = response.status_code, _error_code(response.text)
+            raise error
         if not response.content:
             return {}
         try:
             return response.json()
         except ValueError:
             return {"raw": response.text}
+
+
+def _error_code(body: str) -> Optional[str]:
+    try:
+        detail = json.loads(body).get("detail")
+    except (ValueError, AttributeError):
+        return None
+    code = detail.get("code") if isinstance(detail, dict) else None
+    return code if isinstance(code, str) else None
 
 
 def _plan_message(detail: dict, app_url: str) -> str:
@@ -249,5 +316,8 @@ def _error_message(status: int, body: str, path: str, app_url: str = DEFAULT_APP
     if status == 404:
         return f"Not found (404) for {path}: {detail}"
     if status == 429:
-        return "Rate limited (429). Wait a moment and try again."
+        # A daily limit says so itself; waiting a moment won't help there.
+        said = detail.strip() if isinstance(detail, str) else ""
+        plain = said and len(said) <= 300 and not said.startswith("<")
+        return f"Rate limited (429). {said if plain else 'Wait a moment and try again.'}"
     return f"SupoClip API error ({status}) for {path}: {detail}"

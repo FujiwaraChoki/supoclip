@@ -25,7 +25,7 @@ curl https://api.supoclip.com/tasks/ \
   -H "x-api-key: sk_..."
 ```
 
-API keys authenticate `/tasks/*`, `/fonts` and `/upload`. Revoking a key in the app takes effect immediately. For AI agents (Claude, Cursor and other MCP clients), use the [SupoClip MCP server](../mcp/README.md), which wraps this API. The hosted server is at `https://mcp.supoclip.com/mcp` with the same key as a header:
+API keys authenticate the routes for videos, clips, presets, posts, fonts, uploads, saved defaults and feedback. Routes that manage the account itself (API keys, connecting social accounts) need a signed-in session. Revoking a key in the app takes effect immediately. For AI agents (Claude, Cursor and other MCP clients), use the [SupoClip MCP server](../mcp/README.md), which wraps this API. The hosted server is at `https://mcp.supoclip.com/mcp` with the same key as a header:
 
 ```bash
 claude mcp add --transport http supoclip https://mcp.supoclip.com/mcp --header "Authorization: Bearer sk_..."
@@ -586,6 +586,17 @@ Source file:
   - Whether B-roll integration is configured
 - `POST /upload`
   - Upload a source video
+- `POST /upload/tickets`
+  - For an agent that runs a command on somebody's computer: returns 201 `{"ticket": "sut_...", "expires_in": 3600}`. The ticket goes in `Authorization: Bearer` and works on `POST /upload`, `POST /fonts/upload` and `POST /logos` only, so the API key itself never shows up in a shell. Only an API key can ask for one (403 otherwise), and it stops working when that key is revoked
+
+### Saved defaults
+
+Source files: `backend/src/api/routes/preferences.py`, `backend/src/create_defaults.py`
+
+- `GET /account/defaults`
+  - What new projects start from on the website, under the names `POST /tasks/` uses, plus the email settings `notify_on_completion` and `notify_on_publish`
+- `PATCH /account/defaults`
+  - Change any of them; what is left out stays
 
 ### Presets and logos
 
@@ -699,7 +710,7 @@ Source file:
 Routes:
 
 - `POST /feedback`
-  - Submit a feedback item, optionally routing it to configured webhook destinations
+  - Submit a feedback item, optionally routing it to configured webhook destinations. Sessions and API keys both work
 
 ## Social Publishing Routes
 

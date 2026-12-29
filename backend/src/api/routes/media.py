@@ -13,6 +13,7 @@ import uuid
 import aiofiles
 from starlette.background import BackgroundTask
 
+from ... import upload_tickets
 from ...config import get_config
 from ..http_cache import json_response_with_etag
 from ...media_storage import MediaStorage, STORAGE_ERRORS, media_work
@@ -37,7 +38,14 @@ from ...repositories.upload_repository import (
 )
 from ...utils.async_helpers import run_in_thread
 from ...database import get_db
-from ...auth_headers import AuthContext, resolve_auth_context, resolve_authenticated_user_id
+from ...auth_headers import (
+    API_KEY_PREFIX,
+    AuthContext,
+    extract_api_key,
+    resolve_auth_context,
+    resolve_authenticated_user_id,
+    resolve_upload_context,
+)
 from ...services.billing_service import BillingService, grants_paid_access
 from starlette.formparsers import MultiPartException, MultiPartParser
 
@@ -226,7 +234,7 @@ async def upload_font(
     try:
         # Fonts stay with the person who uploaded them. The workspace only
         # decides which plan pays for the feature.
-        auth_ctx = await _get_auth_context(request, db)
+        auth_ctx = await resolve_upload_context(request, db, get_config())
         user_id = auth_ctx.user_id
         billing_service = BillingService(db)
         summary = await billing_service.get_usage_summary(
@@ -437,8 +445,8 @@ async def upload_video(request: Request, db: AsyncSession = Depends(get_db)):
     keep_published = False
     form_data = None
     try:
-        user_id = await _get_authenticated_user_id(request, db)
         config = get_config()
+        user_id = (await resolve_upload_context(request, db, config)).user_id
         max_bytes = config.max_video_upload_bytes
         idempotency_key = _idempotency_key(request)
         form_data = await _read_limited_upload_form(request, max_bytes)
@@ -489,6 +497,19 @@ async def upload_video(request: Request, db: AsyncSession = Depends(get_db)):
             await form_data.close()
         if published is not None and not keep_published:
             published.unlink(missing_ok=True)
+
+
+@router.post("/upload/tickets", status_code=201)
+async def create_upload_ticket(request: Request, db: AsyncSession = Depends(get_db)):
+    """Trade an API key for a one-hour ticket that can only send files (``upload_tickets.py``).
+
+    It works as the bearer token of ``POST /upload``, ``POST /logos`` and ``POST /fonts/upload``.
+    """
+    await _get_auth_context(request, db)
+    api_key = extract_api_key(request)
+    if not api_key or not api_key.startswith(API_KEY_PREFIX):
+        raise HTTPException(status_code=403, detail="Upload tickets are made with an API key.")
+    return {"ticket": await upload_tickets.issue(api_key), "expires_in": upload_tickets.TTL_SECONDS}
 
 
 async def _plan_upload_bytes(db: AsyncSession, auth_ctx: AuthContext) -> int:

@@ -232,11 +232,13 @@ def test_bulk_scheduling_prompt_requires_confirmation_and_preserves_explicit_req
 
 @pytest.mark.asyncio
 async def test_create_project_applies_saved_font_and_honors_explicit_layout(monkeypatch):
-    row = SimpleNamespace(
-        default_font_family="Inter", default_font_size=24, default_font_color="#FFFFFF",
-        default_clip_length="short", create_settings={"outputFormat": "vertical"},
-    )
-    db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(fetchone=lambda: row)))
+    row = {
+        "default_font_family": "Inter", "default_font_size": 24, "default_font_color": "#FFFFFF",
+        "default_clip_length": "short", "create_settings": {"outputFormat": "vertical"},
+        "notify_on_completion": True, "notify_on_publish": False,
+    }
+    result = SimpleNamespace(mappings=lambda: SimpleNamespace(first=lambda: row))
+    db = SimpleNamespace(execute=AsyncMock(return_value=result))
     monkeypatch.setattr(tools, "AsyncSessionLocal", lambda: nullcontext(db))
     api = FakeAPI({("POST", "/tasks/"): {"task_id": "project-1"}})
 

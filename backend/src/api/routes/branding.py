@@ -7,7 +7,7 @@ from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import UploadFile
 
-from ...auth_headers import resolve_auth_context
+from ...auth_headers import resolve_auth_context, resolve_upload_context
 from ...brand_logo import MAX_LOGO_UPLOAD_BYTES, LogoError, normalize_logo
 from ...clip_presets import PresetError, clean_name, clean_settings, owned_logo
 from ...config import get_config
@@ -23,13 +23,15 @@ from .tasks import _read_json_object, _require_task_access
 router = APIRouter(tags=["presets"])
 
 
-async def _workspace(request: Request, db: AsyncSession, task_id: str | None = None) -> Workspace:
+async def _workspace(
+    request: Request, db: AsyncSession, task_id: str | None = None, *, authenticate=resolve_auth_context,
+) -> Workspace:
     """The caller's active workspace, or the one of a project they can open: the clip studio may show
     a team's project while another workspace is active."""
     if task_id:
         _, task = await _require_task_access(request, TaskService(db), db, task_id)
         return Workspace.of_task(task)
-    ctx = await resolve_auth_context(request, db, get_config())
+    ctx = await authenticate(request, db, get_config())
     return Workspace(ctx.user_id, ctx.team_id)
 
 
@@ -45,7 +47,7 @@ async def upload_logo(request: Request, task_id: str | None = None, db: AsyncSes
     """Upload a logo (multipart field ``logo``; PNG, JPEG or WebP, up to 5 MB). Returns ``{id, width, height}``.
 
     ``task_id`` stores it in that project's workspace instead of the active one."""
-    workspace = await _workspace(request, db, task_id)
+    workspace = await _workspace(request, db, task_id, authenticate=resolve_upload_context)
     # The upload and the decoding can take a while; neither needs a pooled connection.
     await db.close()
     form = await _read_limited_upload_form(request, MAX_LOGO_UPLOAD_BYTES)
