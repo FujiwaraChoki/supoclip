@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-29
 
+- **Improved:** When your account gets Fleece, the introduction now opens with its launch film. Choose **Watch the film** to play it right there, or **See the difference** to compare the same video made both ways. ([#857](https://github.com/FujiwaraChoki/supoclip/pull/857))
 - **Under the hood:** With push dispatch enabled, new clip jobs can go straight to an available worker when the main renderer is busy. ([#856](https://github.com/FujiwaraChoki/supoclip/pull/856))
 - **New:** SupoClip can learn your style from clips you've already made. Under **Presets**, choose **Learn from your clips**, add 3 to 20 finished clips or let your own AI agent find and upload them, and get a preset for each style you use, next to one of your clips. Rename them, or say what isn't right and AI corrects it. This is for chosen accounts for now. ([#795](https://github.com/FujiwaraChoki/supoclip/pull/795))
 - **New:** Edit a preset with a live preview: its name, logo, framing, cuts and length, and for learned presets the captions and title too. Edit and delete are now right beside each preset. ([#795](https://github.com/FujiwaraChoki/supoclip/pull/795))
