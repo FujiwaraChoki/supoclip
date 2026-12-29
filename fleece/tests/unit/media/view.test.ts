@@ -1,6 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chooseSteps, type View } from "../../../src/media/view.ts";
+import { ramp } from "../../../src/media/motion.ts";
+import type { MediaDetails } from "../../../src/media/probe.ts";
+import { chooseSteps, still, viewFilters, type View } from "../../../src/media/view.ts";
+
+test("only a native-size SDR camera glide uses two cubic resizes", () => {
+  const base: MediaDetails = {
+    width: 1080, height: 1920, frameWidth: 1080, frameHeight: 1920, pixelFormat: "yuv420p",
+    matrix: "bt709", range: "tv", rotation: 0, fps: 30, duration: 1, videoStream: 0,
+    alpha: false, still: false, hdr: false, noIndex: false, hasVideo: true, hasAudio: true,
+  };
+  const moving = { ...still, zoom: ramp(30, 1, 1.1) };
+  const filters = (changes: Partial<MediaDetails>) => viewFilters({ ...base, ...changes }, moving, 1080, 1920, 30, 0, 30);
+  assert.match(filters({}), /flags=bicubic:param0=0:param1=0\.7/);
+  for (const change of [{ hdr: true }, { alpha: true }, { still: true }, { pixelFormat: "yuv420p10le" },
+    { range: "pc" }, { matrix: "bt601" }, { width: 1920 }, { frameHeight: 1080 }] as const) {
+    assert.match(filters(change), /flags=lanczos\+accurate_rnd/);
+  }
+  assert.match(viewFilters(base, still, 1080, 1920, 30, 0, 30), /flags=bicubic\+accurate_rnd/);
+});
 
 test("two scalings in even steps put a moving camera within a small fraction of a pixel of where it belongs", () => {
   for (const out of [240, 540, 608, 1080, 1920]) {
