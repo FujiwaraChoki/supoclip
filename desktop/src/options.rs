@@ -5,7 +5,7 @@ use crate::{
     api::{Api, Checked, Error, Order, Result, Template, Workflow, random, safe_id},
     store::Store,
 };
-use hayai::{Signal, signal};
+use hayai::{Signal, effect, signal, untrack};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -61,6 +61,8 @@ pub struct Effects {
     pub templates: Vec<String>,
     pub settings: Vec<Setting>,
     pub reactions_available: bool,
+    /// Edits start on for this account. Which engine makes them is the server's business: it is never shown or sent.
+    pub graphics_available: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -203,6 +205,8 @@ pub struct Draft {
     pub color: Signal<String>,
     pub size: Signal<u32>,
     pub intensity: Signal<String>,
+    /// Somebody chose the intensity, or a preset did: "off" is a choice too, and no default comes over it.
+    pub intensity_chosen: Signal<bool>,
     pub grade: Signal<String>,
     pub music_mood: Signal<String>,
     pub fx: Signal<Value>,
@@ -230,11 +234,41 @@ impl Draft {
             color: signal(String::new()),
             size: signal(0),
             intensity: signal("off".into()),
+            intensity_chosen: signal(false),
             grade: signal("auto".into()),
             music_mood: signal("auto".into()),
             fx: signal(json!({})),
             logo: signal(None),
         }
+    }
+
+    /// Accounts whose edits the server makes with graphics start with them on, as on the web, until they choose an intensity.
+    /// That choice is kept for the sign-in. Call it once, where the draft is made.
+    pub fn follow_effects(self, store: Store) {
+        let start = signal(self.intensity.peek());
+        effect(move || {
+            let (level, chosen) = (self.intensity.get(), self.intensity_chosen.get());
+            untrack(|| {
+                if chosen {
+                    store.keep_intensity(level);
+                } else if level != start.peek() {
+                    self.intensity_chosen.set(true);
+                }
+            });
+        });
+        effect(move || {
+            let effects = store.creation.effects.get();
+            untrack(|| {
+                if !effects.enabled || !effects.graphics_available || self.intensity_chosen.peek() {
+                    return;
+                }
+                let offered = |level: &String| level == "off" || effects.intensities.contains(level);
+                if let Some(level) = store.chosen_intensity().filter(offered).or(Some("bold".into())).filter(offered) {
+                    start.set(level.clone());
+                    self.intensity.set(level);
+                }
+            });
+        });
     }
 
     pub fn apply(self, preset: &Preset, length: Signal<String>, template: Signal<String>, captions: Signal<bool>, format: Signal<String>) {
@@ -254,6 +288,7 @@ impl Draft {
         self.color.set(o.font_options["font_color"].as_str().unwrap_or_default().into());
         self.size.set(o.font_options["font_size"].as_u64().filter(|n| (12..=72).contains(n)).unwrap_or(0) as u32);
         self.intensity.set(o.edit_style["intensity"].as_str().unwrap_or("off").into());
+        self.intensity_chosen.set(true);
         self.grade.set(o.edit_style["grade"].as_str().unwrap_or("auto").into());
         self.music_mood.set(o.edit_style["music_mood"].as_str().unwrap_or("auto").into());
         self.fx.set(if o.edit_style.is_object() { o.edit_style.clone() } else { json!({}) });

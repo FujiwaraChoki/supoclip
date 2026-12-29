@@ -65,6 +65,7 @@ impl Choices {
         };
         // An upload may end while another page is shown, so this lasts as long as the choices.
         effect(move || if s.created.get() > 0 { c.done() });
+        c.draft.follow_effects(s);
         c
     }
     /// Another video: whatever was chosen about the last one makes no sense for it.

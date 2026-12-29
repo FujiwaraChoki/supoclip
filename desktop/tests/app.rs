@@ -93,6 +93,9 @@ impl World {
                     u if u.contains("gone") => refuse(422, json!({ "code": "X", "message": "This video is private." })),
                     _ => data(json!({ "title": "Interview with a baker", "duration_seconds": 2520, "max_duration_seconds": 10800, "fits": true })),
                 },
+                ("GET", "/tasks/edit-styles") if w["graphics"] == true => data(json!({
+                    "enabled": true, "intensities": ["off", "subtle", "bold", "max"], "graphics_available": true
+                })),
                 ("POST", "/tasks/") => match w["refuse"].as_u64() {
                     Some(n) => refuse(n as u16, json!({ "message": "You used all your minutes." })),
                     None => data(json!({ "task_id": "p2" })),
@@ -264,6 +267,31 @@ fn a_link_becomes_a_project() {
     assert_eq!((b["source"]["url"].as_str(), b["workflow"].as_str(), b["output_format"].as_str()), (Some("https://youtu.be/abcdefghijk"), Some("highlights"), Some("vertical")));
     assert!(a.header("idempotency-key").is_some());
     t.shot("working");
+}
+
+#[test]
+fn edits_start_on_where_the_server_makes_graphics_until_turned_off() {
+    let w = World::new();
+    w.set(|v| v["graphics"] = json!(true));
+    let mut t = open(&w, true, false);
+    t.wait_for("Bold");
+    assert!(t.app.find("Fleece").is_none());
+    let make = |t: &mut Test| {
+        t.s.place.set(Place::New);
+        t.app.settle();
+        t.s.from.set(Some(supoclip_desktop::store::From::Link("https://youtu.be/abcdefghijk".into())));
+        t.wait_for("Uses 42 of your 1088 minutes left");
+        t.press("Get clips");
+        t.wait_for("Finding the best moments");
+        t.f.asked("POST", "/tasks/").last().unwrap().json()
+    };
+    assert_eq!(make(&mut t)["edit_style"], json!({ "intensity": "bold" }));
+    t.s.place.set(Place::New);
+    t.wait_for("Bold");
+    t.press("Effects, music and B-roll");
+    t.click(Role::Radio, "Off");
+    // The choice outlives the page and the project.
+    assert!(make(&mut t).get("edit_style").is_none());
 }
 
 /// The server refuses instructions from accounts that may only make plain highlights.

@@ -2,13 +2,13 @@
 mod common;
 
 use common::*;
-use hayai::{col, signal, testing::TestApp};
+use hayai::{Memory, col, signal, testing::TestApp};
 use serde_json::{Value, json};
-use std::path::Path;
+use std::{cell::Cell, path::Path, rc::Rc};
 use supoclip_desktop::{
-    api::{Order, Source, Workflow},
+    api::{Api, Order, Source, Tokens, Workflow},
     options::{Draft, Effects, Live, Options, Preset},
-    store::Store,
+    store::{Session, Store},
 };
 
 fn order() -> Order {
@@ -181,4 +181,107 @@ fn logo_upload_uses_the_logo_field_and_checks_file_type() {
     let upload = server.asked("POST", "/logos");
     assert!(upload[0].header("content-type").unwrap().starts_with("multipart/form-data; boundary="));
     assert!(String::from_utf8_lossy(&upload[0].body).contains("name=\"logo\"; filename=\"logo.png\""));
+}
+
+fn offered(graphics: bool) -> Effects {
+    Effects {
+        enabled: true,
+        intensities: ["off", "subtle", "bold", "max"].map(String::from).into(),
+        graphics_available: graphics,
+        ..Effects::default()
+    }
+}
+
+/// The form of a new visit, before the server said what it offers.
+fn visit(memory: Option<Memory>, api: Option<Api>) -> (TestApp, Store, Draft) {
+    home();
+    let made: Rc<Cell<Option<(Store, Draft)>>> = Rc::default();
+    let out = made.clone();
+    let mut app = TestApp::new(480.0, 320.0, move || {
+        let (s, d) = (Store::new(memory), Draft::new());
+        if let Some(api) = api {
+            s.session.set(Session::In(api));
+        }
+        d.follow_effects(s);
+        out.set(Some((s, d)));
+        col()
+    });
+    app.settle();
+    let (s, d) = made.get().unwrap();
+    (app, s, d)
+}
+
+#[test]
+fn edits_start_on_only_for_accounts_the_server_names() {
+    let ask = |answer: Value| Fake::new(move |_, _| data(answer.clone())).api().effects().unwrap();
+    let on = ask(json!({
+        "enabled":true,"intensities":["off","bold"],"graphics_available":true,
+        "settings":[{"key":"graphics","type":"bool","default":false}]
+    }));
+    // The engine is not a choice.
+    assert!(on.settings.is_empty());
+    let old = ask(json!({"enabled":true,"intensities":["off","bold"]}));
+    let closed = ask(json!({"enabled":false,"graphics_available":true}));
+    for (answer, level, style) in [(on, "bold", json!({"intensity":"bold"})), (old, "off", Value::Null), (closed, "off", Value::Null)] {
+        let (mut app, s, d) = visit(None, None);
+        s.creation.effects.set(answer);
+        app.settle();
+        assert_eq!(d.intensity.peek(), level);
+        assert!(!d.intensity_chosen.peek());
+        assert_eq!(d.options(s).edit_style, style);
+    }
+}
+
+#[test]
+fn a_late_answer_never_changes_a_chosen_intensity() {
+    // A preset without edits, applied before the answer: its "off" is a choice.
+    let preset: Preset = serde_json::from_value(json!({"id":"preset","name":"Plain","logo":null,"settings":{}})).unwrap();
+    let (mut app, s, d) = visit(None, None);
+    d.apply(&preset, d.font, d.font, d.broll, d.font);
+    app.settle();
+    s.creation.effects.set(offered(true));
+    app.settle();
+    assert_eq!(d.intensity.peek(), "off");
+    assert!(d.options(s).edit_style.is_null());
+
+    // Chosen by hand before the answer, and turned off after it.
+    let (mut app, s, d) = visit(None, None);
+    d.intensity.set("subtle".into());
+    app.settle();
+    s.creation.effects.set(offered(true));
+    app.settle();
+    assert_eq!(d.intensity.peek(), "subtle");
+    d.intensity.set("off".into());
+    app.settle();
+    s.creation.effects.set(Effects { reactions_available: true, ..offered(true) });
+    app.settle();
+    assert_eq!(d.intensity.peek(), "off");
+}
+
+#[test]
+fn a_chosen_intensity_is_kept_for_its_own_sign_in() {
+    let server = Fake::new(|_, _| data(json!({})));
+    // The same tokens are the same sign-in, as after a restart. New ones may be another account.
+    let (mine, other) = (tokens(), tokens());
+    let memory = Memory::open(home().join("intensity.json"));
+    let start = |tokens: &Tokens, graphics: bool| {
+        let (mut app, s, d) = visit(Some(memory.clone()), Some(Api::new(server.server(), tokens.clone(), false)));
+        s.creation.effects.set(offered(graphics));
+        app.settle();
+        (app, d)
+    };
+    let (mut app, d) = start(&mine, true);
+    assert_eq!(d.intensity.peek(), "bold");
+    // A default is not a choice, so nothing is written down for it.
+    assert!(memory.get::<Vec<String>>("edit intensity").is_none());
+    d.intensity.set("off".into());
+    app.settle();
+    assert_eq!(start(&mine, true).1.intensity.peek(), "off");
+    assert_eq!(start(&other, true).1.intensity.peek(), "bold");
+    // Without the default, everything starts as it always did.
+    let (mut app, d) = start(&mine, true);
+    d.intensity.set("max".into());
+    app.settle();
+    assert_eq!(start(&mine, true).1.intensity.peek(), "max");
+    assert_eq!(start(&mine, false).1.intensity.peek(), "off");
 }

@@ -25,6 +25,9 @@ impl Media {
         }
         Self(format!("{:x}", key.finalize())[..32].to_owned())
     }
+    pub fn key(&self) -> &str {
+        &self.0
+    }
     pub fn poster(&self, clip: &str, version: &str) -> Result<PathBuf> {
         Ok(folder().join("posters").join(&self.0).join(format!("{}-{:08x}.webp", safe_id(clip)?, mark(version))))
     }

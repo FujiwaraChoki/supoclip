@@ -17,6 +17,9 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+/// Whose choice it is, then the choice.
+const INTENSITY: &str = "edit intensity";
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Place {
     New,
@@ -439,6 +442,16 @@ impl Store {
             Session::In(a) => Some(a),
             _ => None,
         }
+    }
+    /// The edit intensity that was chosen with this sign-in. What somebody else chose here does not count.
+    pub(crate) fn chosen_intensity(self) -> Option<String> {
+        let api = self.api()?;
+        let [who, level] = <[String; 2]>::try_from(self.hidden(|h| h.memory.as_ref()?.get::<Vec<String>>(INTENSITY))?).ok()?;
+        (who == api.local_key()).then_some(level)
+    }
+    pub(crate) fn keep_intensity(self, level: String) {
+        let Some(api) = self.api() else { return };
+        self.hidden(|h| if let Some(m) = &h.memory { m.set(INTENSITY, &vec![api.local_key().to_string(), level]) });
     }
     /// A page of the website.
     pub fn web(self, path: &str) {

@@ -337,6 +337,10 @@ impl Api {
         let media = Arc::new(crate::cache::Media::new(&server, &tokens.media_id));
         Api { server: Arc::new(server), media, grant: Arc::new(Grant { tokens: Mutex::new(tokens), kept }), agent: agent() }
     }
+    /// Names this sign-in on this computer, without saying anything about it.
+    pub(crate) fn local_key(&self) -> &str {
+        self.media.key()
+    }
     fn url(&self, path: &str) -> String {
         format!("{}{path}", self.server.api)
     }
