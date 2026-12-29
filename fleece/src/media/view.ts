@@ -39,8 +39,14 @@ export function viewFilters(source: MediaDetails, camera: Camera, outW: number, 
   }), size, out, first, fps);
   const x = plan(camera.x, wide, srcW / shrink, outW);
   const y = plan(camera.y, tall, srcH / shrink, outH);
+  // The worker already rendered this size, colour space and pixel format. The small second
+  // resize can use a four-tap cubic kernel with slightly stronger edges to match Lanczos.
+  const native = source.pixelFormat === "yuv420p" && !source.hdr && !source.still && !source.alpha &&
+    source.matrix === "bt709" && source.range === "tv" && source.width === outW && source.height === outH &&
+    srcW === outW && srcH === outH;
   // The crops follow their scale at once: FFmpeg 6 does not tell filters further on that the size has changed.
-  const [resize, ...tags] = toBt709(source.hdr ? { ...source, hdr: false, matrix: "bt709", range: "tv" } : source, `w='${x.size[0]}':h='${y.size[0]}':${EACH_FRAME}`);
+  const [resize, ...tags] = toBt709(source.hdr ? { ...source, hdr: false, matrix: "bt709", range: "tv" } : source,
+    `w='${x.size[0]}':h='${y.size[0]}':${EACH_FRAME}`, native ? "flags=bicubic" : SCALE_FLAGS);
   const borders = [x.before, x.after, y.before, y.after];
   return [
     `crop=${x.length * shrink}:${y.length * shrink}:${x.from * shrink}:${y.from * shrink}`,
@@ -53,7 +59,7 @@ export function viewFilters(source: MediaDetails, camera: Camera, outW: number, 
     resize,
     `crop=${x.canvas}:${y.canvas}:x='${x.at[1]}':y='${y.at[1]}'`,
     ...tags,
-    `scale=w='${x.size[1]}':h='${y.size[1]}':${EACH_FRAME}:flags=lanczos+accurate_rnd`,
+    `scale=w='${x.size[1]}':h='${y.size[1]}':${EACH_FRAME}:flags=${native ? "bicubic:param0=0:param1=0.7" : "lanczos+accurate_rnd"}`,
     `crop=${outW}:${outH}:x='${x.at[2]}':y='${y.at[2]}'`,
     "setsar=1",
   ].join(",");
@@ -137,7 +143,7 @@ function steppedCrop(source: MediaDetails, camera: Camera, spanX: number, spanY:
 }
 
 /** Resizes and converts any source to 8-bit BT.709, tone mapping HDR. */
-export function toBt709(source: MediaDetails, size: string): string[] {
+export function toBt709(source: MediaDetails, size: string, flags = SCALE_FLAGS): string[] {
   if (source.hdr) {
     // Linear light with 1.0 at the 203 nits HDR gives to paper white, squeezed into SDR, then back to a display curve.
     return [
@@ -152,7 +158,7 @@ export function toBt709(source: MediaDetails, size: string): string[] {
   }
   const input = source.still ? "" : `:in_color_matrix=${source.matrix}:in_range=${source.range}`;
   return [
-    `scale=${size}:${SCALE_FLAGS}${input}:out_color_matrix=bt709:out_range=tv`,
+    `scale=${size}:${flags}${input}:out_color_matrix=bt709:out_range=tv`,
     source.alpha ? "format=yuva420p" : "format=yuv420p",
     `setparams=${BT709}`,
   ];

@@ -5,6 +5,7 @@ import { PngMovie } from "../../src/capture/mov.ts";
 import { usedRows } from "../../src/capture/png.ts";
 import type { RenderOptions } from "../../src/media/index.ts";
 import { FleeceError } from "../../src/errors.ts";
+import { createFleece } from "../../src/engine/engine.ts";
 import { contactSheet, footageFrame, probe, renderVideo, runFfmpeg } from "../../src/media/index.ts";
 import { buildGraph } from "../../src/media/graph.ts";
 import { focusTrack, sample } from "../../src/media/motion.ts";
@@ -137,6 +138,31 @@ test("moving crops are smooth to a small fraction of a pixel", async () => {
   }
 });
 
+test("zooming a native-size SDR frame keeps motion smooth and midtones steady", async () => {
+  const path = at("native.mp4");
+  const { width, height } = small;
+  ffmpeg("-f", "lavfi", "-i", `color=gray:s=${width}x${height}:r=30:d=2,geq=lum='110+100*exp(-((X-270)^2+(Y-480)^2)/360)':cb=128:cr=128`,
+    ...encode, "-colorspace", "bt709", "-color_range", "tv", path);
+  const keys: FocusKey[] = [{ t: 0, x: 0.5, y: 0.5 }, { t: 2, x: 0.54, y: 0.5, zoom: 1.16 }];
+  const out = await render(makeVideo([makeClip(path, 0, 2, 0, { focus: keys })], small), undefined, { ...quick, crf: 4 });
+  const raw = ffmpeg("-i", out, "-vf", "extractplanes=y", "-f", "rawvideo", "-");
+  const cx = focusTrack(keys, 0, 30, (k) => k.x);
+  const zoom = focusTrack(keys, 0, 30, (k) => k.zoom ?? 1);
+  assert.equal(raw.length, 60 * width * height);
+  for (let f = 0; f < 60; f++) {
+    const start = f * height * width;
+    assert.ok(Math.abs(raw[start + 100 * width + 100]! - 110) <= 1, `grey level on frame ${f}`);
+    let weight = 0, sx = 0;
+    for (let y = 400; y < 560; y++) for (let x = 160; x < 380; x++) {
+      const v = Math.max(0, raw[start + y * width + x]! - 116);
+      weight += v;
+      sx += v * (x + 0.5);
+    }
+    const expected = width / 2 + (270.5 - sample(cx, f) * width) * sample(zoom, f);
+    assert.ok(Math.abs(sx / weight - expected) < 0.1, `motion on frame ${f} off by ${sx / weight - expected} px`);
+  }
+});
+
 test("a crop at the very edge of the source never shows black", async () => {
   ffmpeg("-f", "lavfi", "-i", "color=0xD0D0D0:s=640x360:r=30:d=1", ...encode, at("grey.mp4"));
   const focus: FocusKey[] = [{ t: 0, x: 0, y: 0 }, { t: 0.5, x: 1, y: 1, zoom: 1.1, ease: "smooth" }];
@@ -162,6 +188,46 @@ test("overlay colours come out exactly, over footage and only where the overlay 
   near(400, 100, [255, 255, 255]);
   near(270, 300, [0x97, 0xa7, 0xbf]);
   near(270, 700, [0x30, 0x50, 0x80]);
+});
+
+test("the export logo covers the graphics, cycles on the output clock and leaves the audio in place", async () => {
+  const path = at("logo.png");
+  ffmpeg("-f", "lavfi", "-i", "color=red@0.5:s=100x50,format=rgba", "-frames:v", "1", path);
+  const overlay = at("white.mov");
+  ffmpeg("-f", "lavfi", "-i", "color=white:s=540x960:r=30:d=2.2,format=rgba", "-c:v", "png", overlay);
+  const video = makeVideo([makeClip(at("counter.mp4"), 0, 2.2, 0)], small);
+  const logo = { path, x: 440, y: 50, cycle: { show: 1, hide: 1 } };
+  const out = await render(video, overlay, { ...quick, logo });
+  const { streams } = ffprobe(out, "stream=codec_type,nb_read_frames");
+  assert.deepEqual(streams.map((s: { codec_type: string }) => s.codec_type), ["video", "audio"]);
+  assert.equal(Number(streams[0].nb_read_frames), 66);
+  for (const f of [0, 29, 30, 59, 60, 65]) {
+    const rgb = rgbFrame(out, f);
+    const i = (75 * 540 + 490) * 3;
+    const visible = f < 30 || f >= 60;
+    assert.ok(rgb[i]! > 246 && Math.abs(rgb[i + 1]! - (visible ? 128 : 255)) < 8, `frame ${f}`);
+    assert.ok(rgb[i - 300 + 1]! > 246);
+  }
+  await assert.rejects(render(video, overlay, { ...quick, logo: { ...logo, x: 441 } }), /logo/i);
+  await assert.rejects(render(video, overlay, { ...quick, logo: { ...logo, cycle: { show: 0, hide: 1 } } }), /logo/i);
+});
+
+test("an export logo follows the same root and overwrite checks as source footage", async () => {
+  const other = scratchDir("other");
+  const engine = await createFleece({ mediaRoots: [at(".")] });
+  const project = { fleece: 1 as const, sources: { main: { path: at("counter.mp4") } }, clips: [{ from: 0, to: 1 }], captions: false as const };
+  try {
+    const logo = { path: other.path("outside.png"), x: 0, y: 0 };
+    writeFileSync(logo.path, "outside");
+    await assert.rejects(engine.render(project, at("final.mp4"), { logo }), /outside/i);
+    const path = at("untouched.png");
+    writeFileSync(path, "original");
+    await assert.rejects(engine.render(project, path, { logo: { ...logo, path } }), /replace/i);
+    assert.equal(readFileSync(path, "utf8"), "original");
+  } finally {
+    await engine.close();
+    other.remove();
+  }
 });
 
 test("a captured overlay covers its frames and rows exactly, and the footage around it stays as it was", async () => {

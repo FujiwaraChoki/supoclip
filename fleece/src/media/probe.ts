@@ -11,6 +11,7 @@ export interface MediaDetails extends ProbeInfo {
   /** Stream index of the picture; cover art does not count. */
   videoStream: number;
   alpha: boolean;
+  pixelFormat?: string;
   /** swscale name of the YUV matrix, and the range. */
   matrix: "bt709" | "bt601" | "bt2020";
   range: "tv" | "pc";
@@ -101,6 +102,7 @@ export async function probeDetails(path: string): Promise<MediaDetails> {
     still,
     noIndex: names.some((name) => name === "mpegts" || name === "mpeg"),
     videoStream: video?.index ?? -1,
+    pixelFormat: video?.pix_fmt,
     alpha: /^(rgba|bgra|argb|abgr|yuva|gbrap|ya\d|pal8)/.test(pixels),
     // Untagged files: SD was made for BT.601 and HD for BT.709. FFmpeg alone would assume 601 for all of them.
     matrix: matrix === "bt709" ? "bt709" : matrix?.startsWith("bt2020") ? "bt2020" : matrix && matrix !== "unknown" && matrix !== "gbr" ? "bt601" : h >= 720 && !still ? "bt709" : "bt601",
