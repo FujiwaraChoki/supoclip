@@ -1,5 +1,5 @@
 // Mirror of backend/src/edit_fx/contracts.py. Keep names, literals and defaults identical.
-import type { OwnLook } from "../../own-look";
+import type { OwnLook } from "../../own-look.ts";
 
 export const EDIT_FX_VERSION = "fx-v2";
 export const FX_SCENE_VERSION = 1;
