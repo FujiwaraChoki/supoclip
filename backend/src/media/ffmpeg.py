@@ -13,6 +13,7 @@ from typing import Sequence
 from typing import Tuple
 from ..clip_source_map import normalize_source_ranges
 from ..config import get_config
+from ..edit_fx import env as fx_env
 import json
 import os
 import re
@@ -1809,6 +1810,10 @@ def render_source_ranges_ffmpeg(
         map_args = audio_stream_map_args(audio_stream)
         if graph:
             map_args = ["-filter_complex", ";".join(graph), "-map", shown, *map_args[2:]]
+        elif ephemeral and seekable and fx_env.fleece_job() and not os.getenv("FFMPEG_FILTER_THREADS", "").strip():
+            # No video graph, so the usual thread limiter doesn't run. A decoder
+            # per core costs more CPU than the cut. Leave the encoder budget alone.
+            input_args = ["-threads", "1", "-filter_threads", "1", *input_args]
         command = [
             "ffmpeg",
             "-y",

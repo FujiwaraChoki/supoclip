@@ -439,6 +439,13 @@ def build_p2_command(job_path: Path, read_dirs: Sequence[Path]) -> list[str]:
     ]
 
 
+def _framing_input(input_path: Path) -> list[str]:
+    # Fleece plans scenes in parallel with the base encode. Let those decoders
+    # share the CPU, without changing the number of threads used by x264.
+    threads = "1" if fx_env.fleece_job() else str(FRAMING_THREADS)
+    return ["-filter_complex_threads", threads, "-threads", threads, "-i", str(input_path)]
+
+
 def build_p3_command(*, video_input: list[str], input_path: Path, bus_path: Path | None, subs: str | None,
                      audio_graph: str | None, encode_args: list[str] | None, out_frames: int,
                      output_path: Path, cap_scale: str | None = None, framing: str | None = None,
@@ -1114,8 +1121,7 @@ def run_fx_chain(*, input_path: Path, output_path: Path, head: str, head_label: 
                 upstream = None
 
         # By itself ffmpeg takes a thread per processor for the decoder and for every filter: up to half as much processor time again for the same frames.
-        limits = ["-filter_complex_threads", str(FRAMING_THREADS), "-threads", str(FRAMING_THREADS)]
-        video_input = [*limits, "-i", str(input_path)] if framing is not None else raw_input if upstream is not None else ["-i", str(mov_path)]
+        video_input = _framing_input(input_path) if framing is not None else raw_input if upstream is not None else ["-i", str(mov_path)]
         cap_scale = short_side_scale_filter(out_w, out_h, max_short_side)
         if cap_scale is not None and max_short_side:
             from .ffmpeg import round_to_even
