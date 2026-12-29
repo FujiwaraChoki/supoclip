@@ -211,11 +211,14 @@ export function overlayChains({ width, height, fps, layers }: ResolvedVideo, foo
       return;
     }
 
+    // FFmpeg 6.1 loses the final sample duration through mergeplanes. Expand holds after
+    // colour conversion but before merging, and copy planes only for frames in this band.
+    const clock = `fps=${fps}:start_time=0,${cut}`;
     chains.push(
       `${raw}${preTrim}${prep}split[b${index}a][b${index}b]`,
-      `[b${index}a]scale=out_color_matrix=bt709:out_range=tv:flags=neighbor+accurate_rnd,format=yuva420p,extractplanes=y+a[b${index}y][b${index}al]`,
-      `[b${index}b]format=gbrap,premultiply=inplace=1,scale=iw/2:ih/2:flags=area,unpremultiply=inplace=1,scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd,format=yuv444p,extractplanes=u+v[b${index}u][b${index}v]`,
-      `[b${index}y][b${index}u][b${index}v][b${index}al]mergeplanes=map0s=0:map0p=0:map1s=1:map1p=0:map2s=2:map2p=0:map3s=3:map3p=0:format=yuva420p,fps=${fps}:start_time=0,${cut}[above${i}]`,
+      `[b${index}a]scale=out_color_matrix=bt709:out_range=tv:flags=neighbor+accurate_rnd,format=yuva420p,${clock},extractplanes=y+a[b${index}y][b${index}al]`,
+      `[b${index}b]format=gbrap,premultiply=inplace=1,scale=iw/2:ih/2:flags=area,unpremultiply=inplace=1,scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd,format=yuv444p,${clock},extractplanes=u+v[b${index}u][b${index}v]`,
+      `[b${index}y][b${index}u][b${index}v][b${index}al]mergeplanes=map0s=0:map0p=0:map1s=1:map1p=0:map2s=2:map2p=0:map3s=3:map3p=0:format=yuva420p[above${i}]`,
       `[part${i}]${cut}[below${i}]`,
       `[below${i}][above${i}]overlay=0:${rect.top}:format=yuv420:alpha=straight:eof_action=pass[done${i}]`,
     );

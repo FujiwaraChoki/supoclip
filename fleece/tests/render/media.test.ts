@@ -300,6 +300,25 @@ test("thin coloured overlay edges keep full chroma saturation and untouched foot
   assert.equal(vAt(100, 134), vAt(100, 50));
 });
 
+test("a one-frame overlay appears exactly once even at the end of a hold", async () => {
+  const video = makeVideo([fit(at("counter.mp4"), 0, 1)], small);
+  const path = at("one-frame.mov");
+  ffmpeg("-f", "lavfi", "-i", "color=white:s=540x960:r=30,format=rgba", "-frames:v", "1", "-c:v", "png", path);
+  const first = await render(video, path);
+  // White lights up all ten bits of the counter.
+  assert.deepEqual(readCounter(first, FIT_CROP), [1023, ...range(1, 29)]);
+
+  const held = await PngMovie.create(at("last-frame.mov"));
+  const store = async (colour: string) => {
+    const png = ffmpeg("-f", "lavfi", "-i", `color=${colour}:s=540x960,format=rgba`, "-frames:v", "1", "-c:v", "png", "-f", "image2pipe", "-");
+    return held.store(png, await usedRows(png));
+  };
+  const blank = await store("black@0"), white = await store("white");
+  await held.finish([...Array(29).fill(blank), white], 540, 960, 30);
+  const last = await render(video, at("last-frame.mov"));
+  assert.deepEqual(readCounter(last, FIT_CROP), [...range(0, 29), 1023]);
+});
+
 test("distant bands on one track are time-trimmed and cropped independently without leaking across gaps", async () => {
   const picture = (name: string, box: string): Buffer => {
     ffmpeg("-f", "lavfi", "-i", `color=black@0:s=540x960,format=rgba${box}`, "-frames:v", "1", at(name));

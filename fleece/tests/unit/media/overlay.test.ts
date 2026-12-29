@@ -16,7 +16,9 @@ test("overlayChains converts unique overlay frames once before fps and blends di
   assert.doesNotMatch(joined, /format=gbrp\[below/, "footage stays in yuv420p");
   assert.doesNotMatch(joined, /concat=/, "single band skips concat");
   assert.doesNotMatch(joined, /\[footage\]format=yuv420p,split=/, "single band skips footage split");
-  assert.ok(joined.indexOf("mergeplanes=") < joined.indexOf("fps=30:start_time=0"), "alpha-weighted yuva420p conversion runs before fps");
+  assert.match(joined, /format=yuva420p,fps=30:start_time=0,trim=start_frame=0:end_frame=120/);
+  assert.match(joined, /format=yuv444p,fps=30:start_time=0,trim=start_frame=0:end_frame=120/);
+  assert.ok(joined.lastIndexOf("fps=") < joined.indexOf("mergeplanes="), "both clocks read the final sample duration");
   assert.match(joined, /overlay=0:0:format=yuv420:alpha=straight:eof_action=pass/);
 });
 
