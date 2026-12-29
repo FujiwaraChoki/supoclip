@@ -16,7 +16,7 @@ The [API docs](http://localhost:8000/docs) run on the backend. Existing installs
 
 ## Desktop app (optional)
 
-The [desktop app](desktop/README.md) is an alpha that you build from source. It finds SupoClip on the same computer by itself: choose **Use SupoClip on this computer** and allow it in the browser.
+The [desktop app](desktop/README.md) can [prepare a fresh checkout and start it with Docker](desktop/README.md#set-up-a-new-local-server) using local Whisper and Ollama. If the server is already running, choose **Use SupoClip on this computer** and allow access in your browser.
 
 ## Update SupoClip
 

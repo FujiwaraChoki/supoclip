@@ -123,7 +123,9 @@ fn address(typed: &str) -> Result<Url> {
         let u = Url::parse(&format!("http://{typed}")).map_err(|_| bad())?;
         if is_near(&u) { u } else { Url::parse(&format!("https://{typed}")).map_err(|_| bad())? }
     };
-    if !matches!(u.scheme(), "http" | "https") || u.host().is_none() {
+    if !matches!(u.scheme(), "http" | "https") || u.host().is_none() || !u.username().is_empty()
+        || u.password().is_some() || u.query().is_some() || u.fragment().is_some()
+    {
         return Err(bad());
     }
     if u.scheme() == "http" && !is_near(&u) {
@@ -141,14 +143,20 @@ pub fn find(typed: &str) -> Result<Server> {
     if [crate::api::HOSTED_API, crate::api::HOSTED_APP, "https://supoclip.com"].contains(&plain(&u).as_str()) {
         return Ok(Server::hosted());
     }
-    if let Some(s) = ask(&plain(&u), Duration::from_secs(10)) {
+    let wait = Duration::from_secs(10);
+    if let Some(s) = ask(&u, wait)? {
         return Ok(s);
     }
-    let v = get(&format!("{}/api/desktop", plain(&u)), Duration::from_secs(10)).ok().flatten();
-    if let Some(api) = v.and_then(|v| v["api_url"].as_str().and_then(|a| address(a).ok())) {
+    let v = get(&format!("{}/api/desktop", plain(&u)), wait)?;
+    if let Some(v) = v.filter(|v| v["name"] == "SupoClip") {
+        let api = v["api_url"].as_str().and_then(|a| address(a).ok()).ok_or_else(||
+            Error::Here("This server needs a valid NEXT_PUBLIC_API_URL. Use HTTPS outside your local network.".into()))?;
         // A website elsewhere that says "localhost" means itself, not this computer.
         let elsewhere = is_loopback(&api) && !is_loopback(&u);
-        if let Some(s) = (!elsewhere).then(|| ask(&plain(&api), Duration::from_secs(10))).flatten() {
+        if !elsewhere && let Some(s) = ask(&api, wait).or_else(|error| match error {
+            Error::Offline => Ok(None),
+            other => Err(other),
+        })? {
             return Ok(s);
         }
         return Err(Error::Here(format!("Your SupoClip was found, but not its API at {}. Set NEXT_PUBLIC_API_URL to an address this computer can reach.", plain(&api))));
@@ -161,12 +169,19 @@ fn is_loopback(u: &Url) -> bool {
 
 /// The SupoClip that runs on this computer, as `docker-compose up` starts it.
 pub fn find_here() -> Option<Server> {
-    ask("http://localhost:8000", Duration::from_secs(2))
+    let local = Url::parse("http://localhost:8000").ok()?;
+    ask(&local, Duration::from_secs(2)).ok().flatten()
 }
 
-fn ask(api: &str, wait: Duration) -> Option<Server> {
-    let v = get(&format!("{api}/oauth/desktop"), wait).ok()??;
-    (v["name"] == "SupoClip").then(|| Server { api: api.into(), app: v["app_url"].as_str().unwrap_or(api).trim_end_matches('/').into() })
+fn ask(api: &Url, wait: Duration) -> Result<Option<Server>> {
+    let Some(v) = get(&format!("{}/oauth/desktop", plain(api)), wait)?.filter(|v| v["name"] == "SupoClip") else {
+        return Ok(None);
+    };
+    // This address is also where we send the browser for consent and billing.
+    let app = v["app_url"].as_str().and_then(|a| address(a).ok())
+        .filter(|app| !is_loopback(app) || is_loopback(api))
+        .ok_or_else(|| Error::Here("The API is running, but its web address can’t be used here. Set NEXT_PUBLIC_APP_URL and BETTER_AUTH_URL to the address you open on this computer.".into()))?;
+    Ok(Some(Server { api: plain(api), app: plain(&app) }))
 }
 /// None: something else answers there. An error: nothing does.
 fn get(address: &str, wait: Duration) -> Result<Option<Value>> {
@@ -187,6 +202,9 @@ mod tests {
         assert_eq!(to("http://clips.example.com"), None, "tokens must not travel in the open");
         assert_eq!(to("http://8.8.8.8"), None);
         assert_eq!(to("ftp://example.com"), None);
+        assert_eq!(to("https://user:password@example.com"), None);
+        assert_eq!(to("example.com/?secret=one"), None);
+        assert_eq!(to("example.com/#section"), None);
         assert_eq!(to(""), None);
         assert!(find("supoclip.com").unwrap().is_hosted());
     }
