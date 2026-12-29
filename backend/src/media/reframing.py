@@ -107,6 +107,10 @@ def detect_optimal_crop_region(
             new_width = round_to_even(original_width)
             new_height = round_to_even(int(original_width / target_ratio))
 
+        # Both offsets are clamped to zero when the crop fills the picture.
+        if new_width == original_width and new_height == original_height:
+            return (0, 0, new_width, new_height)
+
         # Try improved face detection
         face_centers = detect_faces_in_clip(video_path, start_time, end_time)
 
