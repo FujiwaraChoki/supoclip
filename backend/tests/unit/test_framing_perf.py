@@ -224,3 +224,40 @@ def test_near_batches_clustered_looks_with_exact_pixels_and_caches_detections(tm
     second = near._looked(video, [shot], 640, 360, 202, lambda t: t)
     assert cluster_calls == 1 and detect_calls == len(first[0])
     assert [row[3] for row in first[0]] == [row[3] for row in second[0]]
+
+
+def test_near_cluster_oserror_falls_back_to_individual_look(tmp_path, monkeypatch):
+    film = tmp_path / "film.mp4"
+    film.write_bytes(b"stub")
+    near._grabbed.clear()
+    near._detected.clear()
+
+    # Temp-directory failure inside _grab_cluster returns {} cleanly.
+    def fail_tmpdir(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(near.tempfile, "TemporaryDirectory", fail_tmpdir)
+    assert near._grab_cluster(film, [(0.5, (0, 0, 202, 360)), (1.5, (0, 0, 202, 360))]) == {}
+
+    # OSError raised by _grab_cluster at the _looked caller falls back to _look for every missing frame.
+    look_calls = []
+    frame = np.full((360, 202, 3), 80, dtype=np.uint8)
+
+    class StubDetector:
+        def detect(self, img):
+            return [(40.0, 50.0, 30.0, 40.0)]
+
+    def raising_cluster(*args, **kwargs):
+        raise OSError("temp cleanup failed")
+
+    def fake_look(path, at, crop):
+        look_calls.append((at, crop))
+        return frame
+
+    monkeypatch.setattr("src.media.face_detection.open_yunet_detector", lambda: StubDetector())
+    monkeypatch.setattr(near, "_grab_cluster", raising_cluster)
+    monkeypatch.setattr(near, "_look", fake_look)
+    shot = {"start": 0.0, "end": 5.0, "kind": "cover", "x": 0.5, "aimed": "test"}
+    [seen] = near._looked(film, [shot], 640, 360, 202, lambda t: t)
+    assert len(look_calls) == len(seen) >= 2
+    assert all(len(row[3]) == 1 for row in seen)

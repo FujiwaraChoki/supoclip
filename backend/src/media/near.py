@@ -137,31 +137,31 @@ def _grab_cluster(
         for i in range(len(xs) - 2, -1, -1):
             x_expr = f"if(lt(n\\,{i + 1})\\,{xs[i]}\\,{x_expr})"
     threads = min(2, resolve_analysis_decode_threads())
-    with tempfile.TemporaryDirectory(prefix="near-looks-") as tmp_dir:
-        pattern = str(Path(tmp_dir) / "%04d.jpg")
-        command = [
-            "ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
-            "-ss", f"{base:.3f}", "-threads", str(threads), "-i", str(path),
-            "-t", f"{rel_ts[-1] + 0.5:.3f}", "-an", "-sn",
-            "-vf", f"select='{sel}',crop={w}:{h}:x='{x_expr}':y=0",
-            "-fps_mode", "passthrough", "-frames:v", str(len(ordered)),
-            "-q:v", "3", "-threads", "1", "-f", "image2", pattern,
-        ]
-        try:
+    try:
+        with tempfile.TemporaryDirectory(prefix="near-looks-") as tmp_dir:
+            pattern = str(Path(tmp_dir) / "%04d.jpg")
+            command = [
+                "ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
+                "-ss", f"{base:.3f}", "-threads", str(threads), "-i", str(path),
+                "-t", f"{rel_ts[-1] + 0.5:.3f}", "-an", "-sn",
+                "-vf", f"select='{sel}',crop={w}:{h}:x='{x_expr}':y=0",
+                "-fps_mode", "passthrough", "-frames:v", str(len(ordered)),
+                "-q:v", "3", "-threads", "1", "-f", "image2", pattern,
+            ]
             done = subprocess.run(command, capture_output=True, timeout=GRAB_SECONDS, check=False)
-        except (OSError, subprocess.TimeoutExpired):
-            return {}
-        if done.returncode != 0:
-            return {}
-        files = sorted(Path(tmp_dir).glob("*.jpg"))
-        if len(files) != len(ordered):
-            return {}
-        out: Dict[Tuple[float, Tuple[int, int, int, int]], bytes] = {}
-        for (_, at, crop), jpg_path in zip(ordered, files):
-            data = jpg_path.read_bytes()
-            if len(data) > 500:
-                out[(at, crop)] = data
-        return out if len(out) == len(ordered) else {}
+            if done.returncode != 0:
+                return {}
+            files = sorted(Path(tmp_dir).glob("*.jpg"))
+            if len(files) != len(ordered):
+                return {}
+            out: Dict[Tuple[float, Tuple[int, int, int, int]], bytes] = {}
+            for (_, at, crop), jpg_path in zip(ordered, files):
+                data = jpg_path.read_bytes()
+                if len(data) > 500:
+                    out[(at, crop)] = data
+            return out if len(out) == len(ordered) else {}
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
 
 
 def _look(path: Path, at: float, crop: Tuple[int, int, int, int]) -> Optional[np.ndarray]:
@@ -367,7 +367,13 @@ def _looked(path: Path, shots: Sequence[Mapping[str, Any]], width: int, height: 
         still_missing: List[int] = []
         for cluster in clusters:
             items = [(requests[idx][3], requests[idx][4]) for idx in cluster]
-            got = _grab_cluster(path, items) if len({round(t, 3) for t, _ in items}) >= 2 else {}
+            if len({round(t, 3) for t, _ in items}) >= 2:
+                try:
+                    got = _grab_cluster(path, items)
+                except OSError:
+                    got = {}
+            else:
+                got = {}
             for idx in cluster:
                 item = (requests[idx][3], requests[idx][4])
                 jpeg = got.get(item)
