@@ -65,3 +65,25 @@ def test_a_crowd_fades_after_the_last_word(tmp_path):
     path = clip()
     fleece._fade_away(path, [{"end": 2.97}], 3.0)
     assert abs(level(path, 2.9, 2.96) - usual) < 2, "a word up to the end is not faded"
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+@pytest.mark.parametrize("hold", [False, True])
+def test_the_mixer_receives_the_exact_stereo_samples_after_the_last_fade(tmp_path, hold):
+    path = tmp_path / "base.mp4"
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=64x64:d=3:r=30",
+        "-f", "lavfi", "-i", "aevalsrc=0.3*sin(500*t)|0.5*sin(600*t):s=48000:d=3",
+        "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", str(path),
+    ], check=True)
+
+    def samples(*filters):
+        return subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(path), "-vn", *filters, "-f", "f32le", "-"])
+
+    if hold:
+        expected = samples("-af", "afade=t=out:st=2.97:d=0.03,apad=pad_dur=0.4")
+        assert fleece._hold(path, [{"end": 2.95}], 3.0) == pytest.approx(0.4)
+    else:
+        expected = samples("-af", "afade=t=out:st=2.55:d=0.45:curve=qsin")
+        fleece._fade_away(path, [{"end": 2.0}], 3.0)
+    assert samples() == expected

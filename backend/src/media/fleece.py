@@ -1258,6 +1258,11 @@ def _to_the_end(window: Mapping[str, Any], duration: float, length: float) -> di
     return {**window, "end": length} if float(window.get("end") or 0) >= duration - 0.1 else dict(window)
 
 
+# The last edit to the scratch file feeds Fleece's mixer. Preserve its float samples
+# until the final AAC encode. MOV can carry them on all supported FFmpeg versions.
+_MIX_AUDIO = ("-c:a", "pcm_f32le", "-f", "mov")
+
+
 def _hold(base: Path, words: Sequence[Mapping[str, Any]], duration: float) -> float:
     """Lets the last picture stand where the clip ends on its last word, because somebody goes on talking in the source.
     Returns the seconds added. ``base`` is replaced."""
@@ -1283,7 +1288,7 @@ def _hold(base: Path, words: Sequence[Mapping[str, Any]], duration: float) -> fl
             ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-i", str(parts), "-i", str(base), "-map", "0:v", "-map", "1:a?", "-c:v", "copy",
              "-bsf:v", "setts=pts=PTS-STARTPTS:dts=DTS-STARTPTS",
              "-af", f"afade=t=out:st={max(0.0, duration - HOLD_FADE):.3f}:d={HOLD_FADE},apad=pad_dur={seconds:.3f}",
-             "-c:a", "aac", "-b:a", "256k", str(longer)],
+             *_MIX_AUDIO, str(longer)],
             check=True, capture_output=True, timeout=300,
         )
     except (subprocess.SubprocessError, OSError, ValueError) as exc:  # the clip is fine without it
@@ -1318,7 +1323,7 @@ def _fade_away(base: Path, words: Sequence[Mapping[str, Any]], duration: float) 
         if not _ends_loud(np.frombuffer(raw[:len(raw) // 2 * 2], np.int16).astype(np.float32), 16000):
             return
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(base), "-c:v", "copy", "-af", f"afade=t=out:st={duration - seconds:.3f}:d={seconds:.3f}:curve=qsin",
-                        "-c:a", "aac", "-b:a", "256k", str(softer)], check=True, capture_output=True, timeout=120)
+                        *_MIX_AUDIO, str(softer)], check=True, capture_output=True, timeout=120)
     except (subprocess.SubprocessError, OSError) as exc:  # then it stops at once
         logger.warning("fleece_fade_failed error=%s", type(exc).__name__)
         softer.unlink(missing_ok=True)
