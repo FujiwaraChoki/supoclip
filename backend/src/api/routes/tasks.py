@@ -51,7 +51,7 @@ from ...analytics import capture_clip_export, capture_event, client_properties, 
 from ...feature_flags import DYNAMIC_EDITS, FLEECE, client_platform, is_enabled as feature_enabled
 from ...edit_fx.contracts import EditStyle, GRADES, INTENSITIES, LISTED_FX_CAPTION_TEMPLATES, MOODS, is_fx_template
 from ...edit_fx.jobs import fx_active
-from ...edit_fx.settings import EditStyleError, edit_style_schema, parse_edit_style, read_edit_style
+from ...edit_fx.settings import EditStyleError, edit_style_schema, keep_look, parse_edit_style, read_edit_style
 from ...services.clip_service import (
     FX_CLIP_JOB_STATUSES,
     FxClipJobInProgress,
@@ -2908,6 +2908,14 @@ async def apply_task_settings(
         if "caption_template" not in payload and is_fx_template(stored_template):
             caption_template = stored_template
         stored_style = read_edit_style(task_record.get("edit_style"))
+        if stored_style.look is not None:
+            picked = ("caption_template" in payload and caption_template != (stored_template or "default")) or any(
+                value is not None and value != task_record.get(name)
+                for name, value in (("font_family", font_family), ("font_size", font_size), ("font_color", font_color))
+            )
+            kept = keep_look(requested_style or stored_style, stored_style, payload.get("edit_style"), captions_picked=picked)
+            if requested_style is not None or kept != stored_style:
+                requested_style = kept
         if requested_style is not None and requested_style.active:
             graphics = await _graphics_enabled(db, request, task_record["user_id"])
             requested_style = requested_style.model_copy(update={"graphics": graphics})

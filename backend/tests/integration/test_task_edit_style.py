@@ -12,6 +12,10 @@ import pytest
 import redis.asyncio as redis
 from sqlalchemy import text
 
+from src.clip_presets import apply_preset
+from src.edit_fx.contracts import EditStyle
+from src.live_sessions import part_options
+from src.repositories.branding_repository import Workspace
 from src.repositories.task_repository import TaskRepository
 from src.services import clip_service
 from tests.fixtures.factories import create_clip, create_source, create_task, create_user
@@ -431,3 +435,57 @@ async def test_an_account_with_fleece_gets_it_on_every_clip_with_edits(client, d
 
     flags = (await client.get("/feature-flags", headers=headers_for(chosen, **IOS))).json()["flags"]
     assert flags["fleece"] is True
+
+
+LOOK = {"captions": {"font": "Anton", "case": "upper", "max_words": 3}, "title": {"show": False}, "pace": "fast"}
+
+
+async def test_a_learned_look_stays_until_a_change_speaks_of_it(client, db_session, dynamic_edits):
+    await dynamic_edits("dynamic_edits", web_enabled=True)
+    user_id = str(uuid4())
+    await create_user(db_session, user_id=user_id)
+    look = EditStyle.model_validate({"intensity": "bold", "look": LOOK}).to_json()["look"]
+    task_id = await completed_task(db_session, user_id, style={"intensity": "bold", "look": look}, template="hormozi")
+
+    async def after(**body):
+        response = await settings(client, user_id, task_id, **body)
+        assert response.status_code == 200, response.text
+        db_session.expire_all()
+        return (await stored(db_session, task_id)).edit_style
+
+    assert await after(caption_template="hormozi", cut_long_pauses=False) == {"intensity": "bold", "look": look}
+    assert await after(caption_template="hormozi", edit_style={"intensity": "max"}) == {"intensity": "max", "look": look}
+    # Another caption style, picked by hand: its captions, and still the title and the pace.
+    picked = {**look, "template_captions": True}
+    assert await after(caption_template="minimal") == {"intensity": "max", "look": picked}
+    assert await after(caption_template="minimal", edit_style={"intensity": "max", "look": look}) == {"intensity": "max", "look": look}
+    assert await after(caption_template="minimal", font_size=40) == {"intensity": "max", "look": picked}
+    # A look of another preset, with the caption style that belongs to it.
+    other = {**look, "pace": "slow"}
+    assert await after(caption_template="hormozi", edit_style={"intensity": "bold", "look": other}) == {"intensity": "bold", "look": other}
+    assert await after(caption_template="hormozi", edit_style={"intensity": "bold", "look": None}) == {"intensity": "bold"}
+
+
+async def test_a_presets_look_reaches_the_project_and_the_parts_after_it(client, db_session, dynamic_edits):
+    await dynamic_edits("dynamic_edits", web_enabled=True)
+    user_id = str(uuid4())
+    await create_user(db_session, user_id=user_id)
+    headers = headers_for(user_id)
+    made = await client.post("/presets", headers=headers, json={"name": "Mine", "settings": {
+        "caption_template": "hormozi", "edit_style": {"intensity": "bold", "look": LOOK}}})
+    assert made.status_code == 201, made.text
+    preset = made.json()["preset"]
+    look = preset["settings"]["edit_style"]["look"]
+
+    async def style(video, **body):
+        response = await create(client, headers, url=_video(video), preset_id=preset["id"], **body)
+        assert response.status_code == 200, response.text
+        return (await stored(db_session, response.json()["task_id"])).edit_style
+
+    assert await style(41) == {"intensity": "bold", "look": look}
+    assert await style(42, edit_style={"intensity": "subtle"}) == {"intensity": "subtle", "look": look}
+    assert await style(43, caption_template="minimal") == {"intensity": "bold", "look": {**look, "template_captions": True}}
+    assert await style(44, edit_style={}) is None
+    # What a stream's or a long video's later parts are made with is the body the first one was made with.
+    filled = await apply_preset(db_session, Workspace(user_id, None), {"preset_id": preset["id"], "source": {}})
+    assert part_options(filled)["edit_style"]["look"] == look
