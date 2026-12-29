@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 import pytest
 
-from src.media import letterbox, reframing
+from src.media import caption_paint, letterbox, reframing
 from src.media.letterbox import bars_from_frames, bars_that_keep_faces_whole, detect_letterbox, plan_on_picture
 
 needs_ffmpeg = pytest.mark.skipif(
@@ -345,6 +345,38 @@ def test_no_face_stands_in_the_bars_of_a_letterbox():
     stage[:, 20:60, 80:] = 0                    # somebody in front of black: the picture does not reach across
     assert not letterbox._letterboxed(stage, 20 / 180, 20 / 180)
     assert not letterbox._letterboxed(_frames(6, top=20, bottom=40), 20 / 180, 40 / 180)
+
+
+@pytest.mark.parametrize("headline,misses", [(True, 7), (False, 13)])
+def test_stop_reading_when_not_enough_frames_can_still_show_a_bar(monkeypatch, headline, misses):
+    seen = []
+    above = [(0.2, 0.2, 0.8, 0.25)]
+    monkeypatch.setattr(caption_paint, "detect_text_in_frame", lambda frame: seen.append(1) or above)
+    assert letterbox._text_lines(np.zeros((32, 9, 16, 3), np.uint8), headline=headline) == []
+    assert len(seen) == misses
+
+
+def test_a_shorter_line_can_support_a_headline_that_appears_last(monkeypatch):
+    # The first six frames miss, and only the last frame meets the full width and height tests.
+    narrow = [(0.211, 0.669, 0.64, 0.739)]
+    wide = [(0.2, 0.68, 0.651, 0.75)]
+    frames = [[]] * 6 + [narrow] * 25 + [wide]
+    source = iter(frames)
+    monkeypatch.setattr(caption_paint, "detect_text_in_frame", lambda frame: next(source))
+    assert letterbox._text_lines(np.zeros((32, 9, 16, 3), np.uint8), headline=True) == frames
+
+
+def test_late_subtitles_and_known_bottom_rows_survive_the_early_exit(monkeypatch):
+    from types import SimpleNamespace
+
+    colour = np.zeros((32, 9, 16, 3), np.uint8)
+    pack = SimpleNamespace(sample_uniform_bgr=lambda _: colour)
+    monkeypatch.setattr(letterbox, "face_rows", lambda frames: [[] for _ in frames])
+    late = [[(0.1, 0.8, 0.9, 0.85)], [(0.3, 0.8, 0.7, 0.85)]] * 10
+    source = iter([[]] * 12 + late)
+    monkeypatch.setattr(caption_paint, "detect_text_in_frame", lambda frame: next(source, []))
+    assert letterbox._subtitles(pack, 1080) > 0
+    assert letterbox._subtitles(pack, 1080, known=0.15) == 162
 
 
 def test_a_headline_that_never_moves_gives_away_the_bar_under_a_still_studio():
