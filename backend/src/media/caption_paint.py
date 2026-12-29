@@ -26,6 +26,7 @@ import numpy as np
 
 from ..context_pool import ContextPool
 from ..edit_fx.env import fleece_job
+from ._ppocr_ov import rewrite_ppocrv3
 from .common import logger
 
 TEXT_MODEL_PATH = Path(__file__).parent / "models" / "text_detection_ppocrv3_2023may.onnx"
@@ -111,241 +112,50 @@ def _text_model(width: int, height: int) -> Any:
     return _local.model
 
 
-def _nearest_subkernels(weight: np.ndarray, scale: int) -> Dict[tuple[int, int], tuple[np.ndarray, list[int], list[int]]]:
-    """Exact low-resolution sub-kernels for a pad-1 3x3 convolution over ``scale``x nearest-floor upsampling."""
-    rows = [
-        (0, (weight[:, :, 0, :], weight[:, :, 1, :] + weight[:, :, 2, :]), 1, 0),
-        (2, (weight[:, :, 0, :] + weight[:, :, 1, :], weight[:, :, 2, :]), 0, 1),
-    ]
-    cols = [
-        (0, lambda a: (a[..., 0], a[..., 1] + a[..., 2]), 1, 0),
-        (2, lambda a: (a[..., 0] + a[..., 1], a[..., 2]), 0, 1),
-    ]
-    if scale > 2:
-        rows.append((1, (weight[:, :, 0, :] + weight[:, :, 1, :] + weight[:, :, 2, :],), 0, 0))
-        cols.append((1, lambda a: (a[..., 0] + a[..., 1] + a[..., 2],), 0, 0))
-    sub: Dict[tuple[int, int], tuple[np.ndarray, list[int], list[int]]] = {}
-    for ry, rparts, pb_y, pe_y in rows:
-        for cx, cf, pb_x, pe_x in cols:
-            kern = np.stack([np.stack(cf(rp), axis=-1) for rp in rparts], axis=-2).astype(np.float32)
-            sub[(ry, cx)] = (np.ascontiguousarray(kern), [pb_y, pb_x], [pe_y, pe_x])
-    return sub
+@dataclass(slots=True)
+class _CpuRunner:
+    """Thread-local OpenVINO inference request and OpenCV DB postprocessor for one strip size."""
 
+    size: tuple[int, int]
+    request: Any
+    detector: Any
+    semaphore: Optional[threading.Semaphore] = None
+    in_buf: Optional[np.ndarray] = None
+    out_buf: Optional[np.ndarray] = None
+    scores_buf: Optional[np.ndarray] = None
 
-def _conv3x3_of_nearest(ops: Any, x_out: Any, weight: np.ndarray, scale: int, sw_in: Any = None) -> Any:
-    """Replace ``Conv3x3(Nearest(x, scale), weight, pad=1)`` with exact low-res convolutions + ``DepthToSpace``."""
-    sub = _nearest_subkernels(weight, scale)
-    computed = {}
-    for key, (kern, pb, pe) in sub.items():
-        w_node = _contract_kernel(ops, kern, sw_in) if sw_in is not None else ops.constant(kern)
-        computed[key] = ops.convolution(x_out, w_node, [1, 1], pb, pe, [1, 1])
-    blocks = [
-        computed[(0 if dy == 0 else (2 if dy == scale - 1 else 1), 0 if dx == 0 else (2 if dx == scale - 1 else 1))]
-        for dy in range(scale) for dx in range(scale)
-    ]
-    return ops.depth_to_space(ops.concat(blocks, 1), "blocks_first", scale)
+    def detect(self, frame: np.ndarray) -> Any:
+        if self.in_buf is not None and self.out_buf is not None:
+            if frame.dtype == np.uint8:
+                cv2.LUT(frame, _INPUT_LUT, self.in_buf[0])
+            else:
+                np.subtract(frame, _MEAN_BGR, out=self.in_buf[0], dtype=np.float32)
+                self.in_buf[0] *= np.float32(1.0 / 255.0)
+            if self.semaphore is not None:
+                with self.semaphore:
+                    self.request.infer()
+            else:
+                self.request.infer()
+            if self.scores_buf is not None:
+                view = self.out_buf[0]
+                if float(view.max()) <= 0.3:
+                    return []
+                self.scores_buf[0::2, 0::2] = view[:, :, 0]
+                self.scores_buf[0::2, 1::2] = view[:, :, 1]
+                self.scores_buf[1::2, 0::2] = view[:, :, 2]
+                self.scores_buf[1::2, 1::2] = view[:, :, 3]
+                return self.detector.detect(self.scores_buf)[0]
+            if float(self.out_buf.max()) <= 0.3:
+                return []
+            return self.detector.detect(self.out_buf)[0]
 
-
-def _contract_kernel(ops: Any, w_out: np.ndarray, sw_in: Any) -> Any:
-    """Contract static ``[Cout, Cmid, kh, kw]`` with dynamic ``[Cmid, Cin]`` into ``[Cout, Cin, kh, kw]``."""
-    cout, cmid, kh, kw = w_out.shape
-    cin = int(sw_in.get_output_partial_shape(0)[1].get_length())
-    w2d = np.ascontiguousarray(w_out.transpose(0, 2, 3, 1).reshape(cout * kh * kw, cmid))
-    mm = ops.matmul(ops.constant(w2d), sw_in, False, False)
-    return ops.transpose(
-        ops.reshape(mm, ops.constant(np.array([cout, kh, kw, cin], dtype=np.int64)), False),
-        ops.constant(np.array([0, 3, 1, 2], dtype=np.int64)),
-    )
-
-
-def _is_nearest_floor(op: Any, scale: int) -> bool:
-    if op.get_type_name() != "Interpolate":
-        return False
-    attrs = op.get_attributes()
-    if (attrs.get("mode") != "nearest" or attrs.get("nearest_mode") != "floor"
-            or attrs.get("coordinate_transformation_mode") != "asymmetric"
-            or attrs.get("pads_begin") != [0, 0, 0, 0] or attrs.get("pads_end") != [0, 0, 0, 0]):
-        return False
-    in_s = list(op.input_value(0).get_shape())
-    out_s = list(op.output(0).get_shape())
-    return len(in_s) == 4 and in_s[:2] == out_s[:2] and out_s[2] == in_s[2] * scale and out_s[3] == in_s[3] * scale
-
-
-def _is_std_conv(op: Any, k: int, pad: int) -> bool:
-    if op.get_type_name() != "Convolution" or op.input_value(1).get_node().get_type_name() != "Constant":
-        return False
-    attrs = op.get_attributes()
-    w_shape = list(op.input_value(1).get_shape())
-    return (attrs.get("strides") == [1, 1] and attrs.get("dilations") == [1, 1]
-            and attrs.get("pads_begin") == [pad, pad] and attrs.get("pads_end") == [pad, pad]
-            and len(w_shape) == 4 and w_shape[2:] == [k, k])
-
-
-def _consumers(op: Any) -> set[Any]:
-    return {ti.get_node() for ti in op.output(0).get_target_inputs()}
-
-
-def _input_nodes(op: Any) -> set[Any]:
-    return {inp.get_source_output().get_node() for inp in op.inputs()}
-
-
-def _reaches_only_result(op: Any) -> bool:
-    """True when ``op`` feeds only shape-squeezing ops directly into the single model Result."""
-    cur = op
-    for _ in range(4):
-        outs = _consumers(cur)
-        if len(outs) != 1:
-            return False
-        nxt = next(iter(outs))
-        if nxt.get_type_name() == "Result":
-            return True
-        if nxt.get_type_name() not in ("Squeeze", "Reshape"):
-            return False
-        cur = nxt
-    return False
-
-
-def _optimize_ppocr_model(ov: Any, net: Any, width: int, height: int) -> tuple[Any, bool]:
-    """Apply exact FP32 algebraic rewrites to PP-OCRv3's FPN neck, DB head, and final 2x upsample.
-
-    Returns ``(model, optimized)``. Leaves the network untouched if any expected layer, shape,
-    wiring, or attribute differs (e.g. after a model or OpenVINO update).
-    """
-    if width % 32 or height % 32:
-        return net, False
-    ops = ov.opset13
-    by_name = {op.get_friendly_name(): op for op in net.get_ops()}
-    needed = (
-        "p2o.Conv.53", "p2o.GlobalAveragePool.4", "p2o.HardSigmoid.2", "p2o.Mul.4", "p2o.Add.36",
-        "p2o.Resize.1", "p2o.Add.46", "p2o.Conv.65",
-        "p2o.Conv.56", "p2o.GlobalAveragePool.6", "p2o.HardSigmoid.3", "p2o.Mul.6", "p2o.Add.42",
-        "p2o.Resize.2", "p2o.Add.48", "p2o.Conv.68",
-        "p2o.Concat.0", "p2o.Conv.71", "p2o.ConvTranspose.2", "p2o.Add.76", "p2o.Sigmoid.0",
-    )
-    if not all(name in by_name for name in needed):
-        return net, False
-
-    conv53, gap4, hsig2, mul4, add36, resize1, add46, conv65 = (by_name[n] for n in needed[:8])
-    conv56, gap6, hsig3, mul6, add42, resize2, add48, conv68 = (by_name[n] for n in needed[8:16])
-    concat0, conv71, ct2, add76, sig0 = (by_name[n] for n in needed[16:])
-
-    # Validate every assumption so a different model file safely keeps the untouched graph.
-    if len(concat0.inputs()) != 4 or concat0.get_type_name() != "Concat" or concat0.get_attributes().get("axis") != 1:
-        return net, False
-    r3, r4, r5 = (concat0.input_value(i).get_node() for i in range(3))
-    ct2_attrs = ct2.get_attributes()
-    if not (
-        _is_std_conv(conv53, 1, 0) and list(conv53.input_value(1).get_shape()) == [96, 24, 1, 1]
-        and _is_std_conv(conv56, 1, 0) and list(conv56.input_value(1).get_shape()) == [96, 16, 1, 1]
-        and _is_std_conv(conv65, 3, 1) and list(conv65.input_value(1).get_shape()) == [24, 96, 3, 3]
-        and _is_std_conv(conv68, 3, 1) and list(conv68.input_value(1).get_shape()) == [24, 96, 3, 3]
-        and _is_std_conv(conv71, 3, 1) and list(conv71.input_value(1).get_shape()) == [24, 96, 3, 3]
-        and list(hsig2.output(0).get_shape()) == [1, 96, 1, 1]
-        and list(hsig3.output(0).get_shape()) == [1, 96, 1, 1]
-        and mul4.get_type_name() == "Multiply" and _input_nodes(mul4) == {conv53, hsig2}
-        and add36.get_type_name() == "Add" and _input_nodes(add36) == {conv53, mul4}
-        and add46.get_type_name() == "Add" and _input_nodes(add46) == {add36, resize1}
-        and _consumers(conv53) <= {gap4, mul4, add36} | {op for op in _consumers(conv53) if op.get_type_name() == "ShapeOf"}
-        and _consumers(add46) == {conv65, resize2}
-        and conv65.input_value(0).get_node() == add46 and resize2.input_value(0).get_node() == add46
-        and mul6.get_type_name() == "Multiply" and _input_nodes(mul6) == {conv56, hsig3}
-        and add42.get_type_name() == "Add" and _input_nodes(add42) == {conv56, mul6}
-        and add48.get_type_name() == "Add" and _input_nodes(add48) == {add42, resize2}
-        and _consumers(conv56) <= {gap6, mul6, add42} | {op for op in _consumers(conv56) if op.get_type_name() == "ShapeOf"}
-        and _consumers(add48) == {conv68} and conv68.input_value(0).get_node() == add48
-        and _is_nearest_floor(resize1, 2) and _is_nearest_floor(resize2, 2)
-        and _is_nearest_floor(r3, 8) and _is_nearest_floor(r4, 4) and _is_nearest_floor(r5, 2)
-        and all(list(concat0.input_value(i).get_shape())[1] == 24 for i in range(4))
-        and conv71.input_value(0).get_node() == concat0
-        and ct2.get_type_name() == "ConvolutionBackpropData"
-        and ct2.input_value(1).get_node().get_type_name() == "Constant"
-        and list(ct2.input_value(1).get_shape()) == [24, 1, 2, 2]
-        and ct2_attrs.get("strides") == [2, 2] and ct2_attrs.get("dilations") == [1, 1]
-        and ct2_attrs.get("pads_begin") == [0, 0] and ct2_attrs.get("pads_end") == [0, 0]
-        and ct2_attrs.get("output_padding") == [0, 0]
-        and add76.get_type_name() == "Add" and add76.input_value(0).get_node() == ct2
-        and add76.input_value(1).get_node().get_type_name() == "Constant"
-        and sig0.get_type_name() == "Sigmoid" and sig0.input_value(0).get_node() == add76
-        and _reaches_only_result(sig0)
-    ):
-        return net, False
-
-    axes_hw = ops.constant(np.array([2, 3], dtype=np.int64))
-    one = ops.constant(np.float32(1.0))
-
-    # FPN level 2 (1/8 res): defer 24->96 expansion and 2x upsample into Conv65 and level 1.
-    x24 = conv53.input_value(0)
-    w53 = conv53.input_value(1).get_node().get_data()
-    w65 = conv65.input_value(1).get_node().get_data()
-    p2 = resize1.input_value(0)
-    gap96_2 = ops.convolution(
-        ops.reduce_mean(x24, axes_hw, keep_dims=True),
-        ops.constant(np.ascontiguousarray(w53)), [1, 1], [0, 0], [0, 0], [1, 1],
-    )
-    for ti in list(gap4.output(0).get_target_inputs()):
-        ti.replace_source_output(gap96_2.output(0))
-    s96_2 = ops.add(ops.reshape(hsig2.output(0), ops.constant(np.array([96, 1], dtype=np.int64)), False), one)
-    sw53 = ops.multiply(s96_2, ops.constant(np.ascontiguousarray(w53[:, :, 0, 0])))
-    out65 = ops.add(
-        ops.convolution(x24, _contract_kernel(ops, w65, sw53), [1, 1], [1, 1], [1, 1], [1, 1]),
-        _conv3x3_of_nearest(ops, p2, w65, 2),
-    )
-    for ti in list(conv65.output(0).get_target_inputs()):
-        ti.replace_source_output(out65.output(0))
-
-    # FPN level 1 (1/4 res): fold 16->96 expansion into Conv68 and keep P2/X24 at low resolution.
-    x16 = conv56.input_value(0)
-    w56 = conv56.input_value(1).get_node().get_data()
-    w68 = conv68.input_value(1).get_node().get_data()
-    gap96_1 = ops.convolution(
-        ops.reduce_mean(x16, axes_hw, keep_dims=True),
-        ops.constant(np.ascontiguousarray(w56)), [1, 1], [0, 0], [0, 0], [1, 1],
-    )
-    for ti in list(gap6.output(0).get_target_inputs()):
-        ti.replace_source_output(gap96_1.output(0))
-    s96_1 = ops.add(ops.reshape(hsig3.output(0), ops.constant(np.array([96, 1], dtype=np.int64)), False), one)
-    sw56 = ops.multiply(s96_1, ops.constant(np.ascontiguousarray(w56[:, :, 0, 0])))
-    out68 = ops.add(
-        ops.add(
-            ops.convolution(x16, _contract_kernel(ops, w68, sw56), [1, 1], [1, 1], [1, 1], [1, 1]),
-            _conv3x3_of_nearest(ops, x24, w68, 2, sw_in=sw53),
-        ),
-        _conv3x3_of_nearest(ops, p2, w68, 4),
-    )
-    for ti in list(conv68.output(0).get_target_inputs()):
-        ti.replace_source_output(out68.output(0))
-
-    # DB head: split Conv71 across the four concatenated pyramid branches before nearest upsampling.
-    w71 = conv71.input_value(1).get_node().get_data()
-    sum71 = ops.add(
-        ops.add(
-            ops.convolution(concat0.input_value(3), ops.constant(np.ascontiguousarray(w71[:, 72:96])), [1, 1], [1, 1], [1, 1], [1, 1]),
-            _conv3x3_of_nearest(ops, r5.input_value(0), w71[:, 48:72], 2),
-        ),
-        ops.add(
-            _conv3x3_of_nearest(ops, r4.input_value(0), w71[:, 24:48], 4),
-            _conv3x3_of_nearest(ops, r3.input_value(0), w71[:, 0:24], 8),
-        ),
-    )
-    for ti in list(conv71.output(0).get_target_inputs()):
-        ti.replace_source_output(sum71.output(0))
-
-    # Replace stride-2 2x2 ConvTranspose (24->1) with an exact 1x1 conv (24->4) + NHWC unpack.
-    w_ct2 = ct2.input_value(1).get_node().get_data()
-    b_ct2 = add76.input_value(1).get_node().get_data()
-    w_1x1 = np.ascontiguousarray(np.transpose(w_ct2, (2, 3, 1, 0)).reshape(4, 24, 1, 1))
-    b_1x1 = np.broadcast_to(b_ct2.reshape(-1)[0], (1, 4, 1, 1)).astype(np.float32).copy()
-    sig_out = ops.sigmoid(ops.add(
-        ops.convolution(ct2.input_value(0), ops.constant(w_1x1), [1, 1], [0, 0], [0, 0], [1, 1]),
-        ops.constant(b_1x1),
-    ))
-    model = ov.Model([sig_out], net.get_parameters(), "ppocr_fast")
-    ppp = ov.preprocess.PrePostProcessor(model)
-    ppp.input().tensor().set_element_type(ov.Type.f32).set_layout(ov.Layout("NHWC")).set_shape([1, height, width, 3])
-    ppp.input().model().set_layout(ov.Layout("NCHW"))
-    ppp.output().model().set_layout(ov.Layout("NCHW"))
-    ppp.output().tensor().set_layout(ov.Layout("NHWC"))
-    return ppp.build(), True
+        blob = cv2.dnn.blobFromImage(frame, 1 / 255.0, self.size, _MEAN_BGR)
+        if self.semaphore is not None:
+            with self.semaphore:
+                scores = self.request.infer(blob, share_inputs=True, share_outputs=True)[0]
+        else:
+            scores = self.request.infer(blob, share_inputs=True, share_outputs=True)[0]
+        return self.detector.detect(scores)[0]
 
 
 @cache
@@ -373,7 +183,7 @@ def _cpu_model(size: tuple[int, int]) -> Any:
         net.reshape([1, 3, height, width])
         optimized = False
         try:
-            net, optimized = _optimize_ppocr_model(ov, net, width, height)
+            net, optimized = rewrite_ppocrv3(ov, net, TEXT_MODEL_PATH, width, height)
         except Exception as exc:
             logger.warning("text_graph_opt_fallback error=%s", type(exc).__name__)
             net = _ov_core.read_model(str(TEXT_MODEL_PATH))
@@ -410,81 +220,43 @@ def _stream_semaphore(size: tuple[int, int], model: Any) -> Optional[threading.S
     return sem
 
 
+def _make_cpu_runner(model: Any, size: tuple[int, int], semaphore: Optional[threading.Semaphore]) -> _CpuRunner:
+    # TextDetectionModel_DB takes a network. Feed it the already computed probability map,
+    # collapsing the two singleton axes of its input (1 x 1 x H x W) back to H x W.
+    identity = cv2.dnn.Net()
+    identity.addLayerToPrev("map", "Flatten", cv2.CV_32F, {"axis": 0, "end_axis": 2})
+    detector = _detector(identity)
+    detector.setInputParams(1.0, size)
+    request = model.create_infer_request()
+    width, height = size
+    in_buf = out_buf = scores_buf = None
+    if hasattr(request, "get_input_tensor") and hasattr(request, "get_output_tensor"):
+        in_tensor = request.get_input_tensor()
+        out_tensor = request.get_output_tensor()
+        if tuple(in_tensor.shape) == (1, height, width, 3):
+            in_buf = in_tensor.data
+            out_buf = out_tensor.data
+            if tuple(out_tensor.shape) == (1, height // 2, width // 2, 4):
+                scores_buf = np.empty((height, width), dtype=np.float32)
+    return _CpuRunner(size, request, detector, semaphore, in_buf, out_buf, scores_buf)
+
+
 def _cpu_text(frame: np.ndarray, size: tuple[int, int]) -> Any:
     """Use OpenCV for both the input and the boxes. Run the network itself on the CPU in full precision."""
-    cache_map: Optional[Dict[tuple[int, int], Any]] = getattr(_local, "cpu_cache", None)
-    if cache_map is None:
-        cache_map = {}
-        _local.cpu_cache = cache_map
     try:
-        if size not in cache_map:
-            _local.cpu = None
+        if getattr(_local, "cpu_size", None) != size:
+            _local.cpu_size, _local.cpu = size, None
             with _compile_lock:
                 model = _cpu_model(size)
                 sem = _stream_semaphore(size, model) if model is not None else None
             if model is None:
-                cache_map[size] = None
                 return None
-            # TextDetectionModel_DB takes a network. Feed it the already computed probability map,
-            # collapsing the two singleton axes of its input (1 x 1 x H x W) back to H x W.
-            identity = cv2.dnn.Net()
-            identity.addLayerToPrev("map", "Flatten", cv2.CV_32F, {"axis": 0, "end_axis": 2})
-            detector = _detector(identity)
-            detector.setInputParams(1.0, size)
-            request = model.create_infer_request()
-            width, height = size
-            in_buf = out_buf = scores_buf = None
-            nhwc_in = packed_out = False
-            if hasattr(request, "get_input_tensor") and hasattr(request, "get_output_tensor"):
-                in_tensor = request.get_input_tensor()
-                out_tensor = request.get_output_tensor()
-                in_buf = in_tensor.data
-                out_buf = out_tensor.data
-                nhwc_in = tuple(in_tensor.shape) == (1, height, width, 3)
-                packed_out = tuple(out_tensor.shape) == (1, height // 2, width // 2, 4)
-                if packed_out:
-                    scores_buf = np.empty((height, width), dtype=np.float32)
-            cache_map[size] = (request, detector, sem, in_buf, out_buf, nhwc_in, packed_out, scores_buf)
-        entry = cache_map[size]
-        _local.cpu = entry
-        if entry is None:
+            _local.cpu = _make_cpu_runner(model, size, sem)
+        if _local.cpu is None:
             return None
-        request, detector, sem, in_buf, out_buf, nhwc_in, packed_out, scores_buf = entry
-        if nhwc_in and in_buf is not None:
-            if frame.dtype == np.uint8:
-                cv2.LUT(frame, _INPUT_LUT, in_buf[0])
-            else:
-                np.subtract(frame, _MEAN_BGR, out=in_buf[0], dtype=np.float32)
-                in_buf[0] *= np.float32(1.0 / 255.0)
-            if sem is not None:
-                with sem:
-                    request.infer()
-            else:
-                request.infer()
-            if packed_out:
-                view = out_buf[0]
-                if float(view.max()) <= 0.3:
-                    return []
-                scores_buf[0::2, 0::2] = view[:, :, 0]
-                scores_buf[0::2, 1::2] = view[:, :, 1]
-                scores_buf[1::2, 0::2] = view[:, :, 2]
-                scores_buf[1::2, 1::2] = view[:, :, 3]
-                scores = scores_buf
-            else:
-                scores = out_buf
-                if float(scores.max()) <= 0.3:
-                    return []
-        else:
-            blob = cv2.dnn.blobFromImage(frame, 1 / 255.0, size, _MEAN_BGR)
-            if sem is not None:
-                with sem:
-                    scores = request.infer(blob, share_inputs=True, share_outputs=True)[0]
-            else:
-                scores = request.infer(blob, share_inputs=True, share_outputs=True)[0]
-        return detector.detect(scores)[0]
+        return _local.cpu.detect(frame)
     except Exception as exc:
         _local.cpu = None
-        cache_map[size] = None
         logger.warning("text_inference_failed error=%s", type(exc).__name__)
         return None
 

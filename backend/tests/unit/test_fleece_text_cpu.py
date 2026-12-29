@@ -120,17 +120,14 @@ def test_switching_shapes_on_one_thread_rebinds_the_detector(portrait, monkeypat
     monkeypatch.setattr(paint, "fleece_job", lambda: False)
     expected = [paint.detect_text(image) for image in images]
     monkeypatch.setattr(paint, "fleece_job", lambda: True)
-    seen_requests = []
     for image, lines in zip(images, expected):
         assert paint.detect_text(image) == lines
         assert paint._local.cpu is not None
-        seen_requests.append(paint._local.cpu[0])
-    # Returning to a shape already prepared on this thread reuses its InferRequest.
-    assert seen_requests[0] is seen_requests[3]
+        assert paint._local.cpu.size == (image.shape[1], image.shape[0])
 
 
 @pytest.mark.skipif(find_spec("openvino") is None, reason="requires the fleece extra")
-def test_graph_rewrite_activates_and_handles_readonly_noncontiguous_and_blank(portrait, monkeypatch):
+def test_packed_inference_handles_readonly_noncontiguous_float_and_blank(portrait, monkeypatch):
     text = np.roll(portrait, -600, axis=0)[:416]
     # Non-contiguous read-only view with a trailing extra column.
     padded = np.zeros((416, paint.TRACK_WIDTH + 8, 3), dtype=np.uint8)
@@ -145,53 +142,127 @@ def test_graph_rewrite_activates_and_handles_readonly_noncontiguous_and_blank(po
 
     monkeypatch.setattr(paint, "fleece_job", lambda: True)
     assert paint.detect_text(view) == expected
-    req, detector, _sem, in_buf, out_buf, nhwc_in, packed_out, _scores = paint._local.cpu
-    assert nhwc_in and packed_out
-    assert in_buf.shape == (1, 416, paint.TRACK_WIDTH, 3)
-    assert out_buf.shape == (1, 208, paint.TRACK_WIDTH // 2, 4)
-    assert req is not None
+    runner = paint._local.cpu
+    assert isinstance(runner, paint._CpuRunner)
+    assert runner.in_buf is not None and runner.in_buf.shape == (1, 416, paint.TRACK_WIDTH, 3)
+    assert runner.out_buf is not None and runner.out_buf.shape == (1, 208, paint.TRACK_WIDTH // 2, 4)
+    assert runner.scores_buf is not None and runner.scores_buf.shape == (416, paint.TRACK_WIDTH)
 
     # Float32 input also stays on the accelerated path.
     assert paint.detect_text(text.astype(np.float32)) == expected
 
     # Blank frames short-circuit before invoking OpenCV postprocessing.
     blank = np.zeros_like(text)
-    fail_det = SimpleNamespace(detect=lambda *_: pytest.fail("should short-circuit empty map"))
-    paint._local.cpu_cache[(paint.TRACK_WIDTH, 416)] = (req, fail_det, _sem, in_buf, out_buf, nhwc_in, packed_out, _scores)
+    runner.detector = SimpleNamespace(detect=lambda *_: pytest.fail("should short-circuit empty map"))
     assert paint.detect_text(blank) == []
 
 
 @pytest.mark.skipif(find_spec("openvino") is None, reason="requires the fleece extra")
-def test_graph_rewrite_falls_back_on_unsupported_shape_or_unexpected_model(portrait, monkeypatch):
+def test_mismatched_digest_version_shape_and_errors_fall_back_to_plain_model(portrait, monkeypatch):
     import openvino as ov
 
+    from src.media import _ppocr_ov
+
     core = ov.Core()
-    # Non-32-aligned shape leaves the network untouched.
     plain = core.read_model(str(paint.TEXT_MODEL_PATH))
-    out, optimized = paint._optimize_ppocr_model(ov, plain, paint.TRACK_WIDTH, 100)
+    text = np.roll(portrait, -600, axis=0)[:416]
+    monkeypatch.setattr(paint, "fleece_job", lambda: False)
+    expected = paint.detect_text(text)
+    assert expected
+
+    # Non-32-aligned shape leaves the network untouched.
+    out, optimized = _ppocr_ov.rewrite_ppocrv3(ov, plain, paint.TEXT_MODEL_PATH, paint.TRACK_WIDTH, 100)
     assert out is plain and not optimized
 
-    # An unrelated graph structure leaves the network untouched.
-    param = ov.opset13.parameter([1, 3, 64, 64], np.float32)
-    dummy = ov.Model([ov.opset13.relu(param)], [param], "dummy")
-    out, optimized = paint._optimize_ppocr_model(ov, dummy, 64, 64)
-    assert out is dummy and not optimized
+    # Mismatched OpenVINO runtime version leaves the network untouched.
+    fake_ov = SimpleNamespace(__version__="2027.0.0-12345-abc")
+    out, optimized = _ppocr_ov.rewrite_ppocrv3(fake_ov, plain, paint.TEXT_MODEL_PATH, paint.TRACK_WIDTH, 416)
+    assert out is plain and not optimized
 
-    # If the graph rewrite raises (e.g. after an OpenVINO update), _cpu_model compiles the untouched model.
-    monkeypatch.setattr(paint, "_optimize_ppocr_model", lambda *_: (_ for _ in ()).throw(RuntimeError("opset changed")))
-    paint._cpu_model.cache_clear()
-    try:
-        model = paint._cpu_model((paint.TRACK_WIDTH, 416))
-        assert model is not None
-        req = model.create_infer_request()
-        assert tuple(req.get_input_tensor().shape) == (1, 3, 416, paint.TRACK_WIDTH)
-        text = np.roll(portrait, -600, axis=0)[:416]
-        monkeypatch.setattr(paint, "fleece_job", lambda: False)
-        expected = paint.detect_text(text)
-        monkeypatch.setattr(paint, "fleece_job", lambda: True)
-        assert paint.detect_text(text) == expected
-    finally:
+    # Mismatched shipped ONNX digest compiles the plain NCHW model and preserves results.
+    with monkeypatch.context() as mp:
+        mp.setattr(_ppocr_ov, "MODEL_SHA256", "0" * 64)
+        mp.setattr(paint, "_local", local())
         paint._cpu_model.cache_clear()
+        try:
+            mp.setattr(paint, "fleece_job", lambda: True)
+            assert paint.detect_text(text) == expected
+            runner = paint._local.cpu
+            assert isinstance(runner, paint._CpuRunner)
+            assert runner.in_buf is None and runner.scores_buf is None
+            assert tuple(runner.request.get_input_tensor().shape) == (1, 3, 416, paint.TRACK_WIDTH)
+        finally:
+            paint._cpu_model.cache_clear()
+
+    # Rewrite exception falls back to compiling the untouched model cleanly.
+    with monkeypatch.context() as mp:
+        mp.setattr(paint, "rewrite_ppocrv3", lambda *_: (_ for _ in ()).throw(RuntimeError("opset changed")))
+        mp.setattr(paint, "_local", local())
+        paint._cpu_model.cache_clear()
+        try:
+            mp.setattr(paint, "fleece_job", lambda: True)
+            assert paint.detect_text(text) == expected
+            runner = paint._local.cpu
+            assert isinstance(runner, paint._CpuRunner)
+            assert runner.in_buf is None and runner.scores_buf is None
+        finally:
+            paint._cpu_model.cache_clear()
+
+    # Compile failure on the rewritten graph also retries on the untouched model.
+    with monkeypatch.context() as mp:
+        if paint._ov_core is None:
+            paint._ov_core = ov.Core()
+        real_compile = paint._ov_core.compile_model
+        calls = []
+
+        def flaky_compile(net, device, config):
+            calls.append(tuple(net.input().get_shape()))
+            if len(calls) == 1:
+                raise RuntimeError("rewritten compile failed")
+            return real_compile(net, device, config)
+
+        mp.setattr(paint._ov_core, "compile_model", flaky_compile)
+        mp.setattr(paint, "_local", local())
+        paint._cpu_model.cache_clear()
+        try:
+            mp.setattr(paint, "fleece_job", lambda: True)
+            assert paint.detect_text(text) == expected
+            assert calls == [(1, 416, paint.TRACK_WIDTH, 3), (1, 3, 416, paint.TRACK_WIDTH)]
+        finally:
+            paint._cpu_model.cache_clear()
+
+
+@pytest.mark.skipif(find_spec("openvino") is None, reason="requires the fleece extra")
+@pytest.mark.parametrize("height", [416, 1280, 1312])
+def test_small_generated_text_matches_reference_detector(monkeypatch, height):
+    monkeypatch.setattr(paint, "_local", local())
+    monkeypatch.setenv("OPENVINO_TELEMETRY_OPTOUT", "1")
+    rng = np.random.default_rng(height)
+
+    # 1) Multi-line small light text on dark noisy background.
+    dark = rng.integers(15, 45, size=(height, paint.TRACK_WIDTH, 3), dtype=np.uint8)
+    for idx, (scale, thick, label) in enumerate([(0.7, 2, "Small subtitle line one"), (0.95, 2, "SECOND LINE HERE"), (1.25, 3, "Lower caption")]):
+        y = int(height * (0.22 + idx * 0.28))
+        cv2.putText(dark, label, (48 + idx * 20, y), cv2.FONT_HERSHEY_DUPLEX, scale, (245, 245, 245), thick, cv2.LINE_AA)
+
+    # 2) Small dark text on bright caption cards near top and bottom margins.
+    card = np.full((height, paint.TRACK_WIDTH, 3), 60, dtype=np.uint8)
+    for y0, scale, label in [(24, 0.75, "Top margin caption"), (height - 64, 0.85, "Bottom edge subtitle")]:
+        cv2.rectangle(card, (36, y0), (paint.TRACK_WIDTH - 36, y0 + 42), (242, 242, 242), -1)
+        cv2.putText(card, label, (52, y0 + 30), cv2.FONT_HERSHEY_SIMPLEX, scale, (18, 18, 18), 2, cv2.LINE_AA)
+
+    # 3) Blank frame.
+    blank = np.zeros((height, paint.TRACK_WIDTH, 3), dtype=np.uint8)
+
+    cases = [dark, card, blank]
+    monkeypatch.setattr(paint, "fleece_job", lambda: False)
+    expected = [paint.detect_text(img) for img in cases]
+    assert len(expected[0]) >= 3 and len(expected[1]) >= 2 and expected[2] == []
+
+    monkeypatch.setattr(paint, "fleece_job", lambda: True)
+    actual = [paint.detect_text(img) for img in cases]
+    assert actual == expected
+    assert isinstance(paint._local.cpu, paint._CpuRunner) and paint._local.cpu.scores_buf is not None
 
 
 def test_stream_semaphore_bounds_concurrent_infer_calls(portrait, monkeypatch):
