@@ -155,7 +155,7 @@ it("shows how far learning is on every page, live, with a way back to it", async
 
   act(() => emit("note", { clip_id: "b", text: "Quiet.", mood: "look", group: 1, learned: 2, total: 3 }));
   expect(sidebar).toHaveTextContent("2 of 3 clips");
-  const style = (id: string) => ({ id, position: 0, name: id, settings: {}, limits: [], kept: true, preset_id: null });
+  const style = (id: string) => ({ id, position: 0, name: id, settings: {}, logo: null, limits: [], kept: true, preset_id: null });
   act(() => emit("run", { run: runOf([], { status: "ready", styles: [style("x"), style("y")] }) }));
   expect(sidebar).toHaveTextContent("Your 2 styles are ready");
 

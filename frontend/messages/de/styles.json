@@ -248,6 +248,12 @@
     "notEnough": "Füge zuerst mindestens {count} Clips hinzu.",
     "failed": "Das Lernen konnte nicht starten. Deine Clips sind noch da. Versuch es noch einmal."
   },
+  "logo": {
+    "add": "Logo hinzufügen",
+    "change": "Logo ändern",
+    "title": "Logo für „{name}“",
+    "body": "Es kommt auf jeden Clip, den du mit dieser Vorlage machst. Zieh es an die Stelle, an der du es haben willst."
+  },
   "results": {
     "title": "{count, plural, one {Wir haben einen Stil gefunden} other {Wir haben # Stile gefunden}}",
     "body": "Die Namen sind nur Vorschläge, nenn sie, wie du willst. Wenn ein Stil noch nicht ganz passt, sag, was nicht stimmt, und er wird korrigiert.",

@@ -20,7 +20,7 @@ export type LearnedClip = {
   style_id: string | null;
 };
 export type LearnedStyle = {
-  id: string; position: number; name: string; settings: ClipPreset["settings"];
+  id: string; position: number; name: string; settings: ClipPreset["settings"]; logo: ClipPreset["logo"];
   /** What these clips do that a preset can't, in the person's language. */
   limits: string[]; kept: boolean; preset_id: string | null;
 };
@@ -59,7 +59,7 @@ export const discardRun = (run: string) => send<void>(`/runs/${id(run)}`, { meth
 export const createLearnKey = (run: string) => send<{ key: string; expires_at: string }>(`/runs/${id(run)}/key`, json("POST"));
 export const removeClip = (run: string, clip: string) => send<void>(`/runs/${id(run)}/clips/${id(clip)}`, { method: "DELETE" });
 export const startLearning = (run: string) => send<{ run: LearningRun }>(`/runs/${id(run)}/start`, json("POST"));
-export const updateStyle = (run: string, style: string, changes: Partial<Pick<LearnedStyle, "name" | "settings" | "kept">>) =>
+export const updateStyle = (run: string, style: string, changes: Partial<Pick<LearnedStyle, "name" | "settings" | "logo" | "kept">>) =>
   send<{ style: LearnedStyle }>(`/runs/${id(run)}/styles/${id(style)}`, json("PATCH", changes));
 export const saveStyles = (run: string) => send<{ presets: ClipPreset[] }>(`/runs/${id(run)}/save`, json("POST"));
 /** What to say is changed, in plain words, on settings that aren't stored yet: the caller saves what comes back. */

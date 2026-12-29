@@ -25,8 +25,8 @@ _CLIP = """id, run_id, position, filename, added_by, sha256, reference, size_byt
 _RUN_FIELDS = {"locale", "agent_notes", "agent_done", "error_code", "started_at", "heartbeat_at", "finished_at",
                "emailed_at", "media_expires_at", "media_deleted_at"}
 _CLIP_FIELDS = {"status", "note", "mood", "group_index", "observation", "style_id", "poster", "reference"}
-_STYLE_FIELDS = {"name", "settings", "limits", "kept", "preset_id"}
-_JSON_FIELDS = {"observation", "settings", "limits"}
+_STYLE_FIELDS = {"name", "settings", "logo", "limits", "kept", "preset_id"}
+_JSON_FIELDS = {"observation", "settings", "logo", "limits"}
 
 
 class RunFull(ValueError):
@@ -87,7 +87,7 @@ def clip_view(clip: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def style_view(style: Mapping[str, Any]) -> dict[str, Any]:
-    return {key: style[key] for key in ("id", "position", "name", "settings", "limits", "kept", "preset_id")}
+    return {key: style[key] for key in ("id", "position", "name", "settings", "logo", "limits", "kept", "preset_id")}
 
 
 class StyleLearningRepository:
@@ -542,16 +542,20 @@ class StyleLearningRepository:
         if len(existing) + len(styles) > MAX_PRESETS:
             raise BrandingLimitReached(f"You can keep up to {MAX_PRESETS} presets. Delete some first.")
         for style in styles:
+            logo = style["logo"]
+            # Whoever left the team since can't take its logo along.
+            if logo and await BrandingRepository.logo_info(db, workspace, logo["id"]) is None:
+                logo = None
             preset_id, number = None, 0
             while preset_id is None:
                 number += 1
                 # The unique index decides which names are taken, also by a preset saved at this moment.
                 preset_id = (await db.execute(
-                    text("""INSERT INTO clip_presets (id, user_id, team_id, name, settings)
-                            VALUES (:id, :user_id, :team_id, :name, CAST(:settings AS JSONB))
+                    text("""INSERT INTO clip_presets (id, user_id, team_id, name, settings, logo)
+                            VALUES (:id, :user_id, :team_id, :name, CAST(:settings AS JSONB), CAST(:logo AS JSONB))
                             ON CONFLICT DO NOTHING RETURNING id"""),
                     {"id": str(uuid4()), **workspace.columns, "name": _numbered(style["name"], number),
-                     "settings": json.dumps(style["settings"])},
+                     "settings": json.dumps(style["settings"]), "logo": json.dumps(logo) if logo else None},
                 )).scalar_one_or_none()
             await db.execute(
                 text("UPDATE learned_styles SET preset_id = :preset WHERE id = :id"),

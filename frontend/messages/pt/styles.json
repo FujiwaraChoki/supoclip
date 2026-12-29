@@ -248,6 +248,12 @@
     "notEnough": "Primeiro adicione pelo menos {count} clipes.",
     "failed": "Não foi possível começar. Seus clipes continuam aqui. Tente de novo."
   },
+  "logo": {
+    "add": "Adicionar logo",
+    "change": "Trocar logo",
+    "title": "Logo de “{name}”",
+    "body": "Aparece em todo clipe que você fizer com esta predefinição. Arraste para onde quiser."
+  },
   "results": {
     "title": "{count, plural, one {Encontramos um estilo} other {Encontramos # estilos}}",
     "body": "Os nomes são só sugestões: use os que quiser. Se um estilo não estiver certo, diga o que há de errado e ele será corrigido.",

@@ -248,6 +248,12 @@
     "notEnough": "Add at least {count} clips first.",
     "failed": "Couldn't start. Your clips are still here. Try again."
   },
+  "logo": {
+    "add": "Add logo",
+    "change": "Change logo",
+    "title": "Logo for “{name}”",
+    "body": "It goes on every clip you make with this preset. Drag it to where you want it."
+  },
   "results": {
     "title": "{count, plural, one {We found one style} other {We found # styles}}",
     "body": "Names are only suggestions, so call them what you like. If a style isn't quite right, say what's wrong and it gets corrected.",

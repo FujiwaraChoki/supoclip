@@ -3,9 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 
-import { EditIcon, InfoIcon, PauseIcon, PlayIcon, VideoIcon } from "@/components/icons";
+import { EditIcon, InfoIcon, PlusIcon, PauseIcon, PlayIcon, VideoIcon } from "@/components/icons";
 import { CorrectWithAi } from "@/components/style-learning/correct-with-ai";
-import { SamplePreview } from "@/components/style-learning/sample-picture";
+import { BrandedPreview, LogoDialog } from "@/components/style-learning/logo-dialog";
 import { changedRows, ideasFor, previewLook, type Row, type Settings } from "@/components/style-learning/settings";
 import { StyleWords } from "@/components/style-learning/style-words";
 import type { StyleChanges } from "@/components/style-learning/use-style-edits";
@@ -81,12 +81,14 @@ export function StyleCard({ run, style, clips, onEdit, onBusy }: {
   const [undo, setUndo] = useState<Settings[]>([]);
   const [changed, setChanged] = useState<{ rows: readonly Row[]; mark: number }>({ rows: [], mark: 0 });
   const [busy, setBusy] = useState(false);
+  const [branding, setBranding] = useState(false);
   useEffect(() => {
     if (!busy) return;
     onBusy(true);
     return () => onBusy(false);
   }, [busy, onBusy]);
   const { settings } = style;
+  const preview = { look: previewLook(settings), whole: settings.output_format === "vertical_fit" || settings.output_format === "original", captions: settings.add_subtitles !== false };
   const clip = clips.find((item) => item.id === picked) ?? clips.find((item) => item.has_video) ?? clips[0];
 
   const apply = async (next: Settings, history: Settings[]) => {
@@ -104,14 +106,17 @@ export function StyleCard({ run, style, clips, onEdit, onBusy }: {
       <div className="mx-auto flex w-full max-w-md gap-2.5 lg:mx-0 lg:w-auto lg:max-w-none">
         {clip && <figure className="min-w-0 flex-1 lg:flex-none"><OwnClip key={clip.id} run={run} clip={clip} /><figcaption className="mt-1.5 text-center text-[12.5px] text-muted-foreground">{t("results.yours")}</figcaption></figure>}
         <figure className="min-w-0 flex-1 lg:flex-none">
-          <SamplePreview look={previewLook(settings)} whole={settings.output_format === "vertical_fit" || settings.output_format === "original"} captions={settings.add_subtitles !== false} busy={busy} className={PICTURE} />
+          <BrandedPreview {...preview} logo={style.logo} busy={busy} className={PICTURE} />
           <figcaption className="mt-1.5 text-center text-[12.5px] text-muted-foreground">{t("results.preview")}</figcaption>
         </figure>
       </div>
       <div className="flex min-w-0 flex-col">
         <div className="flex items-start justify-between gap-3">
           <Name name={style.name} onRename={(name) => void onEdit({ name })} />
-          <Button type="button" variant="secondary" size="sm" aria-label={t("results.removeStyle", { name: style.name })} onClick={() => void onEdit({ kept: false })}>{t("results.remove")}</Button>
+          <div className="flex shrink-0 gap-1.5">
+            <Button type="button" variant="secondary" size="sm" aria-label={`${t(style.logo ? "logo.change" : "logo.add")}: ${style.name}`} onClick={() => setBranding(true)}>{style.logo ? <EditIcon className="size-3.5" /> : <PlusIcon className="size-3.5" />}{t(style.logo ? "logo.change" : "logo.add")}</Button>
+            <Button type="button" variant="secondary" size="sm" aria-label={t("results.removeStyle", { name: style.name })} onClick={() => void onEdit({ kept: false })}>{t("results.remove")}</Button>
+          </div>
         </div>
         <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm text-muted-foreground">
           <div className="flex pl-px">
@@ -137,6 +142,7 @@ export function StyleCard({ run, style, clips, onEdit, onBusy }: {
             onUndo={() => { const before = undo.at(-1); if (before) void apply(before, undo.slice(0, -1)); }} />
         </div>
       </div>
+      {branding && <LogoDialog name={style.name} logo={style.logo} preview={preview} onSave={(logo) => void onEdit({ logo })} onClose={() => setBranding(false)} />}
     </article>
   );
 }

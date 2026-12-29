@@ -106,8 +106,8 @@ export function ComposerPresets({ presets, failed, selected, look, templates = N
     try {
       const saved = await updatePreset(preset.id, changes);
       replace(saved);
-      // A new name leaves what is in the form alone; new settings are shown in it.
-      if (selected?.id === saved.id) onSelect(saved, changes.settings === undefined);
+      // A new name leaves what is in the form alone; new settings or another logo are shown in it.
+      if (selected?.id === saved.id) onSelect(saved, changes.settings === undefined && changes.logo === undefined);
       toast.success(t("presets.saved", { name: saved.name }));
       closeDialog();
       return null;

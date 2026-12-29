@@ -30,6 +30,7 @@ from src.style_learning.media import look_at
 from src.workers import media_cleanup
 from src.workers.job_queue import DuplicateJobError, JobQueue
 from tests.fixtures.factories import create_user
+from tests.unit.test_brand_logo import picture
 from tests.unit.test_media_replication import Store
 
 ME = "learner-me"
@@ -508,6 +509,26 @@ async def test_a_style_changes_only_through_the_presets_own_checks(client, learn
         assert code(await client.patch(path, headers=signed(), json=bad)) == (422, "INVALID_PRESET"), bad
     other = f"/style-learning/runs/{run['id']}/styles/{uuid4()}"
     assert code(await client.patch(other, headers=signed(), json={"kept": True})) == (404, "NOT_FOUND")
+
+
+async def logo_of(client, headers):
+    response = await client.post("/logos", headers=headers, files={"logo": ("logo.png", picture((400, 200)), "image/png")})
+    return {"id": response.json()["logo"]["id"], "x": 0.9, "y": 0.1, "size": 0.2, "opacity": 0.8, "enabled": True}
+
+
+async def test_a_logo_put_on_a_style_is_on_its_preset(client, learning, films, db_session):
+    mine, theirs = await logo_of(client, signed()), await logo_of(client, signed("learner-other"))
+    run = await ready_run(client, films, db_session, names=("Quiet", "Plain"))
+    path = f"/style-learning/runs/{run['id']}/styles"
+    first, second = (f"{path}/{style['id']}" for style in run["styles"])
+    assert run["styles"][0]["logo"] is None
+    assert (await client.patch(first, headers=signed(), json={"logo": mine})).json()["style"]["logo"] == mine
+    assert (await client.patch(first, headers=signed(), json={"name": "Calm"})).json()["style"]["logo"] == mine
+    assert (await client.patch(second, headers=signed(), json={"logo": theirs})).status_code in (404, 422)
+    await client.patch(second, headers=signed(), json={"logo": mine})
+    assert (await client.patch(second, headers=signed(), json={"logo": None})).json()["style"]["logo"] is None
+    saved = (await client.post(f"/style-learning/runs/{run['id']}/save", headers=signed())).json()["presets"]
+    assert {preset["name"]: preset["logo"] for preset in saved} == {"Calm": mine, "Plain": None}
 
 
 async def test_saving_from_two_tabs_makes_the_presets_once(client, learning, films, db_session):

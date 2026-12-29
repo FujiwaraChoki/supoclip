@@ -8,7 +8,7 @@ import { updateStyle, type LearnedStyle, type LearningRun } from "@/lib/style-le
 /** The run isn't where this page thinks it is: saved, started or discarded in another tab. */
 export const movedOn = (error: unknown) => error instanceof ApiRequestError && (error.code === "RUN_MOVED_ON" || error.code === "NOT_FOUND");
 
-export type StyleChanges = Partial<Pick<LearnedStyle, "name" | "settings" | "kept">>;
+export type StyleChanges = Partial<Pick<LearnedStyle, "name" | "settings" | "logo" | "kept">>;
 
 /**
  * Changes to a run's styles: shown at once, stored right after, and put back when that fails. Only the fields of the

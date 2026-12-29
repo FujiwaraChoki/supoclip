@@ -33,7 +33,7 @@ const run = (status: LearningRun["status"], changes: Partial<LearningRun> = {}):
   id: "r1", status, agent_notes: "", agent_done: false, error_code: null, started_at: null, finished_at: null, clips: [], styles: [], ...changes,
 });
 const settings = { output_format: "vertical", edit_style: { intensity: "bold", look: DEFAULT_OWN_LOOK } };
-const style = (id: string, name: string) => ({ id, position: 0, name, settings, limits: [], kept: true, preset_id: null });
+const style = (id: string, name: string) => ({ id, position: 0, name, settings, logo: null, limits: [], kept: true, preset_id: null });
 const learned = () => run("ready", { clips: ["a", "b", "c"].map((id) => clip(id, { style_id: "s1" })), styles: [style("s1", "Talk"), { ...style("s2", "Quiet"), position: 1 }] });
 
 /** The stream of live updates, spoken into by the tests. */
@@ -110,10 +110,10 @@ describe("the way through a run", () => {
     expect(screen.getByText("Add one more clip to start.")).toBeInTheDocument();
     expect(screen.getByText("Your agent is adding clips")).toBeInTheDocument();
     expect(start).toBeDisabled();
-    current = run("adding", { clips: [clip("a", { added_by: "agent" }), clip("b"), clip("c")], agent_notes: "Two shows.", agent_done: true });
+    current = run("adding", { clips: [clip("a", { added_by: "agent" }), clip("b"), clip("c")], agent_notes: "Bigger captions.", agent_done: true });
     tell("run", { run: current });
     expect(screen.getByText("Your agent is done")).toBeInTheDocument();
-    expect(screen.getByText("Two shows.", { exact: false })).toBeInTheDocument();
+    expect(screen.getByText("Bigger captions.", { exact: false })).toBeInTheDocument();
     await userEvent.click(start);
     expect(await screen.findByText("Screen learning")).toBeInTheDocument();
   });

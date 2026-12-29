@@ -61,7 +61,7 @@ it("says each note as it comes in, tells people they can go, and ends with their
   expect(onLeave).toHaveBeenCalled();
 
   const clips = ["a", "b", "c"].map((id) => clip(id, { status: "learned", note: `About ${id}.`, mood: "look", group: 0, style_id: "s" }));
-  const styles = [{ id: "s", position: 0, name: "Big captions", settings: { edit_style: { look: DEFAULT_OWN_LOOK } }, limits: [], kept: true, preset_id: null }];
+  const styles = [{ id: "s", position: 0, name: "Big captions", settings: { edit_style: { look: DEFAULT_OWN_LOOK } }, logo: null, limits: [], kept: true, preset_id: null }];
   act(() => emit("run", { run: runOf(clips, { status: "ready", styles }) }));
   await pass(12_000);
   expect(said()).toBe("Found your style.");

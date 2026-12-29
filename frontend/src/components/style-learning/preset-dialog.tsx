@@ -3,10 +3,11 @@
 import { useId, useRef, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 
+import { LogoControls } from "@/components/branding/logo-controls";
 import { CloseIcon, TrashIcon } from "@/components/icons";
 import { CorrectWithAi } from "@/components/style-learning/correct-with-ai";
 import { DeletePresetDialog } from "@/components/style-learning/delete-preset-dialog";
-import { SamplePreview } from "@/components/style-learning/sample-picture";
+import { BrandedPreview, sameLogo } from "@/components/style-learning/logo-dialog";
 import {
   captionSize, changeLook, choose, colorName, lookOf, pausesOf, placeOf, previewLook, sameSettings, titleSize,
   type CaptionTemplateInfo, type Settings,
@@ -17,6 +18,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { parseLogo } from "@/lib/brand-logo";
 import { CLIP_LENGTHS } from "@/lib/clip-duration";
 import { lookFromPreset, MAX_PRESET_NAME, type ClipPreset } from "@/lib/clip-presets";
 import type { Pace } from "@/lib/own-look";
@@ -24,7 +26,7 @@ import { cn } from "@/lib/utils";
 
 const PALETTE = ["#22E36A", "#1FD6C4", "#3D8BFF", "#A259FF", "#FF5FA8", "#FF3B30", "#FF8A1F", "#FFE11A", "#FFFFFF"];
 
-export type PresetChanges = Partial<Pick<ClipPreset, "name" | "settings">>;
+export type PresetChanges = Partial<Pick<ClipPreset, "name" | "settings" | "logo">>;
 
 /** What the controls show, so a correction can mark the ones it changed. */
 function shown(settings: Settings): Record<string, string> {
@@ -95,6 +97,8 @@ export function PresetDialog({ preset, templates, canCorrect, onSave, onDelete, 
   const original = preset.settings;
   const [name, setName] = useState(preset.name);
   const [settings, setSettings] = useState(original);
+  const originalLogo = parseLogo(preset.logo);
+  const [logo, setLogo] = useState(originalLogo);
   /** Settings before each correction. A change by hand ends it: undoing must not take that away. */
   const [undo, setUndo] = useState<Settings[]>([]);
   const [marked, setMarked] = useState<{ rows: readonly string[]; mark: number }>({ rows: [], mark: 0 });
@@ -109,10 +113,12 @@ export function PresetDialog({ preset, templates, canCorrect, onSave, onDelete, 
   const form = lookFromPreset({ settings, logo: null });
   const settingsChanged = !sameSettings(settings, original);
   const renamed = name.trim() !== preset.name;
-  const dirty = settingsChanged || renamed;
+  const logoChanged = !sameLogo(logo, originalLogo);
+  const dirty = settingsChanged || renamed || logoChanged;
   const busy = correcting || saving;
 
   const edit = (next: Settings) => { setSettings(next); setUndo([]); setAsking(false); setProblem(null); };
+  const brand = (next: typeof logo) => { setLogo(next); setAsking(false); setProblem(null); };
   /** Settings that come from a correction or from undoing one: say what they changed. */
   const replace = (next: Settings) => {
     const before = shown(settings), after = shown(next);
@@ -135,7 +141,7 @@ export function PresetDialog({ preset, templates, canCorrect, onSave, onDelete, 
   const save = async () => {
     if (!dirty || !name.trim() || busy) return;
     setSaving(true);
-    setProblem(await onSave(preset, { ...(renamed ? { name: name.trim() } : {}), ...(settingsChanged ? { settings } : {}) }));
+    setProblem(await onSave(preset, { ...(renamed ? { name: name.trim() } : {}), ...(settingsChanged ? { settings } : {}), ...(logoChanged ? { logo } : {}) }));
     setSaving(false);
   };
 
@@ -155,8 +161,8 @@ export function PresetDialog({ preset, templates, canCorrect, onSave, onDelete, 
           </div>
           <div className="grid min-h-0 gap-5 overflow-y-auto px-5 pb-6 pt-3 sm:grid-cols-[minmax(0,232px)_minmax(0,1fr)] sm:gap-7 sm:px-6">
             <div className="self-start sm:sticky sm:top-0">
-              <SamplePreview look={previewLook(settings, templates)} whole={form.outputFormat === "vertical_fit" || form.outputFormat === "original"} captions={form.addSubtitles} busy={correcting}
-                className="mx-auto w-[132px] overflow-hidden rounded-xl sm:w-full" />
+              <BrandedPreview logo={logo} onLogo={busy ? undefined : brand} look={previewLook(settings, templates)} whole={form.outputFormat === "vertical_fit" || form.outputFormat === "original"} captions={form.addSubtitles} busy={correcting}
+                className="mx-auto aspect-[9/16] w-[132px] overflow-hidden rounded-xl sm:w-full" />
               <p className="mt-2 text-center text-xs text-muted-foreground">{t("edit.preview")}</p>
             </div>
             <div className="min-w-0">
@@ -200,6 +206,11 @@ export function PresetDialog({ preset, templates, canCorrect, onSave, onDelete, 
                     {look.title.show && option("titleSize", t("edit.size"), (labelId) => <Segments labelId={labelId} value={titleSize(look)} options={sizes} onChange={(size) => edit(choose.titleSize(settings, original, size))} />)}
                   </>
                 )}
+                <div className="mb-2 mt-4 flex min-h-8 items-center justify-between">
+                  <h3 id={`${id}-logo`} className="text-sm font-semibold">{tHome("logo.title")}</h3>
+                  {logo && <Switch aria-labelledby={`${id}-logo`} checked={logo.enabled} onCheckedChange={(enabled) => brand({ ...logo, enabled })} />}
+                </div>
+                <LogoControls showSwitch={false} logo={logo} disabled={busy} onChange={brand} onRemove={() => brand(null)} />
                 <h3 className="mt-4 text-sm font-semibold">{t("edit.video")}</h3>
                 {option("framing", t("rows.framing"), (labelId) => (
                   <Segments labelId={labelId} value={form.outputFormat} onChange={(format) => edit({ ...settings, output_format: format })}

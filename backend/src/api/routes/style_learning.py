@@ -20,11 +20,11 @@ from starlette.datastructures import UploadFile
 from starlette.requests import ClientDisconnect
 
 from ...auth_headers import get_authenticated_user_id, resolve_auth_context
-from ...clip_presets import PresetError, clean_name, clean_settings
+from ...clip_presets import PresetError, clean_name, clean_settings, owned_logo
 from ...config import get_config
 from ...database import AsyncSessionLocal, get_db
 from ...media_storage import STORAGE_ERRORS, MediaStorage, is_s3
-from ...repositories.branding_repository import BrandingLimitReached
+from ...repositories.branding_repository import BrandingLimitReached, Workspace
 from ...repositories.style_learning_repository import (
     DuplicateClip, NothingKept, NotEnoughClips, RunFull, StyleLearningRepository as Repo, clip_view, style_view,
 )
@@ -332,7 +332,7 @@ async def note_watching(run_id: str, request: Request, db: AsyncSession = Depend
 
 @router.patch("/runs/{run_id}/styles/{style_id}")
 async def update_style(run_id: str, style_id: str, request: Request, db: AsyncSession = Depends(get_db)):
-    """Rename a style, change its settings, or say whether it is kept."""
+    """Rename a style, change its settings or its logo (null takes it off), or say whether it is kept."""
     run = await _own_run(run_id, request, db)
     payload = await _read_json_object(request)
     changes: dict[str, Any] = {}
@@ -341,6 +341,9 @@ async def update_style(run_id: str, style_id: str, request: Request, db: AsyncSe
             changes["name"] = clean_name(payload["name"])
         if "settings" in payload:
             changes["settings"] = clean_settings(payload["settings"] if payload["settings"] is not None else "")
+        if "logo" in payload:
+            logo = await owned_logo(db, Workspace(run["user_id"], run["team_id"]), payload["logo"])
+            changes["logo"] = logo.model_dump() if logo else None
         if "kept" in payload:
             if not isinstance(payload["kept"], bool):
                 raise PresetError(422, "INVALID_PRESET", "kept must be true or false")
@@ -440,7 +443,7 @@ async def _agent_says(db: AsyncSession, run: dict[str, Any], **words: Any) -> di
 
 @agent_router.post("/notes")
 async def agent_notes(request: Request, db: AsyncSession = Depends(get_db)):
-    """What the person said about their clips. Sent again, it replaces what was there."""
+    """What the person would like to be different from their clips. Sent again, it replaces what was there."""
     run = await run_of_key(request, db)
     notes = (await _read_json_object(request)).get("notes")
     notes = notes.replace("\x00", "").strip() if isinstance(notes, str) else ""

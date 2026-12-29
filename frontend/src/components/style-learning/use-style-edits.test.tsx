@@ -7,7 +7,7 @@ import { useStyleEdits } from "./use-style-edits";
 
 vi.mock("@/lib/style-learning", async (original) => ({ ...(await original<object>()), updateStyle: vi.fn() }));
 
-const style: LearnedStyle = { id: "s1", position: 0, name: "Style 1", settings: { clip_length: "auto" }, limits: [], kept: true, preset_id: null };
+const style: LearnedStyle = { id: "s1", position: 0, name: "Style 1", settings: { clip_length: "auto" }, logo: null, limits: [], kept: true, preset_id: null };
 const run = { id: "r1", status: "ready", styles: [style], clips: [] } as unknown as LearningRun;
 const failed = vi.fn();
 

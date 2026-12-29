@@ -86,7 +86,7 @@ it("moves a clip whose style turned out to be another, and takes back one that i
 it("ends with the styles once the run is ready, without a long queue in front of it", async () => {
   const ids = ["a", "b", "c", "d", "e", "f"];
   start(runOf(ids.map((id) => clip(id))));
-  const style = { id: "s", position: 0, name: "Style", settings: {}, limits: [], kept: true, preset_id: null };
+  const style = { id: "s", position: 0, name: "Style", settings: {}, logo: null, limits: [], kept: true, preset_id: null };
   show.update(runOf(ids.map((id) => learned(id)), { status: "ready", styles: [style] }));
   await pass(13_000);
   expect(said).toEqual(["start", "About f.", "last", "found 1"]);

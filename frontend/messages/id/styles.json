@@ -248,6 +248,12 @@
     "notEnough": "Tambahkan minimal {count} klip dulu.",
     "failed": "Tidak bisa dimulai. Klipmu masih ada di sini. Coba lagi."
   },
+  "logo": {
+    "add": "Tambah logo",
+    "change": "Ganti logo",
+    "title": "Logo untuk “{name}”",
+    "body": "Muncul di setiap klip yang kamu buat dengan preset ini. Seret ke tempat yang kamu mau."
+  },
   "results": {
     "title": "{count, plural, one {Kami menemukan # gaya} other {Kami menemukan # gaya}}",
     "body": "Namanya hanya saran, jadi ganti sesukamu. Kalau ada gaya yang kurang pas, bilang apa yang salah dan akan diperbaiki.",

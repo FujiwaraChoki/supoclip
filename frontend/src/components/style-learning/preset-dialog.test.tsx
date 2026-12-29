@@ -22,6 +22,9 @@ function open(preset: ClipPreset, canCorrect = false) {
 }
 const pick = (group: string, name: string) => userEvent.click(within(screen.getByRole("group", { name: group })).getByRole("radio", { name }));
 
+// The logo's sliders measure themselves.
+vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+
 describe("editing a preset", () => {
   it("saves only what was touched, and only once something was", async () => {
     const { onSave, save } = open(plain);
@@ -40,6 +43,19 @@ describe("editing a preset", () => {
     const { onSave } = open(plain);
     await userEvent.type(screen.getByRole("textbox", { name: "Name" }), " 2{Enter}");
     expect(onSave).toHaveBeenCalledWith(plain, { name: "Interview 2" });
+  });
+
+  it("switches and removes the preset's logo, and sends nothing else", async () => {
+    const logo = { id: "00000000-0000-4000-8000-000000000001", x: 0.9, y: 0.1, size: 0.2, opacity: 1, enabled: true };
+    const branded = { ...plain, logo };
+    const { onSave, save } = open(branded);
+    expect(save()).toBeDisabled();
+    await userEvent.click(screen.getByRole("switch", { name: "Logo" }));
+    await userEvent.click(save());
+    expect(onSave).toHaveBeenCalledWith(branded, { logo: { ...logo, enabled: false } });
+    await userEvent.click(screen.getByRole("button", { name: "Remove logo" }));
+    await userEvent.click(save());
+    expect(onSave).toHaveBeenLastCalledWith(branded, { logo: null });
   });
 
   it("asks before an accident throws changes away", async () => {
