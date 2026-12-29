@@ -1,24 +1,20 @@
 import { open, rename, rm, type FileHandle } from "node:fs/promises";
 import { cutBands, type Band } from "./bands.ts";
 import type { Strip } from "./captions.ts";
-import { blankPng, blankQtrle, pngSize, releaseQtrle, takeQtrle, type Rows } from "./png.ts";
+import { blankPng, type Rows } from "./png.ts";
 
 /** Where a picture lies in the file, and which of its rows are used. */
 export interface Stored extends Rows { offset: number; size: number; narrow?: boolean }
 
 /**
- * Writes overlay pictures into a QuickTime movie. Pictures arrive in any order, from several Chromes at once,
- * and a picture that stays on screen is stored once and decoded once: the table at the end of the file says
- * how long each one lasts. Standard 8-bit RGBA PNGs are stored as lossless 32-bit QuickTime RLE (`rle `) from
- * the rows `usedRows` already decoded, avoiding a second zlib inflate in FFmpeg. The file's comment says which
- * rows are used when, as JSON.
+ * Writes PNG pictures into a QuickTime movie without touching them. Pictures arrive in any order, from several
+ * Chromes at once, and a picture that stays on screen is stored once and decoded once: the table at the end of the
+ * file says how long each one lasts. The file's comment says which rows are used when, as JSON.
  */
 export class PngMovie {
   #path: string;
   #file: FileHandle;
   #end = HEADER_SIZE;
-  #codec: "png " | "rle " | undefined;
-  #blanks = new Map<string, { offset: number; size: number }>();
 
   private constructor(path: string, file: FileHandle) {
     this.#path = path;
@@ -30,30 +26,15 @@ export class PngMovie {
   }
 
   async store(png: Buffer, rows: Rows): Promise<Stored> {
-    if (this.#codec !== "png ") {
-      const frame = takeQtrle(png, rows);
-      if (frame) {
-        this.#codec = "rle ";
-        let blankKey: string | undefined;
-        if (rows.bottom <= rows.top) {
-          const { width, height } = pngSize(png);
-          blankKey = `${width}x${height}`;
-        }
-        try {
-          return await this.#write(frame.data, frame.size, rows, blankKey);
-        } finally {
-          releaseQtrle(frame);
-        }
-      }
-      if (this.#codec === "rle ") throw new Error("Cannot mix non-RGBA PNG pictures into an RLE movie.");
-      this.#codec = "png ";
-    }
-    return this.#write(png, png.length, rows);
+    const stored = { offset: this.#end, size: png.length, ...rows };
+    this.#end += png.length;
+    await writeAll(this.#file, png, stored.offset);
+    return stored;
   }
 
   /** `frames` lists the picture of every frame, in order. */
   async finish(frames: Stored[], width: number, height: number, fps: number, captions?: { strip: Strip; blank: Stored }): Promise<void> {
-    // Frame dimensions must stay constant within a video stream. When we need both sizes, the tracks share
+    // PNG dimensions must stay constant within a video stream. When we need both sizes, the tracks share
     // a clock and the inactive one shows a transparent picture.
     const bands = cutBands(frames, height);
     const tracks = [{ frames, height }];
@@ -77,14 +58,12 @@ export class PngMovie {
       if (parts.some((b) => !b.strip) || !parts.length) tracks[0]!.frames = frames.map((f) => f.narrow ? blank : f);
       else tracks.pop();
       if (parts.some((b) => b.strip)) {
-        const small = this.#codec === "rle "
-          ? await (() => { const q = blankQtrle(width, strip.height); return this.#write(q, q.length, { top: strip.height, bottom: 0 }, `${width}x${strip.height}`); })()
-          : await this.store(blankPng(width, strip.height), { top: strip.height, bottom: 0 });
+        const small = await this.store(blankPng(width, strip.height), { top: strip.height, bottom: 0 });
         tracks.push({ frames: frames.map((f) => f.narrow ? f : small), height: strip.height });
       }
     }
     await writeAll(this.#file, fileHeader(this.#end), 0);
-    await writeAll(this.#file, movieTable(tracks, width, fps, parts, this.#codec ?? "png "), this.#end);
+    await writeAll(this.#file, movieTable(tracks, width, fps, parts), this.#end);
     await this.#file.close();
     await rename(`${this.#path}.part`, this.#path);
   }
@@ -93,18 +72,6 @@ export class PngMovie {
     await this.#file.close().catch(() => {});
     await rm(`${this.#path}.part`, { force: true });
   }
-
-  async #write(data: Buffer, size: number, rows: Rows, blankKey?: string): Promise<Stored> {
-    if (blankKey) {
-      const existing = this.#blanks.get(blankKey);
-      if (existing) return { offset: existing.offset, size: existing.size, ...rows };
-    }
-    const stored = { offset: this.#end, size, ...rows };
-    this.#end += size;
-    if (blankKey) this.#blanks.set(blankKey, { offset: stored.offset, size: stored.size });
-    await writeAll(this.#file, data, stored.offset, size);
-    return stored;
-  }
 }
 
 /** A picture and the number of frames it stays. The last frame stands alone: programs disagree on how long a last picture lasts. */
@@ -112,15 +79,15 @@ function shown(frames: Stored[], longest: number): { picture: Stored; frames: nu
   const runs: { picture: Stored; frames: number }[] = [];
   frames.forEach((picture, i) => {
     const last = runs.at(-1);
-    if (last && last.picture.offset === picture.offset && last.picture.size === picture.size && i < frames.length - 1 && last.frames < longest) last.frames++;
+    if (last?.picture === picture && i < frames.length - 1 && last.frames < longest) last.frames++;
     else runs.push({ picture, frames: 1 });
   });
   return runs;
 }
 
-async function writeAll(file: FileHandle, data: Buffer, position: number, length = data.length): Promise<void> {
-  for (let done = 0; done < length;) {
-    done += (await file.write(data, done, length - done, position + done)).bytesWritten;
+async function writeAll(file: FileHandle, data: Buffer, position: number): Promise<void> {
+  for (let done = 0; done < data.length;) {
+    done += (await file.write(data, done, data.length - done, position + done)).bytesWritten;
   }
 }
 
@@ -136,7 +103,7 @@ function fileHeader(end: number): Buffer {
   return Buffer.concat([atom("ftyp", text("qt  "), u32(0x200), text("qt  ")), data]);
 }
 
-function movieTable(tracks: { frames: Stored[]; height: number }[], width: number, fps: number, bands: Band[], codec: "png " | "rle "): Buffer {
+function movieTable(tracks: { frames: Stored[]; height: number }[], width: number, fps: number, bands: Band[]): Buffer {
   // Each frame lasts 1000 units, which also gives 29.97 its exact place.
   const timescale = Math.round(fps * 1000);
   const duration = tracks[0]!.frames.length * 1000;
@@ -145,15 +112,15 @@ function movieTable(tracks: { frames: Stored[]; height: number }[], width: numbe
     atom("mvhd", u32(0, 0, 0, timescale, duration, 0x10000), u16(0x100), Buffer.alloc(10), matrix, Buffer.alloc(24), u32(tracks.length + 1)),
     // The fps filter reads one sample ahead. With two interleaved tracks, an arbitrarily long hold on one
     // would queue the other track in memory until the end of the hold.
-    ...tracks.map(({ frames, height }, i) => track(shown(frames, tracks.length > 1 ? 15 : Infinity), i + 1, width, height, timescale, duration, codec)),
+    ...tracks.map(({ frames, height }, i) => track(shown(frames, tracks.length > 1 ? 15 : Infinity), i + 1, width, height, timescale, duration)),
     atom("udta", atom("\u00a9cmt", u16(comment.length, 0), comment)));
 }
 
-function track(runs: ReturnType<typeof shown>, id: number, width: number, height: number, timescale: number, duration: number, codec: "png " | "rle "): Buffer {
+function track(runs: ReturnType<typeof shown>, id: number, width: number, height: number, timescale: number, duration: number): Buffer {
   const count = runs.length;
   const offsets = Buffer.alloc(count * 8);
   runs.forEach(({ picture }, i) => offsets.writeBigUInt64BE(BigInt(picture.offset), i * 8));
-  const picture = atom(codec,
+  const picture = atom("png ",
     u32(0), u16(0, 1), // reserved, data reference 1
     u16(0, 0), text("flce"), u32(0, 1024), // version, vendor, quality
     u16(width, height), u32(72 << 16, 72 << 16, 0), u16(1), // size, dpi, one picture per sample
