@@ -39,24 +39,29 @@ async function mockApp(page: Page, fleece: boolean) {
   return { events, created };
 }
 
-const TITLE = "The Best Clipping Engine on the Market";
+const TITLE = "Meet Fleece.";
 
 test("introduces Fleece on any page, then goes to the create screen", async ({ page }) => {
   const { events } = await mockApp(page, true);
   await page.goto("/list");
   const showcase = page.getByRole("dialog", { name: TITLE });
   await expect(showcase).toBeVisible();
-  await expect(showcase.locator("video")).toHaveCount(2);
-  await expect.poll(() => showcase.locator("video").last().evaluate((video: HTMLVideoElement) => video.currentTime)).toBeGreaterThan(0);
-  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/showcase.png` });
+  await expect(showcase.getByRole("button", { name: "Watch the film" })).toBeVisible();
+  if (process.env.SHOTS) { await page.waitForTimeout(2000); await page.screenshot({ path: `${process.env.SHOTS}/showcase.png` }); }
 
-  for (const chapter of ["Follows what’s happening", "Everything lands on the word", "Checks its own work"]) {
-    await showcase.getByRole("button", { name: chapter }).click();
-    await expect(showcase.getByRole("button", { name: chapter })).toHaveAttribute("aria-expanded", "true");
+  await showcase.getByRole("button", { name: "See the difference" }).click();
+  // The dialog is now named after the chapter it shows.
+  const comparison = page.getByRole("dialog");
+  await expect(comparison.getByRole("heading", { name: "Cuts a story, not a section" })).toBeVisible();
+  await expect.poll(() => comparison.getByLabel("Fleece", { exact: true }).evaluate((video: HTMLVideoElement) => video.currentTime)).toBeGreaterThan(0);
+  for (const chapter of ["Follows what’s happening", "Everything lands on the word"]) {
+    await comparison.getByRole("button", { name: chapter }).click();
+    await expect(comparison.getByRole("button", { name: chapter })).toHaveAttribute("aria-current", "true");
+    await expect(comparison.getByRole("heading", { name: chapter })).toBeVisible();
     if (process.env.SHOTS) { await page.waitForTimeout(3500); await page.screenshot({ path: `${process.env.SHOTS}/${chapter.slice(0, 7)}.png` }); }
   }
 
-  await showcase.getByRole("button", { name: "Make a clip" }).click();
+  await comparison.getByRole("button", { name: "Make a clip" }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByText("Now give it a video")).toBeVisible();
   if (process.env.SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: `${process.env.SHOTS}/try.png` }); }
@@ -89,7 +94,11 @@ test("fits a phone", async ({ page }) => {
   await page.waitForTimeout(1200);
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/phone.png` });
   // The way on is on the screen without scrolling.
-  await expect(showcase.getByRole("button", { name: "Make a clip" })).toBeInViewport();
-  await showcase.getByRole("button", { name: "Make a clip" }).click();
+  await expect(showcase.getByRole("button", { name: "Watch the film" })).toBeInViewport();
+  await expect(showcase.getByRole("button", { name: "See the difference" })).toBeInViewport();
+  await showcase.getByRole("button", { name: "See the difference" }).click();
+  const makeClip = page.getByRole("dialog").getByRole("button", { name: "Make a clip" });
+  await expect(makeClip).toBeInViewport();
+  await makeClip.click();
   await expect(page.getByText("Now give it a video")).toBeVisible();
 });
