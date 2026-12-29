@@ -745,7 +745,7 @@ export default function SettingsPage() {
       </div>
 
       {showSaveBar && (
-        <div className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 flex justify-center px-4 pb-4 pointer-events-none md:bottom-0 md:pb-6 md:pl-64">
+        <div className="fixed inset-x-0 bottom-[calc(4rem+var(--activity-bar,0rem)+env(safe-area-inset-bottom))] z-30 flex justify-center px-4 pb-4 pointer-events-none md:bottom-0 md:pb-6 md:pl-64">
           <div className="pointer-events-auto flex w-full max-w-3xl animate-in fade-in slide-in-from-bottom-4 duration-200 items-center justify-between gap-4 rounded-2xl bg-popover/95 px-4 py-3 shadow-float backdrop-blur max-md:mr-14">
             <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
               {success ? <><CheckIcon className="size-4 text-emerald-600" />{t("save.saved")}</>

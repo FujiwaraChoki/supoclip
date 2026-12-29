@@ -212,7 +212,9 @@ export function AppShell({ children, tour }: { children: React.ReactNode; /** Se
         </div>
       </aside> : null}
 
-      <div className={cn(user && "flex min-w-0 flex-1 flex-col", user && !immersive && "md:pb-0", user && !immersive && (activityBar ? "pb-[calc(9.5rem+env(safe-area-inset-bottom))]" : "pb-[calc(4rem+env(safe-area-inset-bottom))]"))}>
+      {/* On a phone, whatever a page keeps at the bottom stands above the tabs and this much higher, above the activity bar. */}
+      <div style={{ "--activity-bar": activityBar ? "5.5rem" : "0rem" } as React.CSSProperties}
+        className={cn(user && "flex min-w-0 flex-1 flex-col", user && !immersive && "pb-[calc(4rem+var(--activity-bar)+env(safe-area-inset-bottom))] md:pb-0")}>
         {user && !immersive ? <header className={cn("sticky top-0 z-30 flex h-14 items-center justify-between px-4 backdrop-blur transition-[background-color] duration-700 max-[360px]:px-2 md:hidden", blended ? "bg-sidebar/90" : "bg-background/90")}>
           <Link href="/" className="flex shrink-0 items-center gap-1.5 rounded-lg font-display text-xl font-[650] tracking-[-0.045em] max-[360px]:text-lg">
             <Image src="/logo.png" alt="" width={22} height={22} className="size-[22px] dark:invert" />SupoClip
