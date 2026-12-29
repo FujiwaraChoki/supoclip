@@ -55,6 +55,17 @@ async def test_a_preset_without_a_look_starts_from_its_caption_template(monkeypa
     assert settings["caption_template"] == "mrbeast" and settings["include_broll"] and settings["edit_style"]["intensity"] == "subtle"
 
 
+@pytest.mark.parametrize("field, value", [("title.show", "false"), ("pace", "fast")])
+async def test_a_preset_without_a_look_keeps_its_caption_style_when_something_else_changes(monkeypatch, field, value):
+    preset = {"caption_template": "hormozi", "edit_style": {"intensity": "bold"}}
+    answering(monkeypatch, (field, value))
+    settings, _reply = await learner.correct_settings(preset, "Not like this", "en")
+    assert settings["edit_style"]["look"]["template_captions"] is True and settings["caption_template"] == "hormozi"
+    answering(monkeypatch, (field, value), ("captions.size", "120"))
+    settings, _reply = await learner.correct_settings(preset, "And bigger captions", "en")
+    assert "template_captions" not in settings["edit_style"]["look"]
+
+
 async def test_corrected_captions_show_again_after_another_caption_style_was_picked(monkeypatch):
     picked = json.loads(json.dumps(STYLE))
     picked["edit_style"]["look"]["template_captions"] = True
