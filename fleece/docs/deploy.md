@@ -118,6 +118,23 @@ The script measures planning up to a local substitute for the model, shot and fa
 
 `peakMiB` measures the whole cgroup including the file cache. To check memory with simultaneous jobs, start both in one fresh container. Read the larger peak and ignore the individual CPU figures because the jobs share a counter.
 
+### Measuring the worker's Fleece layer
+
+Use `backend/scripts/fx/bench_fleece.py` to include the worker's planning, recording scan, audio processing, text detection and framing decisions too. Put the same two inputs as above and a longer demo recording in a `demo` directory. The cut should be the first part of the recording. Give the length of the cut in whole seconds from 14 to 120. The example uses a 31-second clip.
+
+Run from the repository root with a worker image built with `BACKEND_CPU_ONLY=true` and `FLEECE=on`. Replace `worker-image` with its tag. Mount the same script in both images.
+
+```sh
+docker run --rm --init --network none --cgroupns private --memory 5g \
+  -v "$PWD/backend/scripts/fx/bench_fleece.py:/app/bench.py:ro" \
+  -v "$PWD/demo:/demo:ro" worker-image \
+  .venv/bin/python bench.py /demo/cut.mp4 /demo/base.mp4 /demo/recording.mp4 31
+```
+
+The script times one `render_layer` call with a fresh recording cache, a fixed transcript and local model replies. It uses the short caption style, a headline, automatic camera moves, sound effects and CRF 21. The base callback copies the supplied file. Making the cut and base, sourcing extra pictures, model latency and output verification are excluded.
+
+Compare the `sheets`, `project` and `frames` fields before comparing CPU seconds. The project hash includes faces, shots, text positions and caption timing. The audio and video hashes include packet timing and change with the encoder. Use `--output` with a new file on a writable mount to keep a clip for decoded comparisons. Check frame timing and audio sync and measure both encodes against the same lossless reference.
+
 ## Chrome's sandbox
 
 Chrome never gets page scripts or a network, and templates are checked before they reach it. The sandbox is the layer below that: it limits what a bug in Chrome could do, for example with a crafted picture. What worked in containers:
