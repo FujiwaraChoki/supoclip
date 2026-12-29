@@ -19,7 +19,8 @@
    * @property {Motion[]} motions
    * @property {Tick[]} ticks
    * @property {boolean} hasCss  its CSS may start animations of its own
-   * @property {boolean} cssDirty  true when displaying the layer or toggling `.on` may have created/removed CSS animations
+   * @property {boolean} conditionalCss  seeking CSS can itself start or stop other animations
+   * @property {boolean} cssDirty  a change to the layer may have started or stopped CSS animations
    * @property {Set<Animation>} css  those animations, as far as they are known
    * @property {Set<string>} ownCss  the CSS animations that run without any `on` class
    * @property {Span[]} moving
@@ -402,8 +403,10 @@
     const root = /** @type {ShadowRoot} */ (host.shadowRoot);
     const { id = "", start, end } = host.dataset;
     const css = [...root.querySelectorAll("style")].at(-1)?.textContent ?? "";
-    const hasCss = /animation/.test(css) || !!root.querySelector('[style*="animation"]');
-    return { host, root, id, start: Number(start), end: Number(end), motions: [], ticks: [], hasCss, cssDirty: hasCss, css: new Set(), ownCss: new Set(), moving: [], problems: [] };
+    const hasCss = /animation/i.test(css) || !!root.querySelector('[style*="animation" i]');
+    // Chrome omits custom properties from getKeyframes(). They can supply display via var().
+    const conditionalCss = /@container\b|--[\w-]+\s*:/i.test(css);
+    return { host, root, id, start: Number(start), end: Number(end), motions: [], ticks: [], hasCss, conditionalCss, cssDirty: hasCss, css: new Set(), ownCss: new Set(), moving: [], problems: [] };
   });
 
   /** @param {Animation} a */
@@ -464,10 +467,7 @@
         layer.ticks.push((ms) => {
           const active = ms >= on && ms < off;
           const changed = el.classList.contains("on") !== active;
-          if (changed) {
-            el.classList.toggle("on");
-            if (layer.hasCss) layer.cssDirty = true;
-          }
+          if (changed) el.classList.toggle("on");
           return { changed, next: ms < on ? on : ms < off ? off : Infinity };
         });
       }
@@ -501,14 +501,19 @@
   }
 
   /**
-   * The browser creates CSS animations anew whenever their element appears or toggles `.on`, so we only force layout
-   * and re-query `getAnimations()` when the layer's CSS animation set may have changed.
+   * Force layout and re-query `getAnimations()` only when the layer's CSS animation set may have changed.
    * @param {Layer} layer @param {boolean} [force]
    */
   function cssAnimations(layer, force = false) {
     if (force || layer.cssDirty) {
       void layer.host.offsetHeight; // getAnimations() misses the animations of a layer that was only just displayed
-      for (const a of layer.root.getAnimations()) if (a instanceof CSSAnimation) layer.css.add(a);
+      for (const a of layer.root.getAnimations()) {
+        if (!(a instanceof CSSAnimation) || layer.css.has(a)) continue;
+        if (!layer.conditionalCss && a.effect instanceof KeyframeEffect) {
+          layer.conditionalCss = a.effect.getKeyframes().some((frame) => "display" in frame || "contentVisibility" in frame);
+        }
+        layer.css.add(a);
+      }
       // It also leaves out finished ones, which a seek backwards needs again. Idle ones lost their element or class.
       for (const a of layer.css) if (a.playState === "idle") layer.css.delete(a);
       layer.cssDirty = false;
@@ -518,12 +523,14 @@
 
   /**
    * One that exists because of an `on` class starts when that class arrived, all others with the layer.
-   * @param {Layer} layer @param {number} ms
+   * @param {Layer} layer @param {number} ms @param {number} [depth]
+   * @returns {{ changed: boolean, next: number }}
    */
-  function seekCss(layer, ms) {
+  function seekCss(layer, ms, depth = 0) {
     let changed = layer.cssDirty;
     let next = Infinity;
     for (const a of cssAnimations(layer)) {
+      if (a.playState === "idle") continue;
       const { target, key } = cssKey(a);
       const by = layer.ownCss.has(numberOf(target) + key) ? null : /** @type {HTMLElement | null} */ (target.closest(".on[data-on]"));
       const onOffset = Number(by?.dataset.on ?? 0);
@@ -536,6 +543,15 @@
       if (a.currentTime !== time) { a.currentTime = time; changed = true; }
       if (local < delay) next = Math.min(next, onOffset + delay);
       else if (!(local >= end)) next = Math.min(next, ms);
+    }
+    if (changed && layer.conditionalCss) {
+      // A CSS keyframe can resize a container or reveal a subtree. Seek newly created
+      // animations before taking this picture, bounding the work even for a cyclic style.
+      const previous = new Set(layer.css);
+      const active = cssAnimations(layer, true);
+      if ([...active].some((a) => !previous.has(a))) {
+        next = depth < 8 ? seekCss(layer, ms, depth + 1).next : ms;
+      }
     }
     return { changed, next };
   }
@@ -568,7 +584,11 @@
       const ms = Math.round((time - layer.start) * 1e3) / 1e3;
       for (const tick of layer.ticks) {
         const res = tick(ms);
-        if (res.changed) changed = true;
+        if (res.changed) {
+          changed = true;
+          // Even a width tween can switch a descendant's animation through a container query.
+          if (layer.hasCss) layer.cssDirty = true;
+        }
         if (res.next < Infinity) next = Math.min(next, layer.start + res.next);
       }
       for (const motion of layer.motions) {
