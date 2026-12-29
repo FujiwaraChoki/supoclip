@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from dataclasses import dataclass
+import mmap
 import os
 from pathlib import Path
 import subprocess
@@ -240,6 +241,62 @@ def _cache_store(key: tuple, pack: ClipFramePack) -> None:
             _CACHE_BYTES -= evicted.nbytes
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+
+
+def _strip_input_threads(args: Sequence[str]) -> List[str]:
+    """Drop input-side ``-threads <n>`` pairs before ``-i`` so ``_decode_pack`` keeps its own budget."""
+    cleaned: List[str] = []
+    i = 0
+    seen_input = False
+    while i < len(args):
+        token = args[i]
+        if token == "-i":
+            seen_input = True
+        if not seen_input and token == "-threads" and i + 1 < len(args):
+            i += 2
+            continue
+        cleaned.append(token)
+        i += 1
+    return cleaned
+
+
+def _run_raw_decode(
+    command: List[str],
+    *,
+    frame_bytes: int,
+    timeout: int,
+) -> Tuple[int, Optional[object], int]:
+    """Run ffmpeg rawvideo decode, returning ``(returncode, buffer_obj, byte_len)``.
+
+    On Linux, writes straight into an anonymous memfd and returns a read-only mmap so
+    Python avoids pipe chunk assembly and frame-buffer copies. Falls back to pipe capture
+    on other platforms, when memfd is blocked, or when ``subprocess.run`` is patched.
+    """
+    if hasattr(os, "memfd_create") and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        fd = -1
+        try:
+            fd = os.memfd_create("clip_frame_pack", os.MFD_CLOEXEC)
+        except OSError:
+            fd = -1
+        if fd >= 0:
+            try:
+                result = subprocess.run(
+                    command, stdout=fd, stderr=subprocess.DEVNULL, timeout=timeout
+                )
+                size = os.lseek(fd, 0, os.SEEK_END)
+                if result.returncode == 0 and size > 0 and size % frame_bytes == 0:
+                    mm = mmap.mmap(fd, size, access=mmap.ACCESS_READ)
+                    return 0, mm, size
+                return result.returncode, None, size
+            finally:
+                os.close(fd)
+
+    result = subprocess.run(command, capture_output=True, timeout=timeout)
+    out = result.stdout or b""
+    return result.returncode, out if out else None, len(out)
+
+
 def _decode_pack(
     input_path: Path,
     *,
@@ -264,7 +321,9 @@ def _decode_pack(
             return None
 
     vf_base = f"fps={sample_fps:.3f},scale={proc_w}:{proc_h}:flags=fast_bilinear"
-    decode_args = fast_decode_input_args(duration_hint=clip_duration)
+    # Single-threaded decode and filtergraph avoid frame-thread synchronization and
+    # swscale thread-pool overhead while decoding byte-identical frames.
+    decode_args = ["-threads", "1", "-flags2", "fast", "-skip_loop_filter", "all"]
     if keep_ranges and len(keep_ranges) >= 2:
         in_args, flt_args = build_analysis_range_args(
             input_path,
@@ -274,10 +333,11 @@ def _decode_pack(
         )
         command = [
             "ffmpeg", "-v", "error", "-nostdin", "-an", "-sn",
+            "-filter_complex_threads", "1",
             *decode_args,
-            *in_args,
+            *_strip_input_threads(in_args),
             *flt_args,
-            "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
+            "-threads", "1", "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
         ]
     else:
         seek_args: List[str] = []
@@ -285,33 +345,41 @@ def _decode_pack(
             seek_args = ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}"]
         command = [
             "ffmpeg", "-v", "error", "-nostdin", "-an", "-sn",
+            "-filter_threads", "1",
             *decode_args,
             *seek_args,
             "-i", str(input_path),
             "-vf", vf_base,
-            "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
+            "-threads", "1", "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
         ]
     timeout = max(60, int((clip_duration or 60.0) * 3))
+    returncode = -1
+    raw_buf: Optional[object] = None
+    raw_len = 0
     for attempt in range(2):
         try:
-            result = subprocess.run(command, capture_output=True, timeout=timeout)
+            returncode, raw_buf, raw_len = _run_raw_decode(
+                command, frame_bytes=frame_bytes, timeout=timeout
+            )
         except (OSError, subprocess.SubprocessError) as exc:
             logger.warning("ClipFramePack decode failed (%s)", type(exc).__name__)
             return None
-        if result.returncode == 0 and result.stdout and len(result.stdout) % frame_bytes == 0:
+        if returncode == 0 and raw_buf is not None and raw_len > 0 and raw_len % frame_bytes == 0:
             break
         # Everything that looks at the picture is worse without it, and a busy machine fails now and then.
-        logger.warning("ClipFramePack decode failed (exit %s, %d bytes, attempt %d)", result.returncode, len(result.stdout), attempt + 1)
-    if result.returncode != 0 or not result.stdout:
+        logger.warning("ClipFramePack decode failed (exit %s, %d bytes, attempt %d)", returncode, raw_len, attempt + 1)
+    if returncode != 0 or raw_buf is None or raw_len <= 0:
         return None
-    count = len(result.stdout) // frame_bytes
+    count = raw_len // frame_bytes
     if count <= 0:
         return None
-    if len(result.stdout) % frame_bytes != 0:
+    if raw_len % frame_bytes != 0:
         # Incomplete trailing frame indicates truncated stream; reject to match analyze_vertical_clip.
         return None
-    arr = np.frombuffer(result.stdout, dtype=np.uint8).reshape(count, proc_h, proc_w, 3).copy()
-    arr.flags.writeable = False
+    arr = np.frombuffer(raw_buf, dtype=np.uint8).reshape(count, proc_h, proc_w, 3)  # type: ignore[arg-type]
+    if arr.flags.writeable:
+        arr = arr.copy()
+        arr.flags.writeable = False
     return ClipFramePack(
         source_width=width,
         source_height=height,
