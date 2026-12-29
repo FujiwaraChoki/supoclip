@@ -453,9 +453,9 @@ switch a feature per platform without a deploy, in the `/admin` "Feature Flags" 
 - **`dynamic_edits`:** seeded off on web and iOS (admins bypass). Off, requests that turn effects on (active
   `edit_style` or an FX caption template) get 403 `DYNAMIC_EDITS_NOT_AVAILABLE` before any charge; stored FX clips keep working.
 - **`fleece`:** our own engine inside dynamic edits, seeded off on web and iOS (admins bypass). It is also on for accounts with
-  `users.fleece_enabled_at`, given one by one in `/admin` ("Give Fleece", `PATCH /api/admin/users/{id}/fleece`): their tasks with edits get
-  `graphics: true` unless they send `false`, and the `fleece` tour opens on their next visit. Off (or no engine in the
-  image), `graphics: true` on create or newly in settings gets 403 `GRAPHICS_NOT_AVAILABLE` before any charge; clips that have them keep working.
+  `users.fleece_enabled_at`, given one by one in `/admin` ("Give Fleece", `PATCH /api/admin/users/{id}/fleece`): the server sets
+  `graphics: true` on their tasks with edits, and the `fleece` tour opens on their next visit. The engine is never a choice: no switch in the
+  UI, and `graphics` in a request is ignored.
 - **`live_clipping`:** seeded off on web and iOS (admins bypass); on for both in production since 2026-12-01, after the YouTube DVR canary. Gates live links
   on `POST /tasks/` (off: refused as before) and the session cron. The plan gate is `can_clip_live` (Creator/Team,
   self-host) in the billing summary. Pricing lists it with `NEXT_PUBLIC_LIVE_CLIPPING=on` (the Docker build default).

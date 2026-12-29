@@ -405,7 +405,7 @@ async def test_edit_styles_route_is_not_captured_as_a_task_id(client, db_session
 
 @pytest.mark.asyncio
 async def test_an_account_with_fleece_gets_it_on_every_clip_with_edits(client, db_session, dynamic_edits, monkeypatch):
-    """Given one by one in /admin: a create that doesn't mention graphics has them, an explicit no is respected."""
+    """Given one by one in /admin: the server picks the engine, whatever a request says about it."""
     monkeypatch.setattr("src.media.fleece.available", lambda *_: True)
     await dynamic_edits("dynamic_edits", web_enabled=True, ios_enabled=True, admins_bypass=True)
     await dynamic_edits("fleece", web_enabled=False, ios_enabled=False, admins_bypass=True)
@@ -418,9 +418,10 @@ async def test_an_account_with_fleece_gets_it_on_every_clip_with_edits(client, d
     bold = {"intensity": "bold"}
     cases = [
         (chosen, bold, {**bold, "graphics": True}),
-        (chosen, {**bold, "graphics": False}, bold),
+        (chosen, {**bold, "graphics": False}, {**bold, "graphics": True}),
         (chosen, {}, None),
         (other, bold, bold),
+        (other, {**bold, "graphics": True}, bold),
     ]
     for index, (user_id, sent, expected) in enumerate(cases):
         url = f"https://www.youtube.com/watch?v=fleecetest{index}"
@@ -428,7 +429,5 @@ async def test_an_account_with_fleece_gets_it_on_every_clip_with_edits(client, d
         assert response.status_code == 200, response.text
         assert (await stored(db_session, response.json()["task_id"])).edit_style == expected
 
-    refused = await create(client, headers_for(other), edit_style={**bold, "graphics": True})
-    assert (refused.status_code, refused.json()["detail"]["code"]) == (403, "GRAPHICS_NOT_AVAILABLE")
     flags = (await client.get("/feature-flags", headers=headers_for(chosen, **IOS))).json()["flags"]
     assert flags["fleece"] is True

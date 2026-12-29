@@ -171,15 +171,11 @@ async def _dynamic_edits_enabled(db, request: Request, user_id: str) -> bool:
     return await feature_enabled(db, DYNAMIC_EDITS, platform=client_platform(request), user_id=user_id)
 
 
-def _graphics_not_available() -> HTTPException:
-    return HTTPException(
-        status_code=403,
-        detail={"code": "GRAPHICS_NOT_AVAILABLE", "message": "Animated graphics aren't available on your account yet."},
-    )
-
-
 async def _graphics_enabled(db, request: Request, user_id: str) -> bool:
-    """Animated graphics, as part of dynamic edits: this image can draw them and the ``fleece`` flag is on."""
+    """Whether this account's clips are made with Fleece: this image has the engine and the account the ``fleece`` flag.
+
+    The engine follows the account. No client chooses it: a ``graphics`` in a request is accepted and ignored.
+    """
     from ...media.fleece import available
 
     return available() and await feature_enabled(db, FLEECE, platform=client_platform(request), user_id=user_id)
@@ -1407,12 +1403,9 @@ async def _create_task(
     fx_requested = fx_active(edit_style, caption_template)
     if fx_requested and not await _dynamic_edits_enabled(db, request, user_id):
         raise _dynamic_edits_not_available()
-    if edit_style.active and (edit_style.graphics or "graphics" not in data["edit_style"]):
-        # An account with Fleece gets it on every clip with edits, whichever client asks; an explicit false is respected.
-        if await _graphics_enabled(db, request, user_id):
-            edit_style_json = edit_style.model_copy(update={"graphics": True}).to_json()
-        elif edit_style.graphics:
-            raise _graphics_not_available()
+    if edit_style.active:
+        edit_style = edit_style.model_copy(update={"graphics": await _graphics_enabled(db, request, user_id)})
+        edit_style_json = edit_style.to_json()
     if fx_requested and preview:
         raise HTTPException(status_code=422, detail="A free preview doesn't include dynamic edits.")
     # With dynamic edits, an in-flight task for the same video is the same job only
@@ -1974,15 +1967,8 @@ async def get_edit_styles(request: Request, db: AsyncSession = Depends(get_db)):
     defaults.pop("intensity")
     enabled = await _dynamic_edits_enabled(db, request, user_id)
     graphics = enabled and await _graphics_enabled(db, request, user_id)
-    settings = edit_style_schema()
-    # Clients build their menu from this answer: a choice that would be refused is not on it, and an account that has
-    # the choice starts with it on.
-    settings = [
-        {**setting, "default": True} if setting["key"] == "graphics" else setting
-        for setting in settings if graphics or setting["key"] != "graphics"
-    ]
-    if graphics:
-        defaults["graphics"] = True
+    # Clients build their menu from this answer. The engine is not a choice, so it is not on it.
+    settings = [setting for setting in edit_style_schema() if setting["key"] != "graphics"]
     payload = {
         "enabled": enabled,
         "intensities": list(INTENSITIES),
@@ -2922,9 +2908,9 @@ async def apply_task_settings(
         if "caption_template" not in payload and is_fx_template(stored_template):
             caption_template = stored_template
         stored_style = read_edit_style(task_record.get("edit_style"))
-        # A client that doesn't know graphics never takes them off a task that has them.
-        if requested_style is not None and requested_style.active and "graphics" not in payload["edit_style"]:
-            requested_style = requested_style.model_copy(update={"graphics": stored_style.graphics})
+        if requested_style is not None and requested_style.active:
+            graphics = await _graphics_enabled(db, request, task_record["user_id"])
+            requested_style = requested_style.model_copy(update={"graphics": graphics})
         target_style = requested_style if requested_style is not None else stored_style
         # Gate only a transition to FX (style off -> on, template legacy -> FX), so
         # the kill switch never blocks turning edits off or a font change.
@@ -2933,12 +2919,6 @@ async def apply_task_settings(
         )
         if turns_fx_on and not await _dynamic_edits_enabled(db, request, task_record["user_id"]):
             raise _dynamic_edits_not_available()
-        # Like dynamic edits: only switching graphics on needs the flag.
-        turns_graphics_on = target_style.active and target_style.graphics and not (
-            stored_style.active and stored_style.graphics
-        )
-        if turns_graphics_on and not await _graphics_enabled(db, request, task_record["user_id"]):
-            raise _graphics_not_available()
         # Clips that already carry dynamic edits re-render on the worker too, even
         # into a legacy look. Route unit tests without a database skip the lookup.
         fx_job = None

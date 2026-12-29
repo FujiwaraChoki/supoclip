@@ -212,7 +212,7 @@ export const FEATURE_TOURS: readonly FeatureTour[] = [
   },
   {
     // "The Best Clipping Engine on the Market": for the accounts an admin gives Fleece to. It opens on any page
-    // (the shell is its target there), then goes to the create screen to show where it is switched on.
+    // (the shell is its target there), then goes to the create screen. There is nothing to switch on: the engine follows the account.
     id: "fleece",
     audience: "granted",
     releasedAt: "2026-12-29T00:00:00Z",
@@ -220,7 +220,6 @@ export const FEATURE_TOURS: readonly FeatureTour[] = [
     showcase: "fleece",
     steps: [
       { target: "app", message: "intro", intro: true },
-      { path: "/", target: "edit-graphics", message: "switch", side: "right", settingsSection: "edits" },
       { path: "/", target: "composer-source", message: "try", side: "bottom" },
     ],
   },

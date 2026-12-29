@@ -197,7 +197,7 @@
     "soundOn": "Ton einschalten",
     "soundOff": "Ton ausschalten",
     "later": "Später",
-    "showMe": "Zeig mir, wo 👀",
+    "showMe": "Clip machen",
     "intro": {
       "title": "Die beste Clipping-Engine auf dem Markt",
       "body": "Fleece ist unsere eigene Video-Engine. Sie schneidet und untertitelt dein Video nicht nur: Sie schaut es an, findet die Geschichte und schneidet sie wie ein Mensch."
@@ -226,13 +226,9 @@
       "frame": "Zeigt, worauf es ankommt",
       "ending": "Endet auf dem Punkt"
     },
-    "switch": {
-      "title": "Für dich schon eingeschaltet",
-      "body": "Jeder neue Clip wird mit Fleece gemacht. Mit diesem Schalter stellst du es aus, die Stufen darunter bestimmen, wie lebhaft geschnitten wird. Fotos stammen aus freien Bibliotheken, manche zeigen den Namen der Fotografin oder des Fotografen."
-    },
     "try": {
       "title": "Jetzt gib ihm ein Video",
-      "body": "Füge einen Link ein und drück auf den Pfeil. Podcasts, Gaming, Sport, Kochen: Nimm, was du hast. Es kann etwas länger dauern als bisher, weil Fleece seine Arbeit prüft."
+      "body": "Du musst nichts einschalten: Deine Clips entstehen ab jetzt mit Fleece. Füge einen Link ein und drück auf den Pfeil. Es kann etwas länger dauern als bisher, weil Fleece seine Arbeit prüft."
     }
   }
 }

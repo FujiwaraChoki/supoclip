@@ -468,10 +468,8 @@ choices, and ask `GET /caption-templates?include=fx`, only when it is `true`.
 - `templates` lists the offered animated styles. The older ids (`marker_circle`, `slam`, `stat_counter`,
   `kinetic_stack`, `decode_glitch`, `face_doodles`) are no longer listed anywhere but stay valid:
   stored tasks and drafts that use them keep rendering with their own look, and the API still accepts them.
-- `graphics`: the clip is made with [Fleece](dynamic-edits.md#fleece): a story cut, a moving headline, cuts between wider and closer sizes on the words, larger key words
-  in the captions, a light correction per shot, and the odd comparison, list or chart when one is said. It is in `defaults` and `settings` only while `graphics_available` is `true`, for accounts that have Fleece. For them it is on in every task with edits that
-  does not send `graphics: false`; for everybody else turning it on is a 403
-  `GRAPHICS_NOT_AVAILABLE`, before any charge.
+- `graphics`: accepted and ignored. The server decides which engine makes a clip: accounts that have
+  [Fleece](dynamic-edits.md#fleece) get it on every clip with edits, and `graphics_available` says whether this is one
 - 422 `INVALID_EDIT_STYLE` for unknown keys or values, before any charge.
 - 403 `DYNAMIC_EDITS_NOT_AVAILABLE` when the request turns effects on (an active
   intensity or an animated template) and the flag is off for the caller's platform,
@@ -480,7 +478,7 @@ choices, and ask `GET /caption-templates?include=fx`, only when it is `true`.
   and template match.
 - `GET /tasks/{id}` returns the stored `edit_style` (`null` when off). Clips with
   effects carry `fx_meta: {fx_level, timing, intensity, template}`; other clips omit it. `fx_meta.graphics` is there
-  when graphics were asked for, and says whether the clip has them.
+  when the clip was to be made with Fleece, and says whether the clip has them.
 
 **Settings** (`POST /tasks/{task_id}/settings`) takes `edit_style` too. Omitted or
 `null` keeps the stored style; `{}` or `{"intensity": "off"}` turns it off. An

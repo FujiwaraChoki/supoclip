@@ -213,6 +213,8 @@ export default function HomeApp({ agentMoved = false, preview }: {
   const editStylesInfo = useEditStylesInfo(Boolean(session?.user?.id));
   const fxEnabled = editStylesInfo?.enabled === true;
   const [editStyle, setEditStyle] = useState<EditStyle>(DEFAULT_EDIT_STYLE);
+  /** The intensity is a choice (made here, saved, or a preset's), not just where the form starts. */
+  const [editsChosen, setEditsChosen] = useState(false);
   const [outputFormat, setOutputFormat] = useState<OutputFormat>("vertical");
   const [clipLength, setClipLength] = useState<ClipLength>("auto");
   const [clipLengthSaveError, setClipLengthSaveError] = useState(false);
@@ -518,6 +520,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
     unlessChanged(setRemoveFillerWords, true, saved.removeFillerWords);
     unlessChanged(setFilteredWords, "", saved.filteredWords);
     unlessChanged<EditStyle>(setEditStyle, DEFAULT_EDIT_STYLE, saved.editStyle && { ...DEFAULT_EDIT_STYLE, ...saved.editStyle });
+    if (saved.editStyle?.intensity !== undefined) setEditsChosen(true);
     unlessChanged<LogoPlacement | null>(setLogo, null, saved.logo);
     unlessChanged<CreateSettings["preset"] | null>(setPresetRef, null, saved.preset);
     if (saved.lengths) setWorkflowLengths((current) => ({ ...saved.lengths, ...current }));
@@ -539,6 +542,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
     setRemoveFillerWords(true);
     setFilteredWords("");
     setEditStyle(DEFAULT_EDIT_STYLE);
+    setEditsChosen(false);
     setWorkflowLengths({});
     setAdvancedByWorkflow({});
     setLogo(null);
@@ -572,6 +576,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
     setRemoveFillerWords(next.removeFillerWords);
     setFilteredWords(next.filteredWords);
     setEditStyle(next.editStyle);
+    setEditsChosen(true);
     setLogo(next.logo);
   }
   // Remembered settings can name a preset that was changed since, or one of another workspace.
@@ -1017,7 +1022,6 @@ export default function HomeApp({ agentMoved = false, preview }: {
   const fxTemplateName = fxTemplateSelected && t.has(`animatedCaptions.templates.${shownTemplate}.name`) ? t(`animatedCaptions.templates.${shownTemplate}.name`) : null;
   const captionSummary = addSubtitles ? fxTemplateName || selectedTemplate?.name || t("defaultTemplate") : t("noCaptions");
   const editsActive = fxEnabled && editStyle.intensity !== "off";
-  const fleeceOn = editsActive && editStylesInfo?.graphics_available === true && editStyle.graphics === true;
   const customCount = [fontFamily, fontSize, fontColor].filter((value) => value !== null).length;
   const captionDescription = fxTemplateSelected && t.has(`animatedCaptions.templates.${shownTemplate}.description`)
     ? t(`animatedCaptions.templates.${shownTemplate}.description`)
@@ -1043,11 +1047,12 @@ export default function HomeApp({ agentMoved = false, preview }: {
     ...(activeWorkflow === "series" && partCount !== "auto" ? [t("parts.picker", { value: partLabel })] : []),
     ...(addSubtitles && shownTemplate === "default" ? [] : [captionSummary]),
     ...(outputFormat === "vertical" ? [] : [t(`framingOptions.${outputFormat}.label`)]),
-    ...(editsActive ? [fleeceOn ? t("edits.fleece.name") : `${t("edits.section")}: ${t(`edits.intensity.${editStyle.intensity}.label`)}`] : []),
+    ...(editsActive ? [`${t("edits.section")}: ${t(`edits.intensity.${editStyle.intensity}.label`)}`] : []),
     ...(logo?.enabled && !selectedPreset ? [t("logo.title")] : []),
   ].join(" · ");
 
   // Only what is valid is remembered, so a half-typed number never comes back to block the form.
+  const rememberedEdits = editStylePreference(editStyle, editsChosen);
   const settingsToSave = JSON.stringify({
     createSettings: {
       workflow,
@@ -1064,7 +1069,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
         return [id, schema?.length ? changedSettings(schema, values) : values];
       })),
       // Kept while the feature is off for this account, so it comes back when the flag does.
-      ...(Object.keys(editStylePreference(editStyle)).length ? { editStyle: editStylePreference(editStyle) } : {}),
+      ...(Object.keys(rememberedEdits).length ? { editStyle: rememberedEdits } : {}),
       ...(logo ? { logo } : {}),
       ...(presetRef ? { preset: presetRef } : {}),
       ...(Number.isInteger(Number(pauseThresholdMs)) && Number(pauseThresholdMs) >= 250 && Number(pauseThresholdMs) <= 3000 ? { pauseThresholdMs: Number(pauseThresholdMs) } : {}),
@@ -1082,11 +1087,13 @@ export default function HomeApp({ agentMoved = false, preview }: {
       return [id, schema?.length ? changedSettings(schema, values) : values];
     })));
   }, [settingsLoaded, workflowsInfo]);
-  // Given Fleece, an account starts with it on; a choice made since (also "off") is remembered and stays.
+  // An account that has Fleece starts with edits on; an intensity it chose (also "off") is remembered and stays.
   const fleeceAvailable = fxEnabled && editStylesInfo?.graphics_available === true;
   useEffect(() => {
-    if (settingsLoaded && fleeceAvailable && editStyle.graphics === undefined) setEditStyle(withFleeceDefault);
-  }, [settingsLoaded, fleeceAvailable, editStyle.graphics]);
+    if (!settingsLoaded || !fleeceAvailable || editsChosen) return;
+    setEditStyle(withFleeceDefault);
+    setEditsChosen(true);
+  }, [settingsLoaded, fleeceAvailable, editsChosen]);
   const savedSettings = useRef<string | null>(null);
   const pendingSettings = useRef<string | null>(null);
   const saveSettings = useRef((body: string, keepalive = false) => {
@@ -1784,8 +1791,8 @@ export default function HomeApp({ agentMoved = false, preview }: {
                         </Disclosure>
                       </div>
                   ) },
-                  ...(fxEnabled && editStylesInfo ? [{ id: "edits", label: t("edits.section"), value: fleeceOn ? t("edits.fleece.name") : t(`edits.intensity.${editStyle.intensity}.label`), content: (
-                    <EditIntensity value={editStyle} onChange={setEditStyle} info={editStylesInfo} disabled={controlsDisabled}>
+                  ...(fxEnabled && editStylesInfo ? [{ id: "edits", label: t("edits.section"), value: t(`edits.intensity.${editStyle.intensity}.label`), content: (
+                    <EditIntensity value={editStyle} onChange={(style) => { setEditStyle(style); setEditsChosen(true); }} info={editStylesInfo} disabled={controlsDisabled}>
                       {brollAvailable && brollRow}
                     </EditIntensity>
                   ) }] : []),

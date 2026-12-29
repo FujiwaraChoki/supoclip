@@ -52,7 +52,7 @@ export interface EditStylesInfo {
   templates: readonly FxCaptionTemplate[];
   /** GIF reactions need a provider configured on the server. */
   reactions_available: boolean;
-  /** Fleece, stored as `graphics` (the `fleece` flag, or given to this account). A request that asks for it without is refused. */
+  /** This account's clips are made with Fleece. Not a choice: the server decides. It only makes edits start on (`withFleeceDefault`). */
   graphics_available: boolean;
 }
 
@@ -105,7 +105,7 @@ export async function fetchEditStylesInfo(fetcher: typeof fetch = (input, init) 
 }
 
 const BOOL_KEYS = [
-  "sfx", "music", "zooms", "shake", "transitions", "speed", "grain", "progress_bar", "loop_ending", "wait_for_it", "reactions", "graphics",
+  "sfx", "music", "zooms", "shake", "transitions", "speed", "grain", "progress_bar", "loop_ending", "wait_for_it", "reactions",
 ] as const satisfies readonly (keyof EditStyle)[];
 
 /** The well-formed fields of a stored or received style. Unknown keys and bad values are dropped, never guessed. */
@@ -133,32 +133,26 @@ export function readEditStyle(value: unknown): EditStyle {
 }
 
 /**
- * What the create screen remembers: every choice that differs from the defaults, intensity included even when off,
- * so the sub-toggles survive turning edits off and on again. `{}` is "never touched". `graphics` is kept either way
- * once it was chosen: without it, an account that has Fleece starts with it on (`withFleeceDefault`).
+ * What the create screen remembers: every choice that differs from the defaults, so the sub-toggles survive turning
+ * edits off and on again. `{}` is "never touched". With `chosen` the intensity is kept even when it is off, so an
+ * account that has Fleece doesn't start with edits on again (`withFleeceDefault`).
  */
-export function editStylePreference(style: EditStyle): Partial<EditStyle> {
+export function editStylePreference(style: EditStyle, chosen = false): Partial<EditStyle> {
   const out: Record<string, unknown> = {};
   const defaults = DEFAULT_EDIT_STYLE as unknown as Record<string, unknown>;
-  for (const [key, value] of Object.entries(style)) if (key === "graphics" ? value !== undefined : value !== defaults[key]) out[key] = value;
+  for (const [key, value] of Object.entries(style)) if (key !== "graphics" && (value !== defaults[key] || (chosen && key === "intensity"))) out[key] = value;
   return out as Partial<EditStyle>;
 }
 
-/** An account that has Fleece starts with it on, edits included, until it chooses otherwise. */
+/** An account that has Fleece starts with edits on, until it chooses an intensity itself. */
 export function withFleeceDefault(style: EditStyle): EditStyle {
-  if (style.graphics !== undefined) return style;
-  return { ...style, graphics: true, intensity: style.intensity === "off" ? "bold" : style.intensity };
-}
-
-/** The style for a request to a server that knows `graphics`: said out loud, because an omitted one means "on" there. */
-export function withExplicitGraphics(style: Partial<EditStyle>, graphics: boolean): Partial<EditStyle> {
-  return style.intensity === undefined || style.intensity === "off" ? style : { ...style, graphics };
+  return { ...style, intensity: style.intensity === "off" ? "bold" : style.intensity };
 }
 
 /** A stored preference back into the partial form, validated (the preferences body can be anything). */
 export function parseEditStylePreference(value: unknown): Partial<EditStyle> | undefined {
   const fields = parseEditStyleFields(value);
-  const compact = editStylePreference({ ...DEFAULT_EDIT_STYLE, ...fields });
+  const compact = editStylePreference({ ...DEFAULT_EDIT_STYLE, ...fields }, fields.intensity !== undefined);
   return Object.keys(compact).length ? compact : undefined;
 }
 
@@ -179,18 +173,15 @@ export function sendableCaptionTemplate(template: string | null | undefined, ena
  */
 export function fxCreateFields(
   { editStyle, captionTemplate }: { editStyle: EditStyle | null | undefined; captionTemplate: string | null | undefined },
-  info: (Pick<EditStylesInfo, "enabled"> & Partial<Pick<EditStylesInfo, "reactions_available" | "graphics_available">>) | null | undefined,
+  info: (Pick<EditStylesInfo, "enabled"> & Partial<Pick<EditStylesInfo, "reactions_available">>) | null | undefined,
 ): { caption_template: string; edit_style?: Partial<EditStyle> } {
   const enabled = info?.enabled === true;
   // A remembered "GIF reactions" choice the server can't serve (no provider) is not sent: the switch isn't shown.
-  // Nor are remembered graphics once they are switched off for this user: the server would refuse the whole request.
   const usable = editStyle && {
     ...editStyle,
     reactions: editStyle.reactions && info?.reactions_available !== false,
-    graphics: editStyle.graphics === true && info?.graphics_available === true,
   };
-  const json = usable ? editStyleToJson(usable) : {};
-  const style = info?.graphics_available === true ? withExplicitGraphics(json, usable?.graphics === true) : json;
+  const style = usable ? editStyleToJson(usable) : {};
   return {
     caption_template: sendableCaptionTemplate(captionTemplate, enabled),
     ...(enabled && Object.keys(style).length > 0 ? { edit_style: style } : {}),

@@ -49,8 +49,8 @@ Open **Settings** in the composer:
     offers them. Camera shake, speed ramps and
     freezes and the "Wait for it" sticker are never placed automatically (no reference edit uses them); their stored
     settings stay valid and hand-made cues of those kinds still render.
-  - **Fleece**, for accounts that have it, is a switch above the intensity cards. It starts on, with intensity Bold, until
-    the user chooses otherwise; the choice is remembered. Turning it on with intensity Off also sets Bold. See [Fleece](#fleece).
+  - [Fleece](#fleece) is not a choice here: it is the engine behind the edits of accounts that have it. Their form starts
+    at Bold until they choose an intensity; that choice, Off included, is remembered.
   - B-roll, where the server offers it, is a switch under the intensity cards and works at any intensity, Off included.
 - **Captions** tab: one grid of preview tiles, the classic styles first and then the
   [three animated styles](#animated-caption-styles). An animated tile is the real renderer drawing the Bold look
@@ -374,7 +374,7 @@ video worker, the AI worker and every [remote render worker](render-worker.md#dy
 | `FX_LIBRARY_DIR` | `/app/fx_library` | Self-hoster drop-in sounds and music |
 | `FX_LOUDNORM` | `static` | `static` (measured voice gain) or `dynamic` (the old one-pass loudnorm) |
 | `FX_CHAIN_MODE` | `pipe` | `file` makes the drawing stage write a file instead of piping, if pipes prove flaky. The file is an intermediate in the render's scratch directory, about 11 GB per minute of clip at 1080×1920 with grain (measured), per render in flight |
-| `FLEECE_RUNTIME` | `on` | `off` is the kill switch for [animated graphics](#fleece): the switch disappears and every clip renders without them |
+| `FLEECE_RUNTIME` | `on` | `off` is the kill switch for [animated graphics](#fleece): every clip renders without them |
 | `FLEECE_PLAN_MODEL` | `gpt-6-luna` | OpenAI model that picks and times the graphics (needs `OPENAI_API_KEY`) |
 | `FLEECE_PLAN_EFFORT` | `medium` | Its reasoning effort |
 | `FLEECE_PLAN_TIMEOUT_SECONDS` | `240` | The whole plan, one repair included |
@@ -630,7 +630,7 @@ when the feature branch was finished; repeat them if the code changes.
 
 ## Fleece
 
-With `edit_style.graphics` (the "Fleece" switch in Edits) a clip is edited the way a short-form editor would: hard cuts between wide and close on the
+With `edit_style.graphics` (set by the server for accounts that have Fleece) a clip is edited the way a short-form editor would: hard cuts between wide and close on the
 words that matter, films and photos of what is being talked about, a swoosh when one comes in, weak sentences and
 pauses cut out, corrected light, small captions in one fixed place, a clean headline, and a comparison, list or chart
 where the words need one (most clips have none). It is made by **Fleece**,
@@ -730,13 +730,14 @@ needs it: the API offers the switch only when its own image has the engine and a
 
 **Who gets it.** Admins give Fleece to accounts one by one: "Give Fleece" on a user in `/admin` (`users.fleece_enabled_at`; "With Fleece"
 there lists them). It works on web, iOS and the API. The `fleece` feature flag, on top of `dynamic_edits`, opens it to everybody on a
-platform; it is seeded off with the admin bypass. An account that has it gets it on every new task with edits, whichever client
-makes the task, unless the request says `graphics: false`, and sees the [`fleece` tour](feature-tours.md) on its next visit.
+platform; it is seeded off with the admin bypass. Nobody chooses an engine: the server sets `graphics` on every
+task with edits from the account, when it is made and when its edits are changed, and ignores what a request says about it. With intensity Off a clip
+has no edits, so it is rendered without Fleece. An account sees the [`fleece` tour](feature-tours.md) on its next visit.
 
-**What it touches.** The choice is stored with the task. While a task or a clip edit runs, `edit_fx/env.start_job(graphics)` says whether
+**What it touches.** The engine is stored with the task. While a task or a clip edit runs, `edit_fx/env.start_job(graphics)` says whether
 it is made with Fleece, and everything that is different for it asks `fleece_job()`, `story_enabled()` or `aim_enabled()`: story cuts,
 framing, titles, loudness, cache keys. A clip without Fleece is cut, framed and titled as before, also beside one with it in the same worker.
-Threads that render use `context_pool.ContextPool`, which carries the choice along.
+Threads that render use `context_pool.ContextPool`, which carries it along.
 
 **Rollout.**
 
@@ -746,8 +747,7 @@ Threads that render use `context_pool.ContextPool`, which carries the choice alo
 3. Give it to a few accounts in `/admin`, then to more. For everybody: switch the flag on.
 4. To stop: take it away in `/admin` or switch the flag off (nothing new is made with it), or `FLEECE_RUNTIME=off` on the workers (every clip, at once).
 
-Without the flag, a request that turns graphics on gets 403 `GRAPHICS_NOT_AVAILABLE` before any charge. Clips that have
-them keep working.
+Clips that were made with it keep it when it is taken away, until their edits are changed.
 
 ## Story cuts
 
@@ -994,7 +994,7 @@ ending and transitions).
 | Renders time out | `FX_RENDER_TIMEOUT_SECONDS`, CPU contention (each chain is three processes; `max_jobs` bounds them) |
 | Effects ignore the moments you'd expect | `edit_beats_fallback`: the beat model failed or has no key, so heuristic beats ran |
 | No speed ramps or freezes | Expected: they are never placed automatically. Hand-made ones need `FX_WARP=on` |
-| No Animated graphics switch | `GET /tasks/edit-styles` → `graphics_available`: the `fleece` flag, `FLEECE_RUNTIME`, an image built with `FLEECE=on`, `OPENAI_API_KEY` |
+| An account's clips are made without Fleece | `GET /tasks/edit-styles` → `graphics_available`: the `fleece` flag, `FLEECE_RUNTIME`, an image built with `FLEECE=on`, `OPENAI_API_KEY` |
 | Graphics missing on a clip | `fx_render_failed` with `level: "fleece"`: `stage` is `plan` (model or key), `base`, `analyze`, `render` or `check`. Run `fleece doctor` in that container |
 | No bleeps | Approximate timing, intensity Off, or censor set to "Leave as is" |
 | Preview sounds different from the render | Drop-in libraries differ between machines: compare `library_fingerprint` in `fx_render` |

@@ -45,7 +45,7 @@ import { useSession } from "@/lib/auth-client";
 import { Switch } from "@/components/ui/switch";
 import { useEditStylesInfo } from "@/components/edit-intensity";
 import { DEFAULT_EDIT_STYLE, editStyleToJson, INTENSITIES, isFxTemplate, type EditStyle, type Intensity } from "@/lib/fx/core/types";
-import { offeredFxTemplates, readEditStyle, withExplicitGraphics } from "@/lib/fx/edit-style-request";
+import { offeredFxTemplates, readEditStyle } from "@/lib/fx/edit-style-request";
 import { ApiRequestError, formatSupportMessage, parseApiError } from "@/lib/api-error";
 import { useCopyText } from "@/lib/copy-text";
 import { billingSummaryKey, useBillingSummary } from "@/hooks/use-billing-summary";
@@ -677,8 +677,6 @@ export default function TaskPage() {
     // Sent only when it changed: an omitted style keeps the stored one, `{}` turns edits off.
     const styleJson = editStyleToJson(projectEditStyle);
     const styleChanged = JSON.stringify(styleJson) !== JSON.stringify(editStyleToJson(storedEditStyle));
-    // An omitted `graphics` keeps the stored one, so switching Fleece off is said out loud.
-    const nextStyle = storedEditStyle.graphics ? withExplicitGraphics(styleJson, projectEditStyle.graphics === true) : styleJson;
 
     await submitProjectSettings(JSON.stringify({
       ...fontOptions,
@@ -689,7 +687,7 @@ export default function TaskPage() {
       // Omitted when B-roll isn't offered, so the task keeps its setting.
       ...(brollAvailable ? { include_broll: projectIncludeBroll } : {}),
       filtered_words: normalizedFilteredWords,
-      ...(styleChanged ? { edit_style: nextStyle } : {}),
+      ...(styleChanged ? { edit_style: styleJson } : {}),
       apply_to_existing: true,
     }), projectEditStyle);
   };
@@ -1549,12 +1547,12 @@ export default function TaskPage() {
                   </Select>
                   {projectEditStyle.intensity !== "off" && (
                     <div className="divide-y divide-border/70">
-                      {([...SHEET_FX_TOGGLES, ...(editStylesInfo?.graphics_available || projectEditStyle.graphics ? ["graphics" as const] : [])]).map((key) => (
+                      {SHEET_FX_TOGGLES.map((key) => (
                         <div key={key} className="flex items-center justify-between gap-3 py-2">
-                          <label htmlFor={`project-fx-${key}`} className="text-sm text-foreground/80">{key === "graphics" ? tHome("edits.fleece.name") : tHome(`edits.options.${key}.label`)}</label>
+                          <label htmlFor={`project-fx-${key}`} className="text-sm text-foreground/80">{tHome(`edits.options.${key}.label`)}</label>
                           <Switch
                             id={`project-fx-${key}`}
-                            checked={projectEditStyle[key] === true}
+                            checked={projectEditStyle[key]}
                             onCheckedChange={(checked) => setProjectEditStyle((style) => ({ ...style, [key]: checked }))}
                           />
                         </div>
