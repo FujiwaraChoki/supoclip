@@ -343,15 +343,22 @@ TICKER_FACE_AIMED = 0.95         # the same where a large face gets a wider wind
 TICKER_FACE_MOST = 0.62          # of the picture that is left: a face as large as that keeps the whole frame
 
 
-def ticker_from_frames(frames: np.ndarray) -> Optional[float]:
-    """Share of the height to cut at the bottom for a bar that stands there all the time, from grey frames, or None."""
-    if frames.ndim != 3 or len(frames) < 12:
-        return None
-    height = frames.shape[1]
-    # The median of a changing picture is a grey nobody showed; of a bar it is the bar.
+def _bgr_to_grey(frames: np.ndarray) -> np.ndarray:
+    """Exact uint8 channel mean without allocating a float64 copy of the probe stack."""
+    if frames.dtype == np.uint8 and frames.ndim == 4 and frames.shape[3] == 3:
+        return (frames.sum(axis=3, dtype=np.uint16) // 3).astype(np.uint8)
+    return frames.mean(axis=3).astype(np.uint8)
+
+
+def _steady_rows(frames: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Per-pixel median, steady pixel mask, and steady share per row."""
     median = np.median(frames, axis=0)
     steady = (np.abs(frames.astype(np.int16) - median) <= TICKER_STEADY).mean(axis=0) >= TICKER_SUPPORT
-    rows = steady.mean(axis=1)
+    return median, steady, steady.mean(axis=1)
+
+
+def _ticker_from_steady(median: np.ndarray, steady: np.ndarray, rows: np.ndarray) -> Optional[float]:
+    height = len(rows)
     first = int(height * TICKER_FROM)
     if float(rows[int(height * 0.05):int(height * 0.6)].mean()) > TICKER_PICTURE_MOST:
         return None
@@ -371,14 +378,33 @@ def ticker_from_frames(frames: np.ndarray) -> Optional[float]:
     return share if share <= TICKER_HEIGHT[1] else None
 
 
-def headline_bar(frames: np.ndarray, lines: Sequence[Sequence[Sequence[float]]]) -> Optional[float]:
-    """``ticker_from_frames`` for a bar under somebody who sits in one studio all the time, where most of the picture
-    stands still as well: a headline across the frame gives it away. ``lines`` are the text lines of each grey frame."""
+def ticker_from_frames(frames: np.ndarray) -> Optional[float]:
+    """Share of the height to cut at the bottom for a bar that stands there all the time, from grey frames, or None."""
     if frames.ndim != 3 or len(frames) < 12:
         return None
-    height = frames.shape[1]
-    median = np.median(frames, axis=0)
-    rows = ((np.abs(frames.astype(np.int16) - median) <= TICKER_STEADY).mean(axis=0) >= TICKER_SUPPORT).mean(axis=1)
+    # The median of a changing picture is a grey nobody showed; of a bar it is the bar.
+    return _ticker_from_steady(*_steady_rows(frames))
+
+
+def _headline_min_y(rows: np.ndarray) -> Optional[float]:
+    """Lowest row fraction where ``headline_bar`` can begin given per-row steadiness, or None if impossible."""
+    height = len(rows)
+    if height <= 0 or float(rows[int(height * 0.05):int(height * 0.6)].mean()) > THIRD_PICTURE:
+        return None
+    start, end = int(TICKER_FROM * height), int(height * 0.97)
+    if end > start:
+        steady = rows[start:end] >= THIRD_ROW
+        suffix_hits = np.cumsum(steady[::-1], dtype=np.int64)[::-1]
+        suffix_lens = np.arange(end - start, 0, -1, dtype=np.float64)
+        valid = np.nonzero(suffix_hits / suffix_lens >= 0.9)[0]
+        if len(valid):
+            return max(TICKER_FROM, (start + int(valid[0])) / height)
+    # A wide line at or below int(height * 0.97) leaves an empty tail slice, which headline_bar still accepts.
+    return max(TICKER_FROM, end / height)
+
+
+def _headline_bar_from_rows(rows: np.ndarray, lines: Sequence[Sequence[Sequence[float]]]) -> Optional[float]:
+    height = len(rows)
     if float(rows[int(height * 0.05):int(height * 0.6)].mean()) > THIRD_PICTURE:
         return None
     wide = [line for shown in lines for line in shown if line[2] - line[0] >= THIRD_LINE and line[1] >= TICKER_FROM]
@@ -386,7 +412,8 @@ def headline_bar(frames: np.ndarray, lines: Sequence[Sequence[Sequence[float]]])
     if not wide:
         return None
     top = int(min(line[1] for line in wide) * height)
-    if float((rows[top:int(height * 0.97)] >= THIRD_ROW).mean()) < 0.9:
+    tail = rows[top:int(height * 0.97)]
+    if tail.size and float((tail >= THIRD_ROW).mean()) < 0.9:
         return None
     while top > TICKER_FROM * height and rows[top - 1] >= THIRD_ROW:
         top -= 1
@@ -394,15 +421,30 @@ def headline_bar(frames: np.ndarray, lines: Sequence[Sequence[Sequence[float]]])
     return share if share <= SUBTITLE_MOST else None
 
 
-def _ticker(pack: Any, height: int) -> int:
+def headline_bar(frames: np.ndarray, lines: Sequence[Sequence[Sequence[float]]]) -> Optional[float]:
+    """``ticker_from_frames`` for a bar under somebody who sits in one studio all the time, where most of the picture
+    stands still as well: a headline across the frame gives it away. ``lines`` are the text lines of each grey frame."""
+    if frames.ndim != 3 or len(frames) < 12:
+        return None
+    _, _, rows = _steady_rows(frames)
+    return _headline_bar_from_rows(rows, lines)
+
+
+def _ticker(pack: Any, height: int, *, colour: Optional[np.ndarray] = None) -> int:
     """Rows of a news bar to cut at the bottom, in source pixels (even). 0 without one."""
-    colour = pack.sample_uniform_bgr(TICKER_FRAMES)
-    grey = colour.mean(axis=3).astype(np.uint8)
-    share = ticker_from_frames(grey)
-    if share is None and fx_env.aim_enabled():
-        lines = _text_lines(colour, headline=True)
-        if lines:
-            share = headline_bar(grey, lines)
+    if colour is None:
+        colour = pack.sample_uniform_bgr(TICKER_FRAMES)
+    grey = _bgr_to_grey(colour)
+    share: Optional[float] = None
+    if grey.ndim == 3 and len(grey) >= 12:
+        median, steady, rows = _steady_rows(grey)
+        share = _ticker_from_steady(median, steady, rows)
+        if share is None and fx_env.aim_enabled():
+            min_y = _headline_min_y(rows)
+            if min_y is not None:
+                lines = _text_lines(colour, headline=True, min_y=min_y)
+                if lines:
+                    share = _headline_bar_from_rows(rows, lines)
     if share is None:
         return 0
     # Where the shots are aimed, a large face gets a wider window instead of a cut one.
@@ -479,35 +521,67 @@ def faces_need_rows(faces: Sequence[Sequence[Tuple[float, float]]], share: float
     return sum(any(needs(*face) for face in frame) for frame in faces) >= SUBTITLE_FACES * max(1, len(faces))
 
 
-def _possible_headline(line: Sequence[float]) -> bool:
+def _possible_headline(line: Sequence[float], min_y: float = TICKER_FROM) -> bool:
     # The headline itself may first appear later. Count even a shorter line
     # that could match it under _same_place, allowing slack on both edges.
     margin = SUBTITLE_STILL[0] + 1e-9
-    return line[1] >= TICKER_FROM - margin and line[2] - line[0] >= THIRD_LINE - 2 * margin
+    return line[1] >= min_y - margin and line[2] - line[0] >= THIRD_LINE - 2 * margin
 
 
-def _text_lines(colour: np.ndarray, *, headline: bool = False) -> List[List[Sequence[float]]]:
+def _text_lines(colour: np.ndarray, *, headline: bool = False, min_y: float = TICKER_FROM) -> List[List[Sequence[float]]]:
     """Read until even a line on every remaining frame could no longer make a bar."""
     from .caption_paint import detect_text_in_frame, join_pieces
 
-    required = (TICKER_SUPPORT if headline else SUBTITLE_SHARE) * len(colour)
-    possible = _possible_headline if headline else _low_line
-    max_support = len(colour)
-    found = []
+    total = len(colour)
+    required = (TICKER_SUPPORT if headline else SUBTITLE_SHARE) * total
+    max_support = total
+    found: List[List[Sequence[float]]] = []
+    cand_frames: List[List[Sequence[float]]] = []
+    span = 2.0 * SUBTITLE_STILL[0] + 1e-9
     for frame in colour:
         lines = join_pieces(detect_text_in_frame(frame), frame.shape[1] / frame.shape[0])
         found.append(lines)
-        if not any(possible(line) for line in lines):
-            max_support -= 1
-            if max_support < required:
-                return []
+        if headline:
+            cands = [line for line in lines if _possible_headline(line, min_y)]
+            if not cands:
+                max_support -= 1
+                if max_support < required:
+                    return []
+            else:
+                cand_frames.append(cands)
+            rem = total - len(found)
+            if rem < required:
+                # Any headline H matching >= required frames must match >= (required - rem) seen frames.
+                # By the triangle inequality, all lines matching H lie within 2 * SUBTITLE_STILL[0] of each other.
+                need_seen = required - rem
+                best_seen = 0
+                for frame_cands in cand_frames:
+                    for ref in frame_cands:
+                        hits = sum(
+                            1 for other_cands in cand_frames
+                            if any(all(abs(a - b) <= span for a, b in zip(ref[:4], other[:4])) for other in other_cands)
+                        )
+                        if hits > best_seen:
+                            best_seen = hits
+                            if best_seen >= need_seen:
+                                break
+                    if best_seen >= need_seen:
+                        break
+                if best_seen < need_seen:
+                    return []
+        else:
+            if not any(_low_line(line) for line in lines):
+                max_support -= 1
+                if max_support < required:
+                    return []
     return found
 
 
-def _subtitles(pack: Any, height: int, known: float = 0.0) -> int:
+def _subtitles(pack: Any, height: int, known: float = 0.0, *, colour: Optional[np.ndarray] = None) -> int:
     """Rows to cut at the bottom for the video's own subtitles, in source pixels (even). 0 without any. ``known`` is the
     share of the height they stand on where they have been read already."""
-    colour = pack.sample_uniform_bgr(TICKER_FRAMES)
+    if colour is None:
+        colour = pack.sample_uniform_bgr(TICKER_FRAMES)
     lines = _text_lines(colour)
     share = subtitles_from_lines(lines) or known or None
     if lines:
@@ -574,6 +648,20 @@ def _bars_of_recording(path: Path, changed: float, width: int, height: int) -> O
 
 def _bars_as_everywhere(grey: np.ndarray, recording: Path, width: int, height: int) -> Optional[Tuple[Tuple[float, float], np.ndarray]]:
     """The recording's letterbox, where this clip is black there as well, and in which of the looks: in a dark scene nobody sees where its picture ends."""
+    if grey.ndim == 3 and len(grey):
+        rows, cols = grey.shape[1], grey.shape[2]
+        min_bar = int(MIN_BAR_FRAC * rows)
+        max_bar_rows = int((1.0 - MIN_PICTURE_FRAC) * rows) + 1
+        if min_bar > 0 and cols > 0:
+            # Every valid recording letterbox covers at least the outer MIN_BAR_FRAC rows at top and bottom
+            # and at most (1 - MIN_PICTURE_FRAC) of the frame in total; skip probing the recording when the
+            # clip's own outer edges are already too lit to reach CLIP_SAME.
+            outer_lit = (
+                (grey[:, :min_bar] > BLACK_ROW_MAX).sum(axis=(1, 2))
+                + (grey[:, rows - min_bar:] > BLACK_ROW_MAX).sum(axis=(1, 2))
+            )
+            if float((outer_lit <= IN_BAR_MOST * max_bar_rows * cols).mean()) < CLIP_SAME:
+                return None
     try:
         # One at a time: the clips of a recording begin together, and all but the first find the answer there.
         with _recording_lock:
@@ -613,6 +701,7 @@ def detect_letterbox(
     probe_h = max(2, int(round(height * FACE_PROBE_W / width / 2)) * 2)
     colour: Optional[np.ndarray] = None
     pack: Any = None
+    ticker_colour: Optional[np.ndarray] = None
     if probe_frames is _DEFAULT_PROBE_FRAMES and Path(input_path).is_file():
         from .frame_pack import get_clip_frame_pack
 
@@ -626,7 +715,11 @@ def detect_letterbox(
         )
         if pack is not None and pack.count >= 3:
             colour = pack.sample_uniform_bgr(PROBE_FRAMES)
-            bar = _ticker(pack, height) if fx_env.aim_enabled() else 0
+            if fx_env.aim_enabled():
+                ticker_colour = pack.sample_uniform_bgr(TICKER_FRAMES)
+                bar = _ticker(pack, height, colour=ticker_colour)
+            else:
+                bar = 0
             if bar:
                 logger.info("News bar at the bottom: %d px", bar)
                 return 0, bar
@@ -641,7 +734,7 @@ def detect_letterbox(
         colour = probe_frames(input_path, duration, probe_h, **probe_kwargs)
     if not len(colour):
         return None
-    grey = colour.mean(axis=3).astype(np.uint8)
+    grey = _bgr_to_grey(colour)
     bars = bars_from_frames(grey) or (flat_bars(grey) if fx_env.aim_enabled() else None)
     sure = _bars_as_everywhere(grey, Path(recording), width, height) if recording is not None else None
     if sure and (bars is None or abs(bars[0] - bars[1]) > TWINS):
@@ -652,7 +745,7 @@ def detect_letterbox(
         if pack is None:
             logger.warning("No frames to look for subtitles in (%.1f s)", duration)
         try:
-            strip = _subtitles(pack, height, captions_below) if pack is not None and pack.count >= 3 else 0
+            strip = _subtitles(pack, height, captions_below, colour=ticker_colour) if pack is not None and pack.count >= 3 else 0
         except Exception as exc:  # noqa: BLE001 - then they are painted out
             logger.warning("subtitle_strip_failed error=%s", type(exc).__name__)
             return None

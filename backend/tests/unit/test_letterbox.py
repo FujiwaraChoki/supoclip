@@ -414,3 +414,80 @@ def test_clips_that_begin_together_look_at_their_recording_once(tmp_path, monkey
     with ThreadPoolExecutor(max_workers=4) as pool:
         assert list(pool.map(lambda _: letterbox._bars_as_everywhere(grey, recording, 1920, 1080), range(4))) == [None] * 4
     assert len(looked) == 1
+
+
+def test_ticker_bounds_headline_scan_by_steady_rows_and_keeps_bottom_edge_lines(monkeypatch):
+    import warnings
+    from types import SimpleNamespace
+
+    rng = np.random.default_rng(11)
+    # Static slide (upper picture exceeds THIRD_PICTURE): skips text detection completely.
+    slide = np.repeat(rng.integers(60, 200, (1, 90, 160, 3), np.uint8), 32, axis=0)
+    monkeypatch.setattr(letterbox.fx_env, "aim_enabled", lambda: True)
+    monkeypatch.setattr(caption_paint, "detect_text_in_frame", lambda _f: pytest.fail("unexpected text read"))
+    assert letterbox._ticker(SimpleNamespace(sample_uniform_bgr=lambda _: slide), 1080) == 0
+
+    # Moving footage with captions at y=0.76: no steady rows exist below 0.68, so min_y tightens to
+    # int(0.97 * h) / h and the headline scan stops after 7 frames instead of reading all 32.
+    moving = rng.integers(30, 220, (32, 90, 160, 3), np.uint8)
+    seen = []
+    monkeypatch.setattr(caption_paint, "detect_text_in_frame", lambda _f: seen.append(1) or [(0.2, 0.76, 0.8, 0.79)])
+    assert letterbox._ticker(SimpleNamespace(sample_uniform_bgr=lambda _: moving), 1080) == 0
+    assert len(seen) == 7
+
+    # A stable wide line at y=0.975-0.995 (at or below int(0.97 * h)) still passes without a NumPy warning.
+    monkeypatch.setattr(caption_paint, "detect_text_in_frame", lambda _f: [(0.1, 0.975, 0.9, 0.995)])
+    monkeypatch.setattr(letterbox, "face_rows", lambda frames: [[] for _ in frames])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert letterbox._ticker(SimpleNamespace(sample_uniform_bgr=lambda _: moving), 1080) > 0
+
+    # A real steady studio headline bar still runs detection and is found identically.
+    studio = np.repeat(rng.integers(60, 200, (1, 90, 160, 3), np.uint8), 32, axis=0)
+    studio[:, 10:63, 50:100] = rng.integers(0, 255, (32, 53, 50, 3), np.uint8)
+    studio[:, 63:] = 230
+    monkeypatch.setattr(caption_paint, "detect_text_in_frame", lambda _f: [(0.04, 0.73, 0.94, 0.80)])
+    assert letterbox._ticker(SimpleNamespace(sample_uniform_bgr=lambda _: studio), 1080) == int((27 / 90 + 0.008) * 1080 // 2 * 2)
+
+
+def test_headline_text_scan_stops_early_on_changing_caption_widths(monkeypatch):
+    # Every frame has a wide line below TICKER_FROM, but each line has a different width so no single
+    # fixed headline box can reach TICKER_SUPPORT.
+    seen = []
+    varying = [[(0.05 + 0.03 * (i % 8), 0.75, 0.95 - 0.03 * (i % 8), 0.80)] for i in range(32)]
+    source = iter(varying)
+    monkeypatch.setattr(caption_paint, "detect_text_in_frame", lambda _f: seen.append(1) or next(source))
+    assert letterbox._text_lines(np.zeros((32, 9, 16, 3), np.uint8), headline=True) == []
+    assert len(seen) < 12
+
+
+def test_subtitle_text_scan_keeps_off_centre_member_matching_a_centred_block(monkeypatch):
+    # 19 frames with a centred two-line block (10 using second_a, 9 using second_b so neither is
+    # filtered as still), 1 frame with only second_a standing alone off-centre, and 12 blank frames:
+    # subtitles_from_lines counts all 20 frames via value membership in centred.
+    second_a = (0.04, 0.90, 0.30, 0.95)
+    second_b = (0.04, 0.90, 0.42, 0.95)
+    frames = [[]] * 12 + [[second_a]] + [
+        [(0.04, 0.84, 0.84 + 0.015 * (i % 8), 0.88), second_a if i < 10 else second_b]
+        for i in range(19)
+    ]
+    source = iter(frames)
+    monkeypatch.setattr(caption_paint, "detect_text_in_frame", lambda _f: next(source))
+    read = letterbox._text_lines(np.zeros((32, 9, 16, 3), np.uint8), headline=False)
+    assert len(read) == 32
+    assert letterbox.subtitles_from_lines(read) is not None
+
+
+def test_lit_clip_edges_skip_probing_the_recording_for_letterbox_bars(tmp_path, monkeypatch):
+    recording = tmp_path / "recording.mp4"
+    recording.write_bytes(b"film")
+    monkeypatch.setattr(letterbox, "_bars_of_recording", lambda *_a: pytest.fail("unexpected recording probe"))
+    lit = np.full((10, 180, 320), 120, np.uint8)
+    assert letterbox._bars_as_everywhere(lit, recording, 1920, 1080) is None
+
+
+def test_bgr_to_grey_matches_float_channel_mean_for_all_sums():
+    # Every possible BGR sum 0..765 matches colour.mean(axis=3).astype(np.uint8) identically.
+    triples = np.array([[(min(255, s), max(0, min(255, s - 255)), max(0, s - 510)) for s in range(766)]], dtype=np.uint8)
+    frames = triples[None, ...]
+    np.testing.assert_array_equal(letterbox._bgr_to_grey(frames), frames.mean(axis=3).astype(np.uint8))

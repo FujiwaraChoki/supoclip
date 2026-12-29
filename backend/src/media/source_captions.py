@@ -1011,12 +1011,24 @@ def _centred_text_row(pictures: Sequence[Optional[np.ndarray]]) -> Optional[Band
 
     The OCR cannot read every line it is shown: one small word over a busy picture is often missed in a read
     of the whole frame. Where it should look closer, the detector knows."""
-    seen = [
-        [(top, bottom) for left, top, right, bottom in detect_text_in_frame(picture)
-         if abs((left + right) / 2 - 0.5) <= SUBTITLE_MAX_OFFSET and bottom - top <= MAX_GLYPH_HEIGHT
-         and SEARCH_TOP <= (top + bottom) / 2 <= SEARCH_BOTTOM]
-        for picture in pictures if picture is not None
-    ]
+    valid = [picture for picture in pictures if picture is not None]
+    need = max(3, math.ceil(0.75 * len(valid)))
+    if len(valid) < need:
+        return None
+    seen: List[List[Band]] = []
+    max_misses = len(valid) - need
+    misses = 0
+    for picture in valid:
+        lines = [
+            (top, bottom) for left, top, right, bottom in detect_text_in_frame(picture)
+            if abs((left + right) / 2 - 0.5) <= SUBTITLE_MAX_OFFSET and bottom - top <= MAX_GLYPH_HEIGHT
+            and SEARCH_TOP <= (top + bottom) / 2 <= SEARCH_BOTTOM
+        ]
+        seen.append(lines)
+        if not lines:
+            misses += 1
+            if misses > max_misses:
+                return None
     best: Tuple[int, Optional[Band]] = (0, None)
     for top, bottom in (line for lines in seen for line in lines):
         near = [line for lines in seen for line in lines
@@ -1024,7 +1036,7 @@ def _centred_text_row(pictures: Sequence[Optional[np.ndarray]]) -> Optional[Band
         frames = sum(1 for lines in seen if any(line in near for line in lines))
         if frames > best[0]:
             best = (frames, (min(line[0] for line in near), max(line[1] for line in near)))
-    return best[1] if best[0] >= max(3, math.ceil(0.75 * len(seen))) else None
+    return best[1] if best[0] >= need else None
 
 
 _FOLLOWED: "OrderedDict[Tuple[Any, ...], List[PaintBox]]" = OrderedDict()
@@ -1228,12 +1240,26 @@ def _box_reader(video_path: Path, source_time: Callable[[float], float]) -> Tupl
     from .screen_text import ocr_gray_text
 
     capture = open_video(video_path)
+    last_src_t: Optional[float] = None
+    last_frame: Optional[np.ndarray] = None
+    seen: Dict[Tuple[PaintBox, float], Tuple[List[str], Sequence[float]]] = {}
 
     def read(box: PaintBox, moment: float) -> Tuple[List[str], Sequence[float]]:
-        capture.set(cv2.CAP_PROP_POS_MSEC, source_time(moment) * 1000)
-        ok, frame = capture.read()
-        if not ok:
-            return [], ()
+        nonlocal last_src_t, last_frame
+        src_t = source_time(moment)
+        key = (box, src_t)
+        cached = seen.get(key)
+        if cached is not None:
+            return list(cached[0]), cached[1]
+        if last_src_t == src_t and last_frame is not None:
+            frame = last_frame
+        else:
+            capture.set(cv2.CAP_PROP_POS_MSEC, src_t * 1000)
+            ok, frame = capture.read()
+            if not ok or frame is None:
+                last_src_t, last_frame = None, None
+                return [], ()
+            last_src_t, last_frame = src_t, frame
         tall, wide = frame.shape[:2]
         above = ROAMING_TRIM * box.line        # the box has room around it, in which the next line begins
         cut = frame[int((box.y0 + above) * tall):int((box.y1 - above) * tall) + 1, int(box.x0 * wide):int(box.x1 * wide) + 1]
@@ -1246,9 +1272,17 @@ def _box_reader(video_path: Path, source_time: Callable[[float], float]) -> Tupl
         scale = ROAMING_OCR_LINE / max(1.0, box.line * tall)
         grey = cv2.resize(letters, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
         grey = cv2.copyMakeBorder(grey, 12, 12, 12, 12, cv2.BORDER_CONSTANT, value=255)
-        return _tokens(ocr_gray_text(grey) or ""), np.median(cut[inside], axis=0).tolist() if inside.any() else ()
+        result = (_tokens(ocr_gray_text(grey) or ""), np.median(cut[inside], axis=0).tolist() if inside.any() else ())
+        seen[key] = result
+        return list(result[0]), result[1]
 
-    return read, capture.release
+    def close() -> None:
+        nonlocal last_src_t, last_frame
+        last_src_t, last_frame = None, None
+        seen.clear()
+        capture.release()
+
+    return read, close
 
 
 def _find_roaming(video_path: Path, duration: float, words: Sequence[Dict[str, Any]], slice_kw: Dict[str, Any],
@@ -1560,13 +1594,23 @@ def analyze_source_captions(
         # immediately without running the full-clip scan or reading 12-24 redundant frames.
         first_all = sorted({sampled[int(len(sampled) * (step + 0.5) / FIRST_LOOK_SAMPLES)]
                             for step in range(min(FIRST_LOOK_SAMPLES, len(sampled)))})
+        probe4_moments: List[float] = []
+        centred_row_checked = False
+
+        def _get_centred_row() -> Optional[Band]:
+            nonlocal centred_row, centred_row_checked
+            if not centred_row_checked:
+                centred_row_checked = True
+                if probe4_moments:
+                    try:
+                        centred_row = _centred_text_row([grabbed.get(moment) for moment in probe4_moments])
+                    except Exception as exc:  # noqa: BLE001 - the reads stand on their own
+                        logger.debug("Text detector unavailable (%s)", exc)
+            return centred_row
+
         if use_fast_ocr and len(first_all) >= 4:
-            probe4 = sorted({first_all[int(len(first_all) * (step + 0.5) / 4)] for step in range(4)})
-            frames.update(read_batch(probe4, (READ_TOP, 1.0), include_shape=True))
-            try:
-                centred_row = _centred_text_row([grabbed.get(moment) for moment in probe4])
-            except Exception as exc:  # noqa: BLE001 - the reads stand on their own
-                logger.debug("Text detector unavailable (%s)", exc)
+            probe4_moments = sorted({first_all[int(len(first_all) * (step + 0.5) / 4)] for step in range(4)})
+            frames.update(read_batch(probe4_moments, (READ_TOP, 1.0), include_shape=True))
             if any(frames.values()):
                 p_moments = sorted(frames)
                 early = captions_from_frames(
@@ -1612,7 +1656,7 @@ def analyze_source_captions(
             # Fast clean-clip exit: when the 4-frame full-clip OCR probe found zero text AND
             # the whole-clip scan found no outlined text rows, check only any bottom-strip jumps
             # (reusing scan frames in memory) and return None immediately if still empty.
-            if use_fast_ocr and len(frames) >= 4 and not any(frames.values()) and not extra and centred_row is None:
+            if use_fast_ocr and len(frames) >= 4 and not any(frames.values()) and not extra and _get_centred_row() is None:
                 for moment, lines in read_batch(strip, STRIP_READ_REGION, include_shape=False).items():
                     if lines:
                         frames[moment] = lines
@@ -1627,7 +1671,7 @@ def analyze_source_captions(
             for moment, lines in read_batch(strip, STRIP_READ_REGION, include_shape=False).items():
                 if lines:
                     frames[moment] = lines
-            if not any(frames.values()) and not extra and centred_row is None:
+            if not any(frames.values()) and not extra and _get_centred_row() is None:
                 return None
             # Check if first-look + strip already converged to a confident full-clip band
             # before OCRing the remaining 8-18 frames.
@@ -1649,8 +1693,8 @@ def analyze_source_captions(
                 spoken = _spoken_for(moments)
                 found = captions_from_frames([frames[moment] for moment in moments], spoken, moments=moments)
                 look_at = found.band if found else None
-                if centred_row is not None and (found is None or found.kind != "speech"):
-                    look_at = centred_row
+                if (found is None or found.kind != "speech") and (row := _get_centred_row()) is not None:
+                    look_at = row
                 if look_at is not None and read is not None and (found is None or look_at != found.band or found.coverage < 0.85):
                     # Small text over a busy picture is missed in a read of the whole frame. Frames without a line at
                     # the main band's height get a second look at the band alone, enlarged.
