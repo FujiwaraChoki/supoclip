@@ -112,6 +112,9 @@ def _portrait_model() -> Any:
             logger.warning("text_runtime_import_failed error=%s", type(exc).__name__)
         return None
     try:
+        # OpenVINO initializes its NumPy type table lazily. Do that under the compile
+        # lock before concurrent first requests can wait on each other in to_dtype().
+        ov.Type.f32.to_dtype()
         core = ov.Core()
         net = core.read_model(str(TEXT_MODEL_PATH))
         width, height = _PORTRAIT
