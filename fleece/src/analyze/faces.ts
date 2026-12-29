@@ -8,8 +8,12 @@ import { decodeFaces, type Outputs } from "./yunet.ts";
 
 /** YuNet from OpenCV's model zoo, MIT licence. This export only takes one input size. */
 const SIDE = 640;
+const PLANE = SIDE * SIDE;
+const STRIDES = [8, 16, 32] as const;
 const MIN_SCORE = 0.7;
 const MOST_FACES = 40;
+// Static ultrafast H.264 spans often alternate across 2-3 exact reconstructed frames inside a GOP.
+const RECENT_FRAMES = 3;
 
 export interface FaceOptions {
   /** Source seconds. */
@@ -54,12 +58,50 @@ const faceView = (rate: number): View => ({
   select: `select='isnan(prev_selected_t)+gte(t-prev_selected_t,${(1 / rate - 0.005).toFixed(4)})'`,
 });
 
-async function facesIn(frames: AsyncIterable<Frame>, model: Model): Promise<FaceSample[]> {
+interface CachedFrame {
+  pixels: Buffer;
+  width: number;
+  height: number;
+  faces: FaceSample["faces"];
+  light: NonNullable<FaceSample["light"]>;
+}
+
+/** Runs face detection over a stream of letterboxed frames. Exported for unit tests. */
+export async function facesIn(frames: AsyncIterable<Frame>, model: Model): Promise<FaceSample[]> {
   const samples: FaceSample[] = [];
+  const counts = new Uint32Array(256);
+  const recent: CachedFrame[] = [];
+  let filledWidth = 0, filledHeight = 0;
   for await (const { t, pixels, picture } of frames) {
-    const faces = nearest(decodeFaces(await model.run(planes(pixels)), SIDE, MIN_SCORE)
+    let hit: CachedFrame | undefined;
+    for (let i = 0; i < recent.length; i++) {
+      const entry = recent[i]!;
+      // Guard against callers that reuse and mutate one backing buffer across yields.
+      if (entry.pixels.buffer === pixels.buffer) { recent.length = 0; break; }
+      if (entry.width === picture.width && entry.height === picture.height && pixels.equals(entry.pixels)) {
+        if (i > 0) { recent.splice(i, 1); recent.unshift(entry); }
+        hit = entry;
+        break;
+      }
+    }
+    if (hit) {
+      samples.push({ t, faces: hit.faces.map((f) => ({ ...f })), light: { ...hit.light } });
+      continue;
+    }
+    if (picture.width < filledWidth || picture.height < filledHeight) {
+      model.input.fill(0);
+      filledWidth = 0;
+      filledHeight = 0;
+    }
+    planes(pixels, model.input, picture);
+    if (picture.width > filledWidth) filledWidth = picture.width;
+    if (picture.height > filledHeight) filledHeight = picture.height;
+    const faces = nearest(decodeFaces(await model.run(), SIDE, MIN_SCORE)
       .map((f) => ({ ...inside(f, picture), score: f.score })));
-    samples.push({ t, faces, light: lightOf(pixels, picture) });
+    const light = lightOf(pixels, picture, counts);
+    samples.push({ t, faces, light });
+    recent.unshift({ pixels, width: picture.width, height: picture.height, faces, light });
+    if (recent.length > RECENT_FRAMES) recent.pop();
   }
   return samples;
 }
@@ -71,8 +113,8 @@ export function nearest<F extends { w: number; h: number }>(faces: F[]): F[] {
 }
 
 /** Every fourth pixel both ways is plenty. Letterbox bars are not part of the picture. */
-function lightOf(pixels: Frame["pixels"], picture: Frame["picture"]): NonNullable<FaceSample["light"]> {
-  const counts = new Uint32Array(256);
+function lightOf(pixels: Frame["pixels"], picture: Frame["picture"], counts: Uint32Array): NonNullable<FaceSample["light"]> {
+  counts.fill(0);
   let total = 0;
   for (let y = 0; y < picture.height; y += 4) {
     for (let x = 0; x < picture.width; x += 4) {
@@ -97,18 +139,33 @@ function inside(face: Rect, picture: Frame["picture"]): Rect {
   return { x, y, w: clamp((face.x + face.w) / picture.width) - x, h: clamp((face.y + face.h) / picture.height) - y };
 }
 
-/** RGB pixels to the model's layout: all blue values, then green, then red, 0 to 255. */
-function planes(pixels: Frame["pixels"]): Float32Array {
-  const count = SIDE * SIDE, out = new Float32Array(count * 3);
-  for (let i = 0; i < count; i++) {
-    out[i] = pixels[i * 3 + 2] ?? 0;
-    out[count + i] = pixels[i * 3 + 1] ?? 0;
-    out[count * 2 + i] = pixels[i * 3] ?? 0;
+/** RGB pixels to the model's layout: all blue values, then green, then red, 0 to 255. Letterbox bars stay zero. */
+function planes(pixels: Frame["pixels"], out: Float32Array, picture: Frame["picture"]): void {
+  const pw = Math.min(SIDE, Math.max(0, picture.width));
+  const ph = Math.min(SIDE, Math.max(0, picture.height));
+  if (pw === 0 || ph === 0) return;
+  const gOff = PLANE, rOff = PLANE * 2;
+  const full = ((ph - 1) * SIDE + pw) * 3 <= pixels.length;
+  for (let y = 0; y < ph; y++) {
+    let dst = y * SIDE, src = dst * 3;
+    const end = dst + pw;
+    if (full) {
+      for (; dst < end; dst++, src += 3) {
+        out[dst] = pixels[src + 2]!;
+        out[gOff + dst] = pixels[src + 1]!;
+        out[rOff + dst] = pixels[src]!;
+      }
+    } else {
+      for (; dst < end; dst++, src += 3) {
+        out[dst] = pixels[src + 2] ?? 0;
+        out[gOff + dst] = pixels[src + 1] ?? 0;
+        out[rOff + dst] = pixels[src] ?? 0;
+      }
+    }
   }
-  return out;
 }
 
-interface Model { run(input: Float32Array): Promise<Outputs>; close(): Promise<void> }
+export interface Model { input: Float32Array; run(): Promise<Outputs>; close(): Promise<void> }
 
 async function openModel(): Promise<Model> {
   let ort: typeof import("onnxruntime-node");
@@ -121,11 +178,29 @@ async function openModel(): Promise<Model> {
       fix: "Run `pnpm add onnxruntime-node`, or leave out the faces and set `focus` keys on the clips instead.",
     });
   }
-  const session = await ort.InferenceSession.create(packageFile("models", "yunet.onnx"), { intraOpNumThreads: 2, executionProviders: ["cpu"] });
+  // One inference thread per clip keeps CPU time down while FFmpeg decodes the next samples.
+  const session = await ort.InferenceSession.create(packageFile("models", "yunet.onnx"), {
+    intraOpNumThreads: 1, interOpNumThreads: 1, executionMode: "sequential", executionProviders: ["cpu"],
+  });
+  // Inference finishes before we read the next sample, so one input and 9 score/box outputs serve the whole clip (skipping unused kps_*).
+  const input = new Float32Array(PLANE * 3);
+  const feeds = { input: new ort.Tensor("float32", input, [1, 3, SIDE, SIDE]) };
+  const fetches: Record<string, InstanceType<typeof ort.Tensor>> = {};
+  const outputs: Outputs = {};
+  for (const stride of STRIDES) {
+    const cells = (SIDE / stride) ** 2;
+    for (const [prefix, width] of [["cls", 1], ["obj", 1], ["bbox", 4]] as const) {
+      const name = `${prefix}_${stride}`;
+      const data = new Float32Array(cells * width);
+      fetches[name] = new ort.Tensor("float32", data, [1, cells, width]);
+      outputs[name] = data;
+    }
+  }
   return {
-    run: async (input) => {
-      const results = await session.run({ input: new ort.Tensor("float32", input, [1, 3, SIDE, SIDE]) });
-      return Object.fromEntries(Object.entries(results).map(([name, tensor]) => [name, tensor.data as Float32Array]));
+    input,
+    run: async () => {
+      await session.run(feeds, fetches);
+      return outputs;
     },
     close: () => session.release(),
   };

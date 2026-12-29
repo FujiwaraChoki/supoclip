@@ -13,6 +13,7 @@ from typing import Sequence
 from typing import Tuple
 from ..clip_source_map import normalize_source_ranges
 from ..config import get_config
+from ..edit_fx import env as fx_env
 import json
 import os
 import re
@@ -1600,6 +1601,8 @@ def build_analysis_range_args(
     keep_ranges: List[Tuple[float, float]],
     vf_filter: str,
     output_offsets: Optional[List[float]] = None,
+    *,
+    decoder_threads: int = 2,
 ) -> Tuple[List[str], List[str]]:
     """Build lightweight ffmpeg input + filter args to analyze multi-range clips without Pass 1.
 
@@ -1632,7 +1635,7 @@ def build_analysis_range_args(
     else:
         parts.append(f"{concat_in}concat=n={n}:v=1:a=0[aout]")
     return (
-        ["-threads", "2", *seek_args, "-i", str(video_path)],
+        ["-threads", str(max(1, int(decoder_threads))), *seek_args, "-i", str(video_path)],
         ["-filter_complex", ";".join(parts), "-map", "[aout]"],
     )
 
@@ -1773,6 +1776,23 @@ def _with_fills(
     return [*input_args, *more], shown
 
 
+def _work_cut_threads(video_path: Path) -> int:
+    """Decoder budget for a plain Fleece work cut, which has no filter graph to trigger the usual limit."""
+    raw = os.getenv("FFMPEG_FILTER_THREADS", "").strip()
+    if raw:
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            pass
+    # Audio stream selection has already cached the source probe. A single decoder
+    # can stall the encoder on high-resolution footage, before planning can start.
+    try:
+        width, height = ffprobe_video_size(video_path)
+    except (RuntimeError, OSError, subprocess.SubprocessError):
+        return 2
+    return 2 if width * height > 1920 * 1080 else 1
+
+
 def render_source_ranges_ffmpeg(
     video_path: Path,
     keep_ranges: List[Tuple[float, float]],
@@ -1809,6 +1829,10 @@ def render_source_ranges_ffmpeg(
         map_args = audio_stream_map_args(audio_stream)
         if graph:
             map_args = ["-filter_complex", ";".join(graph), "-map", shown, *map_args[2:]]
+        elif ephemeral and seekable and fx_env.fleece_job():
+            threads = _work_cut_threads(video_path)
+            if threads:
+                input_args = ["-threads", str(threads), "-filter_threads", str(threads), *input_args]
         command = [
             "ffmpeg",
             "-y",

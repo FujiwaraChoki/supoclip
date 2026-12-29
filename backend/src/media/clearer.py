@@ -18,6 +18,7 @@ import wave
 from pathlib import Path
 from typing import Any, List, Mapping, Optional, Sequence, Tuple
 
+import cv2
 import numpy as np
 
 from . import source_music
@@ -96,24 +97,29 @@ def clear(base: Path, words: Sequence[Mapping[str, Any]], duration: float) -> bo
         try:
             subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(base), "-vn", "-ac", "2", "-ar", str(RATE), "-c:a", "pcm_s16le", str(heard)],
                            check=True, capture_output=True, timeout=TIMEOUT)
+            before = _read(heard)
+            if len(before) < RATE or not np.abs(before).max():
+                return False
+            # These decisions depend only on the original sound. Avoid cleaning a whole track
+            # when the rule for protecting music, laughter or quiet voices would discard it.
+            mono = before.mean(axis=1)
+            small = mono[:len(mono) // 3 * 3].reshape(-1, 3).mean(axis=1)              # 16 kHz
+            scores = source_music.sound_scores(small, source_music.SPEECH)
+            (music, laughter), talk = (scores[:, :2] >= source_music.HEARD).mean(axis=0), float(scores[:, 2].mean())
+            if music >= MUSIC or laughter >= LAUGHTER or talk < TALK:
+                logger.info("clearer left alone music=%.2f laughter=%.2f talk=%.2f", music, laughter, talk)
+                return False
             subprocess.run([cleaner, "-D", "-a", f"{SOFTER:.0f}", "-o", str(out), str(heard)], check=True, capture_output=True, timeout=TIMEOUT,
                            env={"PATH": os.environ.get("PATH", ""), "HOME": str(work)})
-            before, after = _read(heard), _read(out / heard.name)
+            after = _read(out / heard.name)
             count = min(len(before), len(after))
-            if count < RATE or not np.abs(before).max():
+            if count < RATE:
                 return False
             rest = (before[:count] - after[:count]) / (1 - 10 ** (-SOFTER / 20))      # what it would take away altogether
             voice = before[:count] - rest
             clearly = over(voice.mean(axis=1), rest.mean(axis=1))
             if not LOST <= clearly <= CLEAR:
                 logger.info("clearer not needed over=%.1f", clearly)
-                return False
-            mono = before.mean(axis=1)
-            small = mono[:len(mono) // 3 * 3].reshape(-1, 3).mean(axis=1)              # 16 kHz
-            scores = source_music.sound_scores(small, source_music.SPEECH)
-            (music, laughter), talk = (scores[:, :2] >= source_music.HEARD).mean(axis=0), float(scores[:, 2].mean())
-            if music >= MUSIC or laughter >= LAUGHTER or talk < TALK:
-                logger.info("clearer left alone music=%.2f laughter=%.2f talk=%.2f over=%.1f", music, laughter, talk, clearly)
                 return False
             share = _share(spans, count)[:, None]
             result = before.copy()
@@ -125,7 +131,7 @@ def clear(base: Path, words: Sequence[Mapping[str, Any]], duration: float) -> bo
                 sound.writeframes((np.clip(result, -1, 1) * 32767).astype(np.int16).tobytes())
             subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(base), "-i", str(mixed), "-map", "0:v", "-map", "1:a", "-c:v", "copy",
                             "-c:a", "aac", "-b:a", "256k", str(done)], check=True, capture_output=True, timeout=TIMEOUT)
-        except (subprocess.SubprocessError, OSError, ValueError, EOFError, wave.Error) as exc:  # the clip is fine with it
+        except (subprocess.SubprocessError, OSError, ValueError, EOFError, wave.Error, cv2.error) as exc:
             logger.warning("clearer_failed error=%s", type(exc).__name__)
             return False
         os.replace(done, base)

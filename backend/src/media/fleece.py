@@ -24,13 +24,14 @@ import subprocess
 import tempfile
 import threading
 import time
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, Optional, Sequence
 
 import numpy as np
 
+from ..brand_logo import LogoOverlay, logo_picture
 from ..context_pool import ContextPool
 from ..edit_fx import env as fx_env
 from ..edit_fx.censor import censored_words
@@ -88,7 +89,7 @@ _FEEL = {
 
 
 class FleeceError(RuntimeError):
-    """The layer could not be made. ``stage`` is setup, base, plan, analyze, render, check or cancelled."""
+    """The layer could not be made. ``stage`` is setup, base, scan, plan, analyze, render, check or cancelled."""
 
     def __init__(self, stage: str, detail: str) -> None:
         super().__init__(f"{stage}: {detail}")
@@ -142,6 +143,7 @@ class FleeceJob:
     recording: Optional[Recording] = None
     still: bool = False                          # one picture from start to end, such as the cover of a podcast
     panels: Sequence[Mapping[str, Any]] = ()     # where the picture is made of several: {start, end, face?: {x, y, w, h}}
+    logo: Optional[LogoOverlay] = None          # only on the final picture, above the graphics
 
 
 @dataclass
@@ -676,8 +678,10 @@ _slots_taken = 0
 
 @contextmanager
 def _render_slot(cancelled: Callable[[], bool]) -> Iterator[None]:
-    """One of the ``FLEECE_MAX_RENDERS`` places in this process. A worker renders many clips at once, each layer takes
-    about 1.5 GB, and it is short next to the base: waiting costs little, and running out of memory costs every job."""
+    """Hold a process slot from analysis of the finished base through the last render attempt.
+
+    Limit this overlap to avoid running out of memory. Cutting, reframing and planning can still run in parallel.
+    """
     global _slots_taken
     deadline = time.monotonic() + fx_env.fleece_render_timeout()
     while True:
@@ -746,9 +750,12 @@ def _plan(job: FleeceJob, footage: Path, words: list[dict[str, Any]], root: Path
     """Ask the model for the scenes, on the stitched footage: what the crop shows is not its business."""
     out = work / "planned.json"
     look = job.look
-    shown, own, asked = _beside(job, footage, words, work, cancelled)
+    shown, own, asked, shots = _beside(job, footage, words, work, cancelled)
     own = own if shown else _own_moments(job, work, cancelled) if look.pictures else []
     wanted = look.pictures and bool(own or fx_env.picture_libraries())
+    project = _base_project(job, footage, words, "fit")
+    if wanted and shots:
+        project["sources"]["main"]["shots"] = shots
     extras = [*(["--pictures", *(["--still"] if job.still else [])] if wanted else []), *(["--emojis"] if look.emojis and look.captions else []),
               *(["--sounds"] if look.sfx else []),
               *(["--recording", str(_write(work / "recording.json", [str(path) for _, path in own]))] if own and not shown else []),
@@ -757,7 +764,7 @@ def _plan(job: FleeceJob, footage: Path, words: list[dict[str, Any]], root: Path
         raise FleeceError("cancelled", "plan")
     answer = _run(
         "plan",
-        ["plan", str(_write(work / "ask.json", _base_project(job, footage, words, "fit"))), "-o", str(out),
+        ["plan", str(_write(work / "ask.json", project)), "-o", str(out),
          *_model_options(), *extras, f"--headline={job.headline}", *([f"--style={look.feel}"] if look.feel else []),
          "--media-root", str(root)],
         scratch=work, timeout=fx_env.fleece_plan_timeout(), cancelled=cancelled, env=model_env(),
@@ -790,20 +797,54 @@ def _plan(job: FleeceJob, footage: Path, words: list[dict[str, Any]], root: Path
     return project, cost
 
 
-def _beside(job: FleeceJob, footage: Path, words: Sequence[Mapping[str, Any]], work: Path,
-            cancelled: Callable[[], bool]) -> tuple[list[dict[str, Any]], list[tuple[float, Path]], Optional[float]]:
+def _tour_scan(footage: Path, work: Path, cancelled: Callable[[], bool]) -> tuple[list[dict[str, float]], Optional[list[np.ndarray]]]:
+    """The planner needs the cuts in the same footage the tour needs pictures of. Read it once for both."""
+    try:
+        with tempfile.TemporaryDirectory(dir=work) as folder:
+            _run("scan", ["analyze", str(footage), "--dir", folder, "--no-faces", "--thumbnails"],
+                 scratch=work, timeout=ANALYZE_TIMEOUT_SECONDS, cancelled=cancelled)
+            strip = Path(folder) / f"{footage.stem}.thumbnails.mjpeg"
+            if 0 < strip.stat().st_size <= 64 * 1024 * 1024:
+                shots = json.loads((Path(folder) / f"{footage.stem}.shots.json").read_text(encoding="utf-8"))
+                looks = tour.decode_looks(strip.read_bytes())
+                if looks and isinstance(shots, list):
+                    return shots, looks
+    except Exception as exc:
+        # An older engine or an unsupported frame size can still do the two reads separately.
+        if isinstance(exc, FleeceError) and exc.stage == "cancelled":
+            raise
+        if cancelled():
+            raise FleeceError("cancelled", "scan") from None
+        if isinstance(exc, FleeceError) and "timeout" in str(exc):
+            # Skip the optional tour. The planner may still need to detect cuts on its own.
+            logger.warning("fleece_scan_timeout")
+            return [], []
+        logger.warning("fleece_separate_scans reason=%s", str(exc)[:200] if isinstance(exc, FleeceError) else type(exc).__name__)
+    return [], None
+
+
+def _beside(
+    job: FleeceJob, footage: Path, words: Sequence[Mapping[str, Any]], work: Path, cancelled: Callable[[], bool],
+) -> tuple[list[dict[str, Any]], list[tuple[float, Path]], Optional[float], list[dict[str, float]]]:
     """Moments that lie over a view which goes on while the voice is somewhere else (``media.tour``), and where they are."""
     recorded = job.recording
     if recorded is None or not job.look.pictures or job.still or not fx_env.aim_enabled():
-        return [], [], None
+        return [], [], None, []
+    # No single view can contain a greater variety of words than the whole clip.
+    if len({normalize_token(str(word["text"])) for word in words}) < tour.FEWEST_WORDS:
+        return [], [], None, []
+    shots, frames = _tour_scan(footage, work, cancelled) if job.duration <= 120 else ([], None)
+    if frames is not None and not frames:
+        return [], [], None, shots
     try:
         shown, looks, cost = tour.beside(
             footage, words, lambda: recording.elsewhere(recorded.path, recorded.used, cancelled, closely=True),
-            lambda at: None if cancelled() else recording.still(recorded.path, at, recorded.used), model_key(), fx_env.story_model())
+            lambda at: None if cancelled() else recording.still(recorded.path, at, recorded.used), model_key(), fx_env.story_model(),
+            looks=frames)
     except Exception as exc:  # noqa: BLE001 - an extra never costs the graphics
         logger.warning("fleece_tour_failed error=%s", type(exc).__name__)
-        return [], [], None
-    return shown, _saved(looks, work / "tour") if shown else [], cost
+        return [], [], None, shots
+    return shown, _saved(looks, work / "tour") if shown else [], cost, shots
 
 
 def _own_moments(job: FleeceJob, work: Path, cancelled: Callable[[], bool]) -> list[tuple[float, Path]]:
@@ -892,9 +933,13 @@ def _media(job: FleeceJob, chosen: Sequence[Mapping[str, Any]], work: Path) -> l
         wanted.append((picture, path, float(film) if is_film else None))
         if isinstance(picture.get("original"), (int, float)):
             # A moment of the recording. Another job may have a different part of it on its disk.
-            ready[index] = any(_own_film(job, float(picture["original"]) + later, path) and not _empty(path, picture.get("subject") or {})
-                               and not _slices_writing(path, picture.get("subject") or {})
-                               for later in ELSEWHERE_IN_IT)
+            subject = picture.get("subject") or {}
+            ready[index] = any(
+                _own_film(job, float(picture["original"]) + later, path)
+                and not _empty(path, subject, frames=(samples := _sample_film_frames(path)))
+                and not _slices_writing(path, subject, frames=samples)
+                for later in ELSEWHERE_IN_IT
+            )
     fetched = [i for i in range(len(wanted)) if i not in ready]
     saved = pictures.fetch_all([(str(wanted[i][0].get("url")), wanted[i][1], wanted[i][2]) for i in fetched]) if fetched else []
     ready.update((i, ok and not (wanted[i][2] is not None and pictures.subtitled(wanted[i][1]))) for i, ok in zip(fetched, saved))
@@ -912,25 +957,36 @@ EMPTY_LOOKS = (0.2, 0.5, 0.8)
 EMPTY_LEVELS = 11.0
 
 
-def _empty(film: Path, subject: Mapping[str, Any]) -> bool:
-    """Whether the upright part around ``subject`` shows next to nothing most of the time: a wall, a door, a blur."""
+def _sample_film_frames(film: Path) -> list[np.ndarray]:
+    """Frames of ``film`` at ``EMPTY_LOOKS``, decoded once for both ``_empty`` and ``_slices_writing``."""
     import cv2
 
     video = cv2.VideoCapture(str(film))
     try:
-        count, seen = int(video.get(cv2.CAP_PROP_FRAME_COUNT)), []
+        count, frames = int(video.get(cv2.CAP_PROP_FRAME_COUNT)), []
         for share in EMPTY_LOOKS:
             video.set(cv2.CAP_PROP_POS_FRAMES, int(count * share))
             ok, frame = video.read()
             if ok:
-                height, width = frame.shape[:2]
-                crop = min(width, round(height * 9 / 16))
-                left = int(min(max((subject.get("x", 0.25) + subject.get("w", 0.5) / 2) * width - crop / 2, 0), width - crop))
-                small = cv2.resize(cv2.cvtColor(frame[:, left:left + crop], cv2.COLOR_BGR2GRAY), (36, 64), interpolation=cv2.INTER_AREA)
-                seen.append(float(small.std()) < EMPTY_LEVELS)
-        return sum(seen) * 2 > len(seen)
+                frames.append(frame)
+        return frames
     finally:
         video.release()
+
+
+def _empty(film: Path, subject: Mapping[str, Any], *, frames: Optional[Sequence[np.ndarray]] = None) -> bool:
+    """Whether the upright part around ``subject`` shows next to nothing most of the time: a wall, a door, a blur."""
+    import cv2
+
+    sampled = _sample_film_frames(film) if frames is None else frames
+    seen = []
+    for frame in sampled:
+        height, width = frame.shape[:2]
+        crop = min(width, round(height * 9 / 16))
+        left = int(min(max((subject.get("x", 0.25) + subject.get("w", 0.5) / 2) * width - crop / 2, 0), width - crop))
+        small = cv2.resize(cv2.cvtColor(frame[:, left:left + crop], cv2.COLOR_BGR2GRAY), (36, 64), interpolation=cv2.INTER_AREA)
+        seen.append(float(small.std()) < EMPTY_LEVELS)
+    return sum(seen) * 2 > len(seen)
 
 
 SLICED_LINES = 2          # of writing that the edge of the crop goes through ...
@@ -939,30 +995,23 @@ SLICED_REACH = 0.02       # of the width that a line goes on beyond the edge
 SLICED_SHAPE = 0.85       # width by height of the widest cut-out a picture is shown in
 
 
-def _slices_writing(film: Path, subject: Mapping[str, Any]) -> bool:
+def _slices_writing(film: Path, subject: Mapping[str, Any], *, frames: Optional[Sequence[np.ndarray]] = None) -> bool:
     """Whether the part around ``subject`` cuts through a page, a chart or a headline: half of its words tell nothing."""
     import cv2
 
     from .caption_paint import detect_text_in_frame, join_pieces
 
-    video = cv2.VideoCapture(str(film))
-    try:
-        count, seen = int(video.get(cv2.CAP_PROP_FRAME_COUNT)), []
-        for share in EMPTY_LOOKS:
-            video.set(cv2.CAP_PROP_POS_FRAMES, int(count * share))
-            ok, frame = video.read()
-            if not ok:
-                continue
-            height, width = frame.shape[:2]
-            crop = min(1.0, height * SLICED_SHAPE / width)
-            left = min(max(subject.get("x", 0.25) + subject.get("w", 0.5) / 2 - crop / 2, 0.0), 1 - crop)
-            small = cv2.resize(frame, (640, round(640 * height / width)), interpolation=cv2.INTER_AREA)
-            cut = [x1 - x0 for x0, _, x1, _ in (line[:4] for line in join_pieces(detect_text_in_frame(small), width / height))
-                   if any(x0 < edge - SLICED_REACH and x1 > edge + SLICED_REACH for edge in (left, left + crop) if 0 < edge < 1)]
-            seen.append(len(cut) >= SLICED_LINES or max(cut, default=0.0) >= SLICED_HEADLINE)
-        return sum(seen) * 2 > len(seen)
-    finally:
-        video.release()
+    sampled = _sample_film_frames(film) if frames is None else frames
+    seen = []
+    for frame in sampled:
+        height, width = frame.shape[:2]
+        crop = min(1.0, height * SLICED_SHAPE / width)
+        left = min(max(subject.get("x", 0.25) + subject.get("w", 0.5) / 2 - crop / 2, 0.0), 1 - crop)
+        small = cv2.resize(frame, (640, round(640 * height / width)), interpolation=cv2.INTER_AREA)
+        cut = [x1 - x0 for x0, _, x1, _ in (line[:4] for line in join_pieces(detect_text_in_frame(small), width / height))
+               if any(x0 < edge - SLICED_REACH and x1 > edge + SLICED_REACH for edge in (left, left + crop) if 0 < edge < 1)]
+        seen.append(len(cut) >= SLICED_LINES or max(cut, default=0.0) >= SLICED_HEADLINE)
+    return sum(seen) * 2 > len(seen)
 
 
 def _own_film(job: FleeceJob, original: float, path: Path) -> bool:
@@ -981,10 +1030,20 @@ def _own_film(job: FleeceJob, original: float, path: Path) -> bool:
 
 
 def _faces(work: Path, base: Path, root: Path, band: Optional[tuple[float, float]],
-           cancelled: Callable[[], bool]) -> dict[str, Any]:
+           cancelled: Callable[[], bool], writing_step: Optional[float] = None) -> tuple[dict[str, Any], Optional[_WritingFrames]]:
     """Shots and faces of the finished base. Text burned into the footage counts as a face: nothing may cover it."""
-    answer = _run("analyze", ["analyze", str(base), "--dir", str(work)], scratch=work,
-                  timeout=ANALYZE_TIMEOUT_SECONDS, cancelled=cancelled)
+    def analyze(extra: Sequence[str]) -> dict[str, Any]:
+        return _run("analyze", ["analyze", str(base), "--dir", str(work), *extra], scratch=work,
+                    timeout=ANALYZE_TIMEOUT_SECONDS, cancelled=cancelled)
+
+    try:
+        answer = analyze(["--writing-step", str(writing_step)] if writing_step else [])
+    except FleeceError as exc:
+        # A failed optional write or an older engine must not cost the clip its graphics.
+        if not writing_step or exc.stage != "analyze" or "timeout" in str(exc):
+            raise
+        logger.warning("fleece_samples_failed error=%s", str(exc)[:200])
+        answer = analyze([])
     try:
         found = {key: json.loads(Path(answer["files"][key]).read_text(encoding="utf-8")) for key in ("shots", "faces")}
     except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -994,7 +1053,13 @@ def _faces(work: Path, base: Path, root: Path, band: Optional[tuple[float, float
         if bottom > top:
             box = {"x": 0.03, "y": round(top, 4), "w": 0.94, "h": round(bottom - top, 4), "id": "source-text"}
             found["faces"] = [{**sample, "faces": [*sample.get("faces", []), box]} for sample in found["faces"]]
-    return found
+    samples = work / f"{base.stem}.writing.bgr"
+    writing = answer.get("writing")
+    if (writing_step and isinstance(writing, dict) and writing.get("path") == str(samples)
+            and writing.get("width") == WRITING_WIDTH and isinstance(writing.get("height"), int)
+            and 2 <= writing["height"] <= 2 * WRITING_WIDTH):
+        return found, _WritingFrames(samples, writing["height"])
+    return found, None
 
 
 WRITING_LOOKS = 40
@@ -1002,18 +1067,21 @@ WRITING_WIDTH = 480
 WRITING_LINES = 60      # in one look
 BUSY_STRIPS, BUSY_CELL, BUSY_EDGE = 32, 8, 12.0      # strips of the picture, pixels, levels of brightness
 BUSY_USUAL = 0.35       # of a strip: any picture of the world has that much in it
+COLOUR_SPARSE_MIN_SECONDS = 10.0
 
 
 def _busy(frame: Any) -> list[float]:
     """How much there is to see in every strip of a picture, from the top: 0 for a plain wall or a blurred copy, 1 for keys,
     buttons and other things that are detail all over."""
-    grey = frame.mean(axis=2)
-    tall, wide = grey.shape[0] // BUSY_CELL, grey.shape[1] // BUSY_CELL
-    cells = grey[:tall * BUSY_CELL, :wide * BUSY_CELL].reshape(tall, BUSY_CELL, wide, BUSY_CELL)
-    detailed = cells.std(axis=(1, 3)) > BUSY_EDGE
+    tall, wide = frame.shape[0] // BUSY_CELL, frame.shape[1] // BUSY_CELL
+    col_a, col_b = wide // 8, wide - wide // 8          # where captions stand
+    if tall <= 0 or col_b <= col_a:
+        return [0.0] * BUSY_STRIPS
+    grey = frame[:tall * BUSY_CELL, col_a * BUSY_CELL:col_b * BUSY_CELL].mean(axis=2, dtype=np.float32)
+    cells = grey.reshape(tall, BUSY_CELL, col_b - col_a, BUSY_CELL)
+    detailed = cells.var(axis=(1, 3)) > (BUSY_EDGE * BUSY_EDGE)
     edges = np.linspace(0, tall, BUSY_STRIPS + 1).round().astype(int)
-    middle = detailed[:, wide // 8:wide - wide // 8]      # where captions stand
-    rows = [middle[a:b] for a, b in zip(edges, edges[1:])]
+    rows = [detailed[a:b] for a, b in zip(edges, edges[1:])]
     return [round(max(0.0, float(row.mean()) - BUSY_USUAL) / (1 - BUSY_USUAL), 2) if row.size else 0.0 for row in rows]
 
 
@@ -1026,37 +1094,80 @@ def _colourless(base: Path, duration: float) -> bool:
     """Whether the footage is a black-and-white film. A photo of today in the middle of it, in colour or not, looks like a mistake."""
     try:
         width, height = ffprobe_video_size(base)
-        tall = int(COLOUR_WIDTH * height / width / 2) * 2
-        raw = subprocess.run(
-            ["ffmpeg", "-v", "error", "-threads", "2", "-i", str(base), "-an", "-vf",
-             f"fps={COLOUR_LOOKS / max(duration, 1.0):.6f},scale={COLOUR_WIDTH}:{tall}", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
-            capture_output=True, timeout=120, check=True).stdout
+        tall = max(2, int(COLOUR_WIDTH * height / width / 2) * 2)
+        rate = COLOUR_LOOKS / max(duration, 1.0)
+        raw = b""
+        if duration >= COLOUR_SPARSE_MIN_SECONDS:
+            period = 1.0 / float(f"{rate:.6f}")
+            picks = [max(0.0, min(duration - 0.05, (i + 0.5) * period - 1.0 / OUTPUT_FPS)) for i in range(COLOUR_LOOKS)]
+            cmd = ["ffmpeg", "-v", "error", "-nostdin"]
+            filters = []
+            for idx, ts in enumerate(picks):
+                cmd += ["-threads", "1", "-ss", f"{ts:.4f}", "-t", "0.25", "-i", str(base)]
+                filters.append(f"[{idx}:v:0]trim=end_frame=1,setpts=PTS-STARTPTS,scale={COLOUR_WIDTH}:{tall}[v{idx}]")
+            concat = "".join(f"[v{i}]" for i in range(len(picks))) + f"concat=n={len(picks)}:v=1:a=0[out]"
+            cmd += ["-an", "-sn", "-filter_complex_threads", "1", "-filter_complex", ";".join(filters) + ";" + concat,
+                    "-map", "[out]", "-fps_mode", "passthrough", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"]
+            probe_run = subprocess.run(cmd, capture_output=True, timeout=120, check=False)
+            if probe_run.returncode == 0 and len(probe_run.stdout) == COLOUR_LOOKS * COLOUR_WIDTH * tall * 3:
+                raw = probe_run.stdout
+        if not raw:
+            raw = subprocess.run(
+                ["ffmpeg", "-v", "error", "-nostdin", "-threads", "1", "-i", str(base), "-an", "-sn", "-vf",
+                 f"fps={rate:.6f},scale={COLOUR_WIDTH}:{tall}", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
+                capture_output=True, timeout=120, check=True).stdout
     except Exception as exc:  # noqa: BLE001 - the pictures then keep their colours
         logger.warning("fleece_colour_failed error=%s", type(exc).__name__)
         return False
     size = COLOUR_WIDTH * tall * 3
-    frames = np.frombuffer(raw, np.uint8)[:len(raw) // size * size].reshape(-1, COLOUR_WIDTH * tall, 3).astype(float)
+    frames = np.frombuffer(raw, np.uint8)[:len(raw) // size * size].reshape(-1, COLOUR_WIDTH * tall, 3).astype(np.int16)
     if not len(frames):
         return False
     # Red less green and blue less green: the same everywhere in a tinted film.
     apart = np.stack([frames[..., 2] - frames[..., 1], frames[..., 0] - frames[..., 1]], axis=-1)
     colour = (np.percentile(apart, 97, axis=1) - np.percentile(apart, 3, axis=1)).max(axis=1)
-    grey = frames.mean(axis=2)
-    return bool(np.percentile(colour, 80) < COLOUR_LEAST and ((grey > 35) & (grey < 215)).mean() >= COLOUR_GREYS)
+    grey_sum = frames.sum(axis=2)
+    return bool(np.percentile(colour, 80) < COLOUR_LEAST and ((grey_sum > 105) & (grey_sum < 645)).mean() >= COLOUR_GREYS)
 
 
-def _writing(base: Path, duration: float) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+@dataclass(frozen=True)
+class _WritingFrames:
+    path: Path
+    height: int
+
+    def read(self) -> bytes:
+        size = WRITING_WIDTH * self.height * 3
+        try:
+            length = self.path.stat().st_size
+            if 0 < length <= size * WRITING_LOOKS and length % size == 0:
+                return self.path.read_bytes()
+        except OSError:
+            pass
+        finally:
+            with suppress(OSError):
+                self.path.unlink()
+        return b""
+
+
+def _writing_step(duration: float) -> float:
+    return max(1.0, duration / WRITING_LOOKS)
+
+
+def _writing(base: Path, duration: float, samples: Optional[_WritingFrames] = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Lines of writing in the finished base and when they are there, and how busy its strips are. Empty when that cannot be told."""
     from .caption_paint import detect_text_in_frame, join_pieces
 
-    step = max(1.0, duration / WRITING_LOOKS)
+    step = _writing_step(duration)
     try:
-        width, height = ffprobe_video_size(base)
-        tall = int(WRITING_WIDTH * height / width / 2) * 2
-        raw = subprocess.run(
-            ["ffmpeg", "-v", "error", "-threads", "2", "-ss", f"{min(step / 2, duration / 2):.3f}", "-i", str(base), "-an",
-             "-vf", f"fps={1 / step:.6f}:round=down:start_time=0,scale={WRITING_WIDTH}:{tall}", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
-            capture_output=True, timeout=120, check=True).stdout
+        if samples and (raw := samples.read()):
+            tall = samples.height
+        else:
+            width, height = ffprobe_video_size(base)
+            tall = int(WRITING_WIDTH * height / width / 2) * 2
+            raw = subprocess.run(
+                ["ffmpeg", "-v", "error", "-threads", "2", "-ss", f"{min(step / 2, duration / 2):.3f}", "-i", str(base), "-an",
+                 "-vf", f"fps={1 / step:.6f}:round=down:start_time=0,scale={WRITING_WIDTH}:{tall}", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
+                capture_output=True, timeout=120, check=True).stdout
         size = WRITING_WIDTH * tall * 3
         frames = [np.frombuffer(raw, np.uint8, size, at).reshape(tall, WRITING_WIDTH, 3) for at in range(0, len(raw) - size + 1, size)]
         with ContextPool(max_workers=3) as pool:
@@ -1111,9 +1222,33 @@ def _looks_for_subjects(shots: Sequence[Mapping[str, Any]], faces: Sequence[Mapp
 
 def _look_at(base: Path, at: float) -> Optional[bytes]:
     """The finished base at this very moment: a frame early is another shot."""
-    done = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-threads", "2", "-ss", f"{at:.3f}", "-i", str(base), "-frames:v", "1", "-an",
+    done = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-threads", "1", "-ss", f"{at:.3f}", "-i", str(base), "-frames:v", "1", "-an",
                            "-vf", "scale=360:-2", "-q:v", "4", "-threads", "1", "-f", "mjpeg", "pipe:1"], capture_output=True, timeout=30, check=False)
     return done.stdout if done.returncode == 0 and len(done.stdout) > 500 else None
+
+
+def _look_at_many(base: Path, times: Sequence[float]) -> Optional[dict[float, bytes]]:
+    """Decode all subject JPEGs in one multi-seek FFmpeg process (bit-exact to ``_look_at``), or None to fall back."""
+    if len(times) < 2 or not base.is_file():
+        return None
+    try:
+        with tempfile.TemporaryDirectory(prefix="fleece-subj-") as folder:
+            cmd = ["ffmpeg", "-v", "error", "-nostdin"]
+            filters = []
+            for idx, ts in enumerate(times):
+                cmd += ["-threads", "1", "-ss", f"{ts:.3f}", "-t", "0.25", "-i", str(base)]
+                filters.append(f"[{idx}:v:0]trim=end_frame=1,setpts=PTS-STARTPTS,scale=360:-2[v{idx}]")
+            concat = "".join(f"[v{i}]" for i in range(len(times))) + f"concat=n={len(times)}:v=1:a=0,setpts=N/TB[out]"
+            cmd += ["-an", "-sn", "-filter_complex_threads", "1", "-filter_complex", ";".join(filters) + ";" + concat,
+                    "-map", "[out]", "-fps_mode", "passthrough", "-q:v", "4", "-threads", "1",
+                    "-f", "image2", str(Path(folder) / "s%03d.jpg")]
+            subprocess.run(cmd, capture_output=True, timeout=120, check=True)
+            files = sorted(Path(folder).glob("s*.jpg"))
+            if len(files) != len(times):
+                return None
+            return {ts: data for ts, path in zip(times, files) if len(data := path.read_bytes()) > 500}
+    except (OSError, subprocess.SubprocessError):
+        return None
 
 
 def _subjects(base: Path, found: Mapping[str, Any], duration: float, panels: bool = False) -> tuple[list[dict[str, float]], bool]:
@@ -1124,8 +1259,12 @@ def _subjects(base: Path, found: Mapping[str, Any], duration: float, panels: boo
     if not key or not times:
         return [], False
     try:
-        with ContextPool(max_workers=3) as pool:
-            pictures_at = [(t, jpeg) for t, jpeg in zip(times, pool.map(lambda t: _look_at(base, t), times)) if jpeg]
+        batched = _look_at_many(base, times)
+        if batched is not None:
+            pictures_at = [(t, batched[t]) for t in times if t in batched]
+        else:
+            with ContextPool(max_workers=3) as pool:
+                pictures_at = [(t, jpeg) for t, jpeg in zip(times, pool.map(lambda t: _look_at(base, t), times)) if jpeg]
         parts: list[Any] = []
         for number, (_, jpeg) in enumerate(pictures_at, start=1):
             parts += [f"Picture {number}:", jpeg]
@@ -1200,6 +1339,12 @@ def _to_the_end(window: Mapping[str, Any], duration: float, length: float) -> di
     return {**window, "end": length} if float(window.get("end") or 0) >= duration - 0.1 else dict(window)
 
 
+def _mix_audio(filters: str) -> list[str]:
+    """Keep float samples until the final AAC encode. MOV writes PCM as a continuous
+    track, so apply the mixer's timestamp correction before it loses any gaps."""
+    return ["-af", f"{filters},aresample=48000:async=1:first_pts=0", "-c:a", "pcm_f32le", "-f", "mov"]
+
+
 def _hold(base: Path, words: Sequence[Mapping[str, Any]], duration: float) -> float:
     """Lets the last picture stand where the clip ends on its last word, because somebody goes on talking in the source.
     Returns the seconds added. ``base`` is replaced."""
@@ -1224,8 +1369,8 @@ def _hold(base: Path, words: Sequence[Mapping[str, Any]], duration: float) -> fl
         subprocess.run(
             ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-i", str(parts), "-i", str(base), "-map", "0:v", "-map", "1:a?", "-c:v", "copy",
              "-bsf:v", "setts=pts=PTS-STARTPTS:dts=DTS-STARTPTS",
-             "-af", f"afade=t=out:st={max(0.0, duration - HOLD_FADE):.3f}:d={HOLD_FADE},apad=pad_dur={seconds:.3f}",
-             "-c:a", "aac", "-b:a", "256k", str(longer)],
+             *_mix_audio(f"afade=t=out:st={max(0.0, duration - HOLD_FADE):.3f}:d={HOLD_FADE},apad=pad_dur={seconds:.3f}"),
+             str(longer)],
             check=True, capture_output=True, timeout=300,
         )
     except (subprocess.SubprocessError, OSError, ValueError) as exc:  # the clip is fine without it
@@ -1259,8 +1404,9 @@ def _fade_away(base: Path, words: Sequence[Mapping[str, Any]], duration: float) 
                              capture_output=True, timeout=120, check=True).stdout
         if not _ends_loud(np.frombuffer(raw[:len(raw) // 2 * 2], np.int16).astype(np.float32), 16000):
             return
-        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(base), "-c:v", "copy", "-af", f"afade=t=out:st={duration - seconds:.3f}:d={seconds:.3f}:curve=qsin",
-                        "-c:a", "aac", "-b:a", "256k", str(softer)], check=True, capture_output=True, timeout=120)
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(base), "-c:v", "copy",
+                        *_mix_audio(f"afade=t=out:st={duration - seconds:.3f}:d={seconds:.3f}:curve=qsin"), str(softer)],
+                       check=True, capture_output=True, timeout=120)
     except (subprocess.SubprocessError, OSError) as exc:  # then it stops at once
         logger.warning("fleece_fade_failed error=%s", type(exc).__name__)
         softer.unlink(missing_ok=True)
@@ -1494,7 +1640,9 @@ def render_layer(
             logger.warning("fleece_title_left_out words=%d longest=%d", len(job.headline.split()), max(map(len, job.headline.split())))
 
         timed("wait", lambda: slot.enter_context(_render_slot(cancelled)))
-        found = timed("analyze", lambda: _faces(work, base_path, root, job.text_band, cancelled))
+        # Save the text detector's inputs while decoding the base for faces. No extra full video pass.
+        sample_step = _writing_step(length) if job.zooms and length >= 1 and job.size[1] <= 2 * job.size[0] else None
+        found, samples = timed("analyze", lambda: _faces(work, base_path, root, job.text_band, cancelled, sample_step))
         project = _base_project(job, base_path, shown, "fill", length)
         project["sources"]["main"].update(found)
         matters, read = timed("subjects", lambda: _subjects(base_path, found, job.duration, bool(job.panels))) if fx_env.aim_enabled() else ([], False)
@@ -1513,7 +1661,7 @@ def render_layer(
         picture = project["clips"][0]
         picture["grade"] = "auto"
         if job.zooms:
-            writing, busy = timed("writing", lambda: _writing(base_path, length))
+            writing, busy = timed("writing", lambda: _writing(base_path, length, samples))
             picture["framing"] = {
                 "energy": job.look.energy, "jumps": [round(t, 3) for t in job.jumps if 0 < t < job.duration],
                 "panels": [{**_to_the_end(panel, job.duration, length), **({"read": True} if read and panel.get("face") else {})} for panel in job.panels],
@@ -1536,11 +1684,18 @@ def render_layer(
             }
         finished = work / "layer.mp4"
         project_file, scratch = _write(work / "project.json", project), work
+        # Branding belongs to this export only. Keep it out of the reusable plan, base and model input.
+        mark: list[str] = []
+        if job.logo is not None:
+            path, x, y = logo_picture(job.logo, *job.size, work)
+            mark = ["--logo", str(path), "--logo-at", f"{x},{y}"]
+            if timing := job.logo.timing:
+                mark += ["--logo-cycle", f"{timing.show_seconds},{timing.hide_seconds}"]
 
         def rendered(processes: int, threads: int) -> dict[str, Any]:
             return _run(
                 "render",
-                ["render", str(project_file), "-o", str(finished), "--media-root", str(root),
+                ["render", str(project_file), "-o", str(finished), "--media-root", str(root), *mark,
                  "--crf", str(_crf()), "--concurrency", str(processes),
                  "--threads", str(threads), "--timeout", str(int(fx_env.fleece_render_timeout() // 2))],
                 scratch=scratch, timeout=fx_env.fleece_render_timeout(), cancelled=cancelled,

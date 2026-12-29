@@ -14,7 +14,7 @@ export {
 } from "./project/index.ts";
 export { catalog, expandTemplate, loadLibrary, parseTemplate, propsSchema, validateProps, type ExpandInput, type Library } from "./template/index.ts";
 export { buildDocument, loadTheme, runtimeSource, type DocumentOptions } from "./runtime/index.ts";
-export { probe } from "./media/index.ts";
+export { probe, type OutputLogo } from "./media/index.ts";
 
 // Analysis and models.
 export { detectFaces, detectShots, importWords, type FaceOptions, type ShotOptions } from "./analyze/index.ts";

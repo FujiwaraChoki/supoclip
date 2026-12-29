@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import List, NamedTuple, Optional, Sequence, Tuple
 
+import cv2
 import numpy as np
 
 Box = Tuple[float, float, float, float]
@@ -49,21 +50,50 @@ class Films(NamedTuple):
     right: Box
 
 
+def _absdiff_max_channel(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    if a.dtype == np.uint8 and a.ndim == 4 and a.shape[3] == 3:
+        n, h, w, c = a.shape
+        d = cv2.absdiff(a.reshape(n * h, w, c), b.reshape(n * h, w, c))
+        return cv2.max(cv2.max(d[:, :, 0], d[:, :, 1]), d[:, :, 2]).reshape(n, h, w)
+    return np.abs(a.astype(np.int16) - b.astype(np.int16)).max(axis=3)
+
+
+def _percentile_ge(arr: np.ndarray, q: float, thresh: float) -> np.ndarray:
+    """Exact ``np.percentile(arr, q, axis=0) >= thresh`` without full sort."""
+    n = arr.shape[0]
+    pos = (q / 100.0) * (n - 1)
+    lo = int(pos)
+    hi = min(n - 1, lo + 1)
+    frac = pos - lo
+    ge = (arr >= thresh).sum(axis=0)
+    if lo == hi or frac == 0.0:
+        return ge >= n - lo
+    out = ge >= n - lo
+    ambig = ge == n - hi
+    if ambig.any():
+        sub = np.partition(arr[:, ambig], (lo, hi), axis=0)
+        a, b = sub[lo].astype(np.float64), sub[hi].astype(np.float64)
+        # Match NumPy's _lerp formula exactly.
+        interp = b - (1.0 - frac) * (b - a) if frac >= 0.5 else a + frac * (b - a)
+        out[ambig] = interp >= thresh
+    return out
+
+
 def _lines(looks: np.ndarray) -> np.ndarray:
     """(height, width): where the picture changes from one column to the next in most looks."""
-    step = np.abs(looks[:, :, 2:].astype(np.int16) - looks[:, :, :-2]).max(axis=3)
-    return np.pad(np.percentile(step, 30, axis=0) >= STEP, ((0, 0), (1, 1)))
+    step = _absdiff_max_channel(looks[:, :, 2:], looks[:, :, :-2])
+    return np.pad(_percentile_ge(step, 30, STEP), ((0, 0), (1, 1)))
 
 
 def _moves(looks: np.ndarray) -> np.ndarray:
-    return np.abs(np.diff(looks.astype(np.int16), axis=0)).max(axis=3)
+    return _absdiff_max_channel(looks[1:], looks[:-1])
 
 
 def _rows(looks: np.ndarray, a: int, b: int) -> Tuple[float, float]:
     """From where to where the film between the columns ``a`` and ``b`` runs, where a border stands above and below it."""
     height = looks.shape[1]
-    step = np.abs(looks[:, 2:, a:b].astype(np.int16) - looks[:, :-2, a:b]).max(axis=3)
-    line = (np.percentile(step, 30, axis=0) >= STEP).mean(axis=1)
+    step = _absdiff_max_channel(looks[:, 2:, a:b], looks[:, :-2, a:b])
+    line = _percentile_ge(step, 30, STEP).mean(axis=1)
     quarter = height // 5
     top = int(np.argmax(line[:quarter]))
     low = len(line) - 1 - int(np.argmax(line[::-1][:quarter]))
@@ -76,8 +106,8 @@ def find(frames: Sequence[np.ndarray]) -> Optional[Films]:
         return None
     looks = np.stack(frames)
     _, height, width = looks.shape[:3]
-    lines = _lines(looks)
-    line = lines[int(ROWS[0] * height):int(ROWS[1] * height)].mean(axis=0)
+    lines = _lines(looks[:, int(ROWS[0] * height):int(ROWS[1] * height)])
+    line = lines.mean(axis=0)
     # An edge may lie between two columns.
     line = np.maximum(line, np.maximum(np.roll(line, 1), np.roll(line, -1)))
     middle, best = (width - 1) / 2, None

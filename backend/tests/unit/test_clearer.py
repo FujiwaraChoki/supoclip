@@ -20,8 +20,15 @@ def test_the_cleaned_sound_plays_around_words_and_not_where_a_machine_is_on_its_
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
-@pytest.mark.parametrize("noise, music, talk, changed", [(0.1, 0.0, 0.8, True), (0.001, 0.0, 0.8, False), (0.1, 0.5, 0.8, False), (0.1, 0.0, 0.1, False)])
-def test_only_a_voice_that_is_hard_to_follow_is_cleaned(tmp_path, monkeypatch, noise, music, talk, changed):
+@pytest.mark.parametrize("noise, scores, run_cleaner, changed", [
+    (0.1, (0.0, 0.0, 0.8), True, True),
+    (0.001, (0.0, 0.0, 0.8), True, False),
+    (0.1, (0.5, 0.0, 0.8), False, False),
+    (0.1, (0.0, 0.5, 0.8), False, False),
+    (0.1, (0.0, 0.0, 0.1), False, False),
+    (0.1, None, False, False),
+])
+def test_only_a_voice_that_is_hard_to_follow_is_cleaned(tmp_path, monkeypatch, noise, scores, run_cleaner, changed):
     """The program is stood in for by one that takes the hiss down and leaves the voice, as the real one does."""
     rate, seconds = clearer.RATE, 4
     at = np.arange(rate * seconds) / rate
@@ -35,9 +42,16 @@ def test_only_a_voice_that_is_hard_to_follow_is_cleaned(tmp_path, monkeypatch, n
     base = tmp_path / "base.mkv"
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color=black:s=64x64:d={seconds}", "-i", str(heard), "-c:v", "libx264", "-c:a", "pcm_s16le", str(base)], check=True)
     cleaner = tmp_path / "deep-filter"
-    cleaner.write_text(f'#!/bin/sh\nwhile [ "$1" != "-o" ]; do shift; done\nmkdir -p "$2"\ncp "{soft}" "$2/heard.wav"\n')
+    called = tmp_path / "called"
+    cleaner.write_text(f'#!/bin/sh\ntouch "{called}"\nwhile [ "$1" != "-o" ]; do shift; done\nmkdir -p "$2"\ncp "{soft}" "$2/heard.wav"\n')
     cleaner.chmod(cleaner.stat().st_mode | stat.S_IXUSR)
-    monkeypatch.setattr(clearer.source_music, "sound_scores", lambda sound, *more: np.array([[music, 0.0, talk]] * 8))
+
+    def sound_scores(sound, *more):
+        if scores is None:
+            raise clearer.cv2.error("unavailable classifier")
+        return np.array([scores] * 8)
+
+    monkeypatch.setattr(clearer.source_music, "sound_scores", sound_scores)
     words = [{"start": 0.5, "end": 3.5}]
     was = base.read_bytes()
     monkeypatch.delenv(clearer.PROGRAM, raising=False)
@@ -45,4 +59,17 @@ def test_only_a_voice_that_is_hard_to_follow_is_cleaned(tmp_path, monkeypatch, n
     assert not clearer.clear(base, words, seconds), "nothing happens where the program is not installed"
     monkeypatch.setenv(clearer.PROGRAM, str(cleaner))
     assert clearer.clear(base, words, seconds) is changed
+    assert called.exists() is run_cleaner
     assert (base.read_bytes() != was) is changed
+
+
+@pytest.mark.parametrize("frames", [clearer.RATE - 1, clearer.RATE * 2])
+def test_short_or_silent_audio_needs_neither_model(tmp_path, monkeypatch, frames):
+    heard = np.full((frames, 2), float(frames < clearer.RATE), dtype=np.float32)
+    monkeypatch.setattr(clearer, "program", lambda: "deep-filter")
+    monkeypatch.setattr(clearer, "_read", lambda _: heard)
+    monkeypatch.setattr(clearer.source_music, "sound_scores", lambda *_: pytest.fail("unexpected classifier call"))
+    calls = []
+    monkeypatch.setattr(clearer.subprocess, "run", lambda cmd, **kwargs: calls.append(cmd[0]))
+    assert not clearer.clear(tmp_path / "base.mp4", [{"start": 0.0, "end": 0.8}], frames / clearer.RATE)
+    assert calls == ["ffmpeg"]

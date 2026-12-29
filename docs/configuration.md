@@ -191,7 +191,7 @@ These settings affect clip generation speed, throughput, and defaults.
 | `CLIP_EDGE_LISTEN` | `auto` | The bundled Whisper listens to the four seconds on either side of each cut and corrects word times and a misplaced full stop the transcript has wrong there, so a clip does not end on the first word of the next sentence or lose the start of its first word (`media/edge_listen.py`). Every correction must be confirmed by the audio itself. `auto`: only when the model file is already on the machine (the backend image bakes it in); `on`: load it, downloading if needed; `off`. About 2.5 s of CPU per cut with the default model, and about 1 GB of memory in each process that renders (the model stays loaded). Corrections are held in the process that found them and found again by any other that needs them; nothing is written to the shared transcript |
 | `CLIP_EDGE_LISTEN_MODEL` | `small` | Whisper model for that check (`base` is three times faster and less accurate). Build the image with `--build-arg EDGE_LISTEN_MODEL=<name>` to bake a different one, or empty to leave it out. With `auto`, a model named here that is not the one in the image means the check stays off |
 | `VIDEO_JOB_USER_CONCURRENCY` | `1` | Long video renders one account may run at once. Extra videos from that account wait without taking a worker slot. `1` is the default because a render can occupy a slot for hours; hosted deployments set `3` |
-| `CLIP_RENDER_CONCURRENCY` | Auto (`2`–`8` by CPU cores) | How many clips of a single task render in parallel on one worker (`1`–`8`), while still saving clips in deterministic order. Leave unset/empty to auto-scale (`min(8, max(2, cpus // 4))`) |
+| `CLIP_RENDER_CONCURRENCY` | Auto (`2`–`8` by CPU cores) | How many clips of a single task render in parallel on one worker (`1`–`12`), while still saving clips in deterministic order. Leave unset/empty to auto-scale (`min(8, max(2, cpus // 4))`) |
 | `FFMPEG_VIDEO_ENCODER` | `libx264` | Video encoder for final clips: `libx264`, `auto` (probes NVENC/QSV/VAAPI with transparent fallback to `libx264`), or an explicit encoder (`h264_nvenc`, `h264_vaapi`, `h264_qsv`) |
 | `FINAL_VIDEO_PRESET` | `superfast` | `libx264` preset for final rendered clips |
 | `FINAL_VIDEO_CRF` | `21` | Constant Rate Factor (`14`–`28`) for final rendered clips |
@@ -288,11 +288,11 @@ decides who can turn effects on; switch it per platform in `/admin`.
 | `STORY_CRITIC_MODEL` | empty | The OpenRouter model (`maker/model`, needs `OPENROUTER_API_KEY`) that [watches a cut as a small film with its sound](dynamic-edits.md#story-cuts) before it is rendered, about 0.4 cents a look. Empty: the story model judges it by its words and pictures |
 | `FINAL_LOOK` | `on` | With story cuts, the story model [looks at each finished clip](dynamic-edits.md#story-cuts). Poor ones are left out when better ones are there. `off` delivers every clip |
 | `AIM_FRAMING`, `AIM_MODEL`, `AIM_EFFORT` | `auto`, `gpt-6-luna`, `medium` | Lets a vision model [frame shots without a close face](automatic-framing.md#framing-by-what-a-shot-shows) in vertical clips. For this and `STORY_CUT`: `auto` is clips made with Fleece, `on` every clip, `off` none |
-| `FLEECE_RENDER_TIMEOUT_SECONDS`, `FLEECE_CONCURRENCY`, `FLEECE_THREADS` | `420`, `2`, `4` | Limits for drawing one clip |
+| `FLEECE_RENDER_TIMEOUT_SECONDS`, `FLEECE_CONCURRENCY`, `FLEECE_THREADS` | `420`, `2`, `4` | Render timeout, Chrome processes and FFmpeg thread budget. Up to 1080p decoding gets half the budget, filtering and encoding a quarter each, rounded up. Larger frames use the budget per stage. |
 | `FLEECE_PICTURES` | all | Photos in clips with animated graphics: a list of `pexels` (uses `PEXELS_API_KEY`), `wikimedia`, `openverse`, or `off`. [What to set up](dynamic-edits.md#fleece) |
 | `PICTURES_USER_AGENT` | empty | Name and contact for Wikimedia, `Name/1.0 (contact)`; needed to search there |
 | `OPENVERSE_CLIENT_ID`, `OPENVERSE_CLIENT_SECRET` | empty | Openverse registration; without it about ten searches a day |
-| `FLEECE_MAX_RENDERS` | `2` | Clips a worker process draws graphics on at the same time (about 1.5 GB each) |
+| `FLEECE_MAX_RENDERS` | `2` | Concurrent clips per process from analysis of the finished base through rendering. Allow memory for earlier stages too. See [worker sizing](../fleece/docs/deploy.md#memory-and-threads). |
 | `REACTIONS_PROVIDER` | `off` | `giphy` enables optional GIF reactions. Check GIPHY's terms for burned-in media first |
 | `GIPHY_API_KEY` | empty | Needed with `REACTIONS_PROVIDER=giphy` |
 

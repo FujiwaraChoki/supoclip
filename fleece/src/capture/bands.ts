@@ -1,7 +1,8 @@
+import type { Strip } from "./captions.ts";
 import type { Rows } from "./png.ts";
 
 /** Frames `from` up to but not including `to`, and the only rows that are not transparent during them. */
-export interface Band extends Rows { from: number; to: number }
+export interface Band extends Rows { from: number; to: number; strip?: Strip }
 
 /** Getting another band ready costs FFmpeg about as much as blending this many whole frames. */
 const WORTH_A_BAND = 8;

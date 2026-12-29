@@ -201,18 +201,9 @@ def _names_no_matrix(video: Path) -> bool:
     return result.returncode == 0 and result.stdout.strip().strip(",") in ("", "unknown", "unspecified")
 
 
-def logo_filter(logo: LogoOverlay, frame_width: int, frame_height: int, scratch: Path, *,
-                source: Optional[Path] = None) -> str:
-    """An ffmpeg filter that draws ``logo`` over frames of this size.
-
-    It goes at the end of a chain, in ``-vf`` or ``-filter_complex``, like the subtitle filter. The
-    logo is scaled here to the exact pixels it covers and written to ``scratch``; ffmpeg only
-    composites it. ``source`` is the video ffmpeg reads the frames from; without one they are still
-    RGB (the dynamic-edits chain).
-    """
+def logo_picture(logo: LogoOverlay, frame_width: int, frame_height: int, scratch: Path) -> tuple[Path, int, int]:
+    """The ready-to-draw PNG and its top-left pixel, shared by the classic and Fleece encoders."""
     from PIL import Image
-
-    from .media.ffmpeg import ffmpeg_escape_filter_path
 
     image = Image.open(io.BytesIO(logo.png), formats=("PNG",)).convert("RGBA")
     left, top, width, height = logo_box(image.width, image.height, logo, frame_width, frame_height)
@@ -222,6 +213,15 @@ def logo_filter(logo: LogoOverlay, frame_width: int, frame_height: int, scratch:
     name = hashlib.sha256(repr((logo, frame_width, frame_height)).encode()).hexdigest()[:16]
     path = Path(scratch) / f"logo-{name}.png"
     image.save(path, "PNG")
+    return path, left, top
+
+
+def logo_filter(logo: LogoOverlay, frame_width: int, frame_height: int, scratch: Path, *,
+                source: Optional[Path] = None) -> str:
+    """The last filter in a chain. Without a source video, the frames are still RGB."""
+    from .media.ffmpeg import ffmpeg_escape_filter_path
+
+    path, left, top = logo_picture(logo, frame_width, frame_height, scratch)
     mark = f"movie=filename={ffmpeg_escape_filter_path(path)},format=rgba"
     # Both paths receive the final clip timeline, after cuts and speed changes.
     gate = ""

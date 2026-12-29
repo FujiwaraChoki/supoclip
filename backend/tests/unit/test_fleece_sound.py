@@ -65,3 +65,32 @@ def test_a_crowd_fades_after_the_last_word(tmp_path):
     path = clip()
     fleece._fade_away(path, [{"end": 2.97}], 3.0)
     assert abs(level(path, 2.9, 2.96) - usual) < 2, "a word up to the end is not faded"
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+@pytest.mark.parametrize("hold", [False, True])
+@pytest.mark.parametrize("gap", [0, 0.4])
+def test_the_mixer_receives_the_exact_stereo_samples_after_the_last_fade(tmp_path, hold, gap):
+    path = tmp_path / "base.mp4"
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=64x64:d=3:r=30",
+        "-f", "lavfi", "-i", f"aevalsrc=0.3*sin(500*t)|0.5*sin(600*t):s=48000:d={3 - gap}",
+        "-af", f"asetpts=PTS+{gap}*gte(T\\,1)/TB",
+        "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", str(path),
+    ], check=True)
+
+    def samples(*filters):
+        return subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(path), "-vn", *filters, "-f", "f32le", "-"])
+
+    fade = "afade=t=out:st=2.97:d=0.03,apad=pad_dur=0.4" if hold else "afade=t=out:st=2.55:d=0.45:curve=qsin"
+    # Fleece follows the audio timestamps when it reads a source into the mix.
+    sync = "aresample=48000:async=1:first_pts=0"
+    expected = samples("-af", f"{fade},{sync}" if gap else fade)
+    if gap:
+        stereo = np.frombuffer(expected, np.float32).reshape(-1, 2)
+        assert not stereo[int(1.1 * 48000):int(1.3 * 48000)].any()
+    if hold:
+        assert fleece._hold(path, [{"end": 2.95}], 3.0) == pytest.approx(0.4)
+    else:
+        fleece._fade_away(path, [{"end": 2.0}], 3.0)
+    assert samples("-af", sync) == expected

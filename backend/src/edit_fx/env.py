@@ -236,12 +236,12 @@ def fleece_concurrency() -> int:
 
 
 def fleece_max_renders() -> int:
-    """Layers one worker process draws at the same time, over all its clips. Each takes about 1.5 GB."""
+    """Concurrent Fleece layers per process, from analysis of the finished base through rendering."""
     return _positive_int("FLEECE_MAX_RENDERS", 2)
 
 
 def fleece_threads() -> int:
-    """Threads for each FFmpeg stage of a Fleece render."""
+    """FFmpeg thread budget, shared by decoding, filtering and encoding up to 1080p by default."""
     return _positive_int("FLEECE_THREADS", 4)
 
 

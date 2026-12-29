@@ -48,6 +48,13 @@ jobs:
       - name: Draw a test video with Fleece offline (animated graphics)
         if: matrix.service == 'backend'
         run: docker run --rm --network none supoclip-security:backend fleece doctor
+      - name: Run the CPU text detector in the Fleece image offline
+        if: matrix.service == 'backend'
+        run: >-
+          docker run --rm --network none supoclip-security:backend
+          .venv/bin/python -c "import numpy as np; from src.media import caption_paint as paint;
+          assert all(paint._cpu_text(np.zeros((h, w, 3), np.uint8), (w, h)) is not None
+          for w, h in paint._CPU_SHAPES)"
       - name: Reject fixable critical vulnerabilities in the final image
         run: >-
           docker run --rm

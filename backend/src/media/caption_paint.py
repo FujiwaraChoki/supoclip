@@ -10,17 +10,23 @@ from __future__ import annotations
 
 import hashlib
 import os
+import queue
+import selectors
 import subprocess
 import threading
+import time
 from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from functools import cache
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
 
+from ..context_pool import ContextPool
+from ..edit_fx.env import fleece_job
+from ._ppocr_ov import rewrite_ppocrv3
 from .common import logger
 
 TEXT_MODEL_PATH = Path(__file__).parent / "models" / "text_detection_ppocrv3_2023may.onnx"
@@ -75,26 +81,159 @@ class PaintBox:
 
 
 _local = threading.local()
+_compile_lock = threading.Lock()
+_ov_core: Any = None
+_MEAN_BGR = (122.67891434, 116.66876762, 104.00698793)
+_INPUT_LUT = np.stack(
+    [(np.arange(256, dtype=np.float32) - np.float32(m)) * np.float32(1.0 / 255.0) for m in _MEAN_BGR],
+    axis=-1,
+).reshape(256, 1, 3)
+# Whole frames and the near-full-height band for captions that follow speakers,
+# at either export resolution. Only compile these common shapes on the 32-pixel grid.
+_CPU_SHAPES = {(TRACK_WIDTH, h) for h in (416, 1280, 1312)}
+
+
+def _detector(net: Any) -> Any:
+    model = cv2.dnn.TextDetectionModel_DB(net)
+    model.setBinaryThreshold(0.3)
+    model.setPolygonThreshold(0.5)
+    model.setMaxCandidates(200)
+    model.setUnclipRatio(1.6)
+    return model
 
 
 def _text_model(width: int, height: int) -> Any:
     """This thread's detector for one strip size (a ``cv2.dnn`` net is not thread-safe)."""
-    key = (width, height)
-    if getattr(_local, "key", None) != key:
-        model = cv2.dnn.TextDetectionModel_DB(cv2.dnn.readNet(str(TEXT_MODEL_PATH)))
-        model.setBinaryThreshold(0.3)
-        model.setPolygonThreshold(0.5)
-        model.setMaxCandidates(200)
-        model.setUnclipRatio(1.6)
-        model.setInputParams(1 / 255.0, (width, height), (122.67891434, 116.66876762, 104.00698793))
-        _local.key, _local.model = key, model
+    if getattr(_local, "key", None) != (width, height):
+        model = _detector(cv2.dnn.readNet(str(TEXT_MODEL_PATH)))
+        model.setInputParams(1 / 255.0, (width, height), _MEAN_BGR)
+        _local.key, _local.model = (width, height), model
     return _local.model
+
+
+@dataclass(slots=True)
+class _CpuRunner:
+    """Thread-local OpenVINO inference request and OpenCV DB postprocessor for one strip size."""
+
+    size: tuple[int, int]
+    request: Any
+    detector: Any
+    in_buf: Optional[np.ndarray] = None
+    out_buf: Optional[np.ndarray] = None
+    scores_buf: Optional[np.ndarray] = None
+
+    def detect(self, frame: np.ndarray) -> Any:
+        if self.in_buf is not None and self.out_buf is not None and self.scores_buf is not None:
+            if frame.dtype == np.uint8:
+                cv2.LUT(frame, _INPUT_LUT, self.in_buf[0])
+            else:
+                np.subtract(frame, _MEAN_BGR, out=self.in_buf[0], dtype=np.float32)
+                self.in_buf[0] *= np.float32(1.0 / 255.0)
+            self.request.infer()
+            view = self.out_buf[0]
+            if float(view.max()) <= 0.3:
+                return []
+            self.scores_buf[0::2, 0::2] = view[:, :, 0]
+            self.scores_buf[0::2, 1::2] = view[:, :, 1]
+            self.scores_buf[1::2, 0::2] = view[:, :, 2]
+            self.scores_buf[1::2, 1::2] = view[:, :, 3]
+            return self.detector.detect(self.scores_buf)[0]
+
+        blob = cv2.dnn.blobFromImage(frame, 1 / 255.0, self.size, _MEAN_BGR)
+        scores = self.request.infer(blob, share_inputs=True, share_outputs=True)[0]
+        return self.detector.detect(scores)[0]
+
+
+@cache
+def _cpu_model(size: tuple[int, int]) -> Any:
+    """Compile one fixed shape of the shipped model, shared across clips in the worker."""
+    global _ov_core
+    os.environ["OPENVINO_TELEMETRY_OPTOUT"] = "1"
+    try:
+        import openvino as ov
+    except ImportError as exc:
+        if not isinstance(exc, ModuleNotFoundError) or exc.name != "openvino":
+            logger.warning("text_runtime_import_failed error=%s", type(exc).__name__)
+        return None
+    try:
+        # OpenVINO initializes its NumPy type table lazily. Do that under the compile
+        # lock before concurrent first requests can wait on each other in to_dtype().
+        ov.Type.f32.to_dtype()
+        if _ov_core is None:
+            _ov_core = ov.Core()
+        width, height = size
+        # The worker already distributes pictures among threads. Reduced precision can move the boxes.
+        config = {"INFERENCE_PRECISION_HINT": "f32", "ENABLE_CPU_PINNING": False,
+                  "INFERENCE_NUM_THREADS": 3, "NUM_STREAMS": "3"}
+        net = _ov_core.read_model(str(TEXT_MODEL_PATH))
+        net.reshape([1, 3, height, width])
+        optimized = False
+        try:
+            net, optimized = rewrite_ppocrv3(ov, net, TEXT_MODEL_PATH, width, height)
+        except Exception as exc:
+            logger.warning("text_graph_opt_fallback error=%s", type(exc).__name__)
+            net = _ov_core.read_model(str(TEXT_MODEL_PATH))
+            net.reshape([1, 3, height, width])
+        try:
+            return _ov_core.compile_model(net, "CPU", config)
+        except Exception as exc:
+            if not optimized:
+                raise
+            logger.warning("text_graph_opt_fallback error=%s", type(exc).__name__)
+            plain = _ov_core.read_model(str(TEXT_MODEL_PATH))
+            plain.reshape([1, 3, height, width])
+            return _ov_core.compile_model(plain, "CPU", config)
+    except Exception as exc:  # OpenCV still reads the same file on unsupported CPUs
+        logger.warning("text_compile_failed error=%s", type(exc).__name__)
+        return None
+
+
+def _make_cpu_runner(model: Any, size: tuple[int, int]) -> _CpuRunner:
+    # TextDetectionModel_DB takes a network. Feed it the already computed probability map,
+    # collapsing the two singleton axes of its input (1 x 1 x H x W) back to H x W.
+    identity = cv2.dnn.Net()
+    identity.addLayerToPrev("map", "Flatten", cv2.CV_32F, {"axis": 0, "end_axis": 2})
+    detector = _detector(identity)
+    detector.setInputParams(1.0, size)
+    request = model.create_infer_request()
+    width, height = size
+    in_buf = out_buf = scores_buf = None
+    if hasattr(request, "get_input_tensor") and hasattr(request, "get_output_tensor"):
+        in_tensor = request.get_input_tensor()
+        out_tensor = request.get_output_tensor()
+        if tuple(in_tensor.shape) == (1, height, width, 3) and tuple(out_tensor.shape) == (1, height // 2, width // 2, 4):
+            in_buf = in_tensor.data
+            out_buf = out_tensor.data
+            scores_buf = np.empty((height, width), dtype=np.float32)
+    return _CpuRunner(size, request, detector, in_buf, out_buf, scores_buf)
+
+
+def _cpu_text(frame: np.ndarray, size: tuple[int, int]) -> Any:
+    """Use OpenCV for both the input and the boxes. Run the network itself on the CPU in full precision."""
+    try:
+        if getattr(_local, "cpu_size", None) != size:
+            _local.cpu_size, _local.cpu = size, None
+            with _compile_lock:
+                model = _cpu_model(size)
+            if model is None:
+                return None
+            _local.cpu = _make_cpu_runner(model, size)
+        if _local.cpu is None:
+            return None
+        return _local.cpu.detect(frame)
+    except Exception as exc:
+        _local.cpu = None
+        logger.warning("text_inference_failed error=%s", type(exc).__name__)
+        return None
 
 
 def detect_text(strip: np.ndarray) -> List[Rect]:
     """Level lines of text in a BGR picture, as fractions of it."""
     height, width = strip.shape[:2]
-    quads, _scores = _text_model(width, height).detect(strip)
+    size = (width, height)
+    quads = _cpu_text(strip, size) if size in _CPU_SHAPES and fleece_job() else None
+    if quads is None:
+        quads, _scores = _text_model(width, height).detect(strip)
     found: List[Rect] = []
     for quad in quads:
         points = np.asarray(quad, dtype=np.float64).reshape(4, 2)
@@ -115,7 +254,7 @@ _found: "OrderedDict[tuple, Tuple[Rect, ...]]" = OrderedDict()
 def detect_text_in_frame(frame: np.ndarray) -> List[Rect]:
     """``detect_text`` on a whole BGR frame of any size. Remembered by its pixels: the framing asks about the same frames again and again."""
     height, width = frame.shape[:2]
-    key = (height, width, hashlib.blake2b(np.ascontiguousarray(frame), digest_size=16).digest())
+    key = (fleece_job(), height, width, hashlib.blake2b(np.ascontiguousarray(frame), digest_size=16).digest())
     with _found_lock:
         if key in _found:
             _found.move_to_end(key)
@@ -200,6 +339,138 @@ def boxes_from_samples(samples: Sequence[Tuple[float, Sequence[Rect]]], duration
     return boxes
 
 
+def _stream_caption_strips(
+    command: List[str],
+    strip_h: int,
+    detect: Callable[[np.ndarray], Sequence[Rect]],
+    dedup_thumb: Callable[[np.ndarray], Optional[np.ndarray]],
+    same_picture: Callable[[Optional[np.ndarray], Optional[np.ndarray]], bool],
+    *,
+    timeout: float = 300.0,
+) -> Tuple[List[int], Dict[int, List[Rect]]]:
+    """Stream raw BGR strips from ffmpeg into bounded reusable buffers and ``ContextPool``.
+
+    ``timeout`` counts time waiting for FFmpeg. The detector can take longer to process
+    a strip. Its read-only buffer is reused once ``detect`` returns, so callers that
+    need to retain pixels must copy them. Only indices and detections grow with the clip.
+    """
+    size = TRACK_WIDTH * strip_h * 3
+    workers = min(4, max(1, (os.cpu_count() or 2) // 2))
+    free_bufs: "queue.Queue[Tuple[memoryview, np.ndarray]]" = queue.Queue()
+    for _ in range(workers + 1):
+        raw = bytearray(size)
+        arr = np.frombuffer(raw, dtype=np.uint8).reshape(strip_h, TRACK_WIDTH, 3)
+        arr.flags.writeable = False
+        free_bufs.put((memoryview(raw), arr))
+
+    proc: Optional[subprocess.Popen] = None
+    err_thread: Optional[threading.Thread] = None
+    stderr_tail = bytearray()
+    first_of: List[int] = []
+    futures: List[Tuple[int, Any]] = []
+    failed = threading.Event()
+    previous: Optional[np.ndarray] = None
+    remaining = float(timeout)
+
+    def _drain_stderr(stream: Any) -> None:
+        try:
+            while chunk := stream.read(8192):
+                stderr_tail.extend(chunk)
+                if len(stderr_tail) > 4096:
+                    del stderr_tail[:-4096]
+        finally:
+            stream.close()
+
+    def _run_detect(slot: Tuple[memoryview, np.ndarray]) -> List[Rect]:
+        try:
+            return list(detect(slot[1]))
+        except BaseException:
+            failed.set()
+            raise
+        finally:
+            free_bufs.put(slot)
+
+    def _raise_timeout() -> None:
+        assert proc is not None and err_thread is not None
+        proc.kill()
+        proc.wait()
+        err_thread.join(timeout=5.0)
+        raise subprocess.TimeoutExpired(command, timeout, stderr=bytes(stderr_tail)) from None
+
+    try:
+        proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+        assert proc.stdout is not None and proc.stderr is not None
+        thread = threading.Thread(target=_drain_stderr, args=(proc.stderr,), daemon=True)
+        thread.start()
+        err_thread = thread
+
+        with ContextPool(max_workers=workers) as pool:
+            slot = free_bufs.get()
+            aborted = True
+            try:
+                with selectors.PollSelector() as selector:
+                    selector.register(proc.stdout, selectors.EVENT_READ)
+                    while not failed.is_set():
+                        view, arr = slot
+                        got = 0
+                        while got < size:
+                            wait_t0 = time.monotonic()
+                            ready = selector.select(remaining) if remaining > 0 else []
+                            remaining -= time.monotonic() - wait_t0
+                            if not ready:
+                                _raise_timeout()
+                            n = proc.stdout.readinto(view[got:])
+                            if not n:
+                                break
+                            got += n
+                        if got < size:
+                            break
+                        thumb = dedup_thumb(arr)
+                        if same_picture(thumb, previous):
+                            first_of.append(first_of[-1])
+                        else:
+                            index = len(first_of)
+                            first_of.append(index)
+                            previous = thumb
+                            futures.append((index, pool.submit(_run_detect, slot)))
+                            slot = free_bufs.get()
+                aborted = False
+            finally:
+                free_bufs.put(slot)
+                proc.stdout.close()
+                if aborted or failed.is_set():
+                    for _, fut in futures:
+                        fut.cancel()
+                    if proc.poll() is None:
+                        proc.kill()
+            if failed.is_set():
+                for _, fut in futures:
+                    if not fut.cancelled():
+                        fut.result()
+            try:
+                rc = proc.wait(timeout=max(0.0, remaining))
+            except subprocess.TimeoutExpired:
+                _raise_timeout()
+            err_thread.join(timeout=5.0)
+            if rc != 0 or not first_of:
+                reason = bytes(stderr_tail).decode("utf-8", "replace").strip()[-300:]
+                raise RuntimeError(f"the caption rows could not be decoded: {reason or 'no frames'}")
+            found = {index: fut.result() for index, fut in futures}
+    finally:
+        if proc is not None:
+            if proc.stdout is not None and not proc.stdout.closed:
+                proc.stdout.close()
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+            if err_thread is not None:
+                err_thread.join(timeout=5.0)
+            elif proc.stderr is not None and not proc.stderr.closed:
+                proc.stderr.close()
+
+    return first_of, found
+
+
 def track_caption_boxes(
     video_path: Path, band: Tuple[float, float], columns: Tuple[float, float], width: int, height: int,
     duration: float, detect: Callable[[np.ndarray], Sequence[Rect]] = detect_text, *,
@@ -209,8 +480,7 @@ def track_caption_boxes(
     """Timed boxes around the caption lines ``band`` holds, over the whole clip. [] when none are found.
 
     Raises RuntimeError when the picture could not be read: that is not the same as a clip without captions."""
-    from .ffmpeg import build_analysis_range_args
-    from .frame_pack import fast_decode_input_args
+    from .frame_pack import analysis_frame_command
     from .screen_text import dedup_thumb, same_picture
 
     top = int(max(0.0, band[0] - TRACK_REACH) * height)
@@ -220,35 +490,11 @@ def track_caption_boxes(
         return []
     vf = (f"fps={TRACK_FPS},crop={width}:{bottom - top}:0:{top},"
           f"scale={TRACK_WIDTH}:{strip_h}:flags=area,format=bgr24")
-    if keep_ranges and len(keep_ranges) >= 2:
-        in_args, flt_args = build_analysis_range_args(video_path, keep_ranges, vf, output_offsets)
-    else:
-        seek = ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}"] if clip_duration is not None else []
-        in_args, flt_args = [*seek, "-i", str(video_path)], ["-vf", vf]
-    result = subprocess.run(
-        ["ffmpeg", "-v", "error", "-nostdin", *fast_decode_input_args(), *in_args, "-an", "-sn", *flt_args,
-         "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
-        capture_output=True, timeout=300,
+    command = analysis_frame_command(
+        video_path, width, height, vf, clip_start=clip_start, clip_duration=clip_duration,
+        keep_ranges=keep_ranges, output_offsets=output_offsets,
     )
-    size = TRACK_WIDTH * strip_h * 3
-    count = len(result.stdout) // size
-    if result.returncode != 0 or not count:
-        reason = result.stderr.decode("utf-8", "replace").strip()[-300:]
-        raise RuntimeError(f"the caption rows could not be decoded: {reason or 'no frames'}")
-    strips = np.frombuffer(result.stdout[:count * size], dtype=np.uint8).reshape(count, strip_h, TRACK_WIDTH, 3)
-    # A held picture is looked at once.
-    first_of: List[int] = []
-    previous: Optional[np.ndarray] = None
-    for index, strip in enumerate(strips):
-        thumb = dedup_thumb(strip)
-        if same_picture(thumb, previous):
-            first_of.append(first_of[-1])
-        else:
-            first_of.append(index)
-            previous = thumb
-    todo = sorted(set(first_of))
-    with ThreadPoolExecutor(max_workers=min(4, max(1, (os.cpu_count() or 2) // 2))) as pool:
-        found = dict(zip(todo, pool.map(lambda index: list(detect(strips[index])), todo)))
+    first_of, found = _stream_caption_strips(command, strip_h, detect, dedup_thumb, same_picture)
     aspect = width / height
     span = (bottom - top) / height
     lines = {

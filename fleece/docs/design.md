@@ -20,14 +20,14 @@ Project ──► resolve ──► ResolvedVideo               src/project, src
 
 Rules that keep it fast, safe and repeatable:
 
-- **Chrome only draws the overlay.** Footage never goes through the browser. The overlay is one 1080-wide document for the whole video, captured with `HeadlessExperimental.beginFrame`, stored as PNG frames in a MOV that Fleece writes itself, and composited by FFmpeg. A picture that stays is one long frame, stored and decoded once. A note in the MOV says which rows are used when; without it FFmpeg blends whole frames.
+- **Chrome only draws the overlay.** Footage never goes through the browser. Chrome captures a 1080-wide document with `HeadlessExperimental.beginFrame`. Fleece stores the PNGs in a MOV and FFmpeg composites them. When supported captions, hooks or credits fit in a shorter window, Chrome can capture just those rows at the same scale. Other scenes use the full window. The MOV has one track per window size and a note telling FFmpeg which track and rows to blend at each moment. Both tracks share a clock and point back to stored pictures during holds.
 - **A frame depends only on its time.** Every animation is paused and seeked. Nothing may use the clock, random numbers, CSS transitions or page scripts. Rendering frames 0 to 900 in one process or in four gives the same pixels.
 - **Templates are data.** Page JavaScript is off, there is no network, and every URL the page asks for is answered from a list Fleece built. This holds even if a check misses something.
 - **All text is bound and escaped in Node.** The browser gets finished HTML with times in milliseconds. What needs measuring (`fit`) or drawing over time (`count`, `tween`, animations) is the runtime's job.
 - **A bad scene never costs the video.** A scene is left out and reported when its props or times are wrong, when neither speech nor evidence backs its facts, or when Chrome finds its text cut off or covered. The rest is laid out and looked at again without it. One frame of every scene is really painted, because a template can pass every check and still take minutes to draw. Strict mode fails instead. Only problems with the clips, the sources or the file itself stop the video.
 - **Frames are counted, not timed.** Every stream in the FFmpeg graph has a time base of one frame. In microseconds, two streams round differently and an overlay slips by a frame.
 - **Pay only for what changes the picture.** Blending is done in RGB and costs as much as encoding, so only the stretches and rows that the overlay uses go through it. A moving camera is two crops and scalings with sizes chosen per frame (`chooseSteps` in `src/media/view.ts`), within about 0.05 pixels of where it should be; FFmpeg's `perspective` costs ten times as much. Clips that follow each other closely in a source share a decoder, because each one open on 4K holds about 100 MB.
-- **The peak ceiling is for the finished video.** AAC raises peaks by up to 0.25 dB, so the limiter stays 0.4 dB below `truePeak`. Loudness is measured with `ebur128`.
+- **The peak target is for the finished video.** The mixer measures loudness with `ebur128` and sets the limiter 0.4 dB below `truePeak`. AAC can raise short peaks by more than that margin. [Check the decoded export](deploy.md#measuring-the-workers-fleece-layer) when the ceiling matters.
 - **Nothing grows without a limit.** A project may come from anybody and shares its process with other jobs, so everything it brings has a ceiling before anything is allocated for it: size of the files, number of entries (`src/project/validate.ts`), pixels of a picture, seconds of the finished video (`maxDuration`), elements of a template (`src/template/limits.ts`).
 - **FFmpeg opens files, and nothing else.** Only the formats people have footage in, only the `file` protocol, and no `%d` patterns, so a file cannot name another one (`CONFINED` in `src/media/ffmpeg.ts`). Scenes get their pictures under `/assets/<hash>`, never by name.
 - **Released templates do not change.** `templates.lock.json` pins each `name@version` to a hash. A new look is a new version.
@@ -227,7 +227,9 @@ mixSoundtrack(video: ResolvedVideo, out: string, options): Promise<{ inputLufs: 
 soundFile(name: string, cacheDir: string): Promise<string>    // synthesised, deterministic WAV; a path passes through
 ```
 
-`renderVideo` encodes with x264 at `crf` 17 and `superfast` plus macroblock trees, which looks like `veryfast` for about 40% less CPU and 10% more bytes; a `preset` of your own is used as it is. `threads` defaults to 4: more cost CPU time and save little.
+`renderVideo` defaults to x264 at `crf` 17. It starts from `superfast` and keeps macroblock trees, adaptive quantization, deblocking, scene-cut detection, CABAC and ten frames of lookahead. Through CRF 21 it uses whole-pixel motion search and predicts only from earlier frames to save CPU. Simple weighted prediction helps during fades. Talking heads in particular can take more bytes. The default uses `qcomp=0.45` and `aq-strength=0.75` to limit that increase. Higher CRF values and explicit presets keep the two B-frames and skip these two adjustments.
+
+Up to 1080p the default splits the thread budget 2:1:1 across decoding, filtering and encoding, rounding up per stage. The three stages run at once. Larger pictures and explicit presets keep the per-stage budget.
 
 ### `src/project` and `src/layout`
 ```ts

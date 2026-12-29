@@ -3,7 +3,7 @@ import { dirname, extname, resolve } from "node:path";
 import { anthropicModel, chatModel, commandModel, pickPictures, tighten as cutWords, type ChatOptions, type Extras, type PictureSearch, type SpokenWord } from "../director/index.ts";
 import { createFleece, type Fleece, type Report } from "../engine/engine.ts";
 import { FleeceError, type Problem } from "../errors.ts";
-import { PRESETS } from "../media/index.ts";
+import { PRESETS, type OutputLogo } from "../media/index.ts";
 import { suggest } from "../nearest.ts";
 import type { Model } from "../types.ts";
 import { usageProblem, type Command, type Values } from "./command.ts";
@@ -47,6 +47,18 @@ function presetOf(values: Values) {
   const preset = PRESETS.find((p) => p === name);
   if (name && !preset) throw new FleeceError(usageProblem(`x264 has no preset "${name}".`, suggest(name, PRESETS)));
   return preset;
+}
+
+function logoOf(values: Values): OutputLogo | undefined {
+  const path = text(values.logo), at = text(values["logo-at"]), cycle = text(values["logo-cycle"]);
+  if (!path && !at && !cycle) return undefined;
+  const pair = /^\d+,\d+$/;
+  if (!path || !at || !pair.test(at) || (cycle && !pair.test(cycle))) {
+    throw new FleeceError(usageProblem("Incomplete logo settings.", "Use --logo mark.png --logo-at X,Y and optionally --logo-cycle SHOW,HIDE."));
+  }
+  const [x, y] = at.split(",").map(Number);
+  const [show, hide] = cycle?.split(",").map(Number) ?? [];
+  return { path: resolve(path), x: x!, y: y!, ...(cycle ? { cycle: { show: show!, hide: hide! } } : {}) };
 }
 
 const times = (value: string): number[] => value.split(/[,\s]+/).filter(Boolean).map((part) => {
@@ -116,20 +128,23 @@ export const render: Command = {
   usage: "<video.html>", summary: "Make the video. Scenes with errors are left out and reported.", arity: [1, 1],
   options: {
     out: output("Where to put the video. Default: next to the project, as .mp4."),
+    logo: { type: "string", help: "PNG drawn above the graphics at its own size, with --logo-at." },
+    "logo-at": { type: "string", help: "Top left of the logo in output pixels, X,Y." },
+    "logo-cycle": { type: "string", help: "Repeat SHOW,HIDE in whole seconds, starting visible. Default: always visible." },
     strict,
     crf: { type: "string", help: "x264 quality, default 17. Lower is better and larger." },
-    preset: { type: "string", help: `x264 preset: ${PRESETS.join(", ")}. The default is made for speed and looks like veryfast.` },
+    preset: { type: "string", help: `x264 preset: ${PRESETS.join(", ")}. The default favors lower CPU use over smaller files.` },
     concurrency: { type: "string", help: "Chrome processes. Default: half the processor threads, at most 4." },
-    threads: { type: "string", help: "Threads for each stage of FFmpeg. Default: 4, or as many as there are." },
+    threads: { type: "string", help: "FFmpeg thread budget. Up to 1080p the default splits it 2:1:1 across decoding, filters and encoding. Default 4 or as many as there are." },
     timeout: { type: "string", help: "Seconds that drawing and encoding may each take, default 600." },
     ...limits,
   },
   examples: ["fleece render video.html -o final.mp4", "fleece render project.json --strict --json"],
   run: ([video], values, signal) => {
-    const crf = number(values, "crf", 51), timeout = number(values, "timeout"), preset = presetOf(values);
+    const crf = number(values, "crf", 51), timeout = number(values, "timeout"), preset = presetOf(values), logo = logoOf(values);
     return withFleece({ concurrency: number(values, "concurrency"), threads: number(values, "threads"), ...limitsOf(values) }, async (fleece) => {
       const result = await fleece.render(video!, text(values.out) ?? beside(video!, ".mp4"), {
-        signal, strict: !!values.strict, crf, preset, ...(timeout ? { timeoutMs: timeout * 1000 } : {}),
+        signal, strict: !!values.strict, crf, preset, logo, ...(timeout ? { timeoutMs: timeout * 1000 } : {}),
         ...(process.stderr.isTTY ? { onProgress: ({ stage, progress }) => process.stderr.write(progress < 1 ? `\r${stage} ${Math.round(progress * 100)}%  ` : "\r\x1b[K") } : {}),
       });
       return { data: { ...result }, text: `${result.out}: ${summary(result)}, made in ${(result.timings.total / 1000).toFixed(1)} s`, problems: result.problems, failed: false };
