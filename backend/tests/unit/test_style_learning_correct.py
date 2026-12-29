@@ -55,6 +55,17 @@ async def test_a_preset_without_a_look_starts_from_its_caption_template(monkeypa
     assert settings["caption_template"] == "mrbeast" and settings["include_broll"] and settings["edit_style"]["intensity"] == "subtle"
 
 
+async def test_corrected_captions_show_again_after_another_caption_style_was_picked(monkeypatch):
+    picked = json.loads(json.dumps(STYLE))
+    picked["edit_style"]["look"]["template_captions"] = True
+    answering(monkeypatch, ("title.show", "false"))
+    settings, _reply = await learner.correct_settings(picked, "No title", "en")
+    assert settings["edit_style"]["look"]["template_captions"] is True
+    answering(monkeypatch, ("captions.size", "120"))
+    settings, _reply = await learner.correct_settings(picked, "Bigger captions", "en")
+    assert "template_captions" not in settings["edit_style"]["look"]
+
+
 @pytest.mark.parametrize("stopped", ["refusal", "max_tokens"])
 async def test_no_answer_is_an_error_with_a_code(monkeypatch, stopped):
     monkeypatch.setattr(claude, "_client", lambda *_args: FakeClaude(lambda _asked: stopped))

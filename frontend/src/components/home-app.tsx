@@ -78,7 +78,7 @@ import { useAwaitPlanChange } from "@/lib/queries/settings-preferences";
 import { formatMoney, useProratedUpgradePrice } from "@/lib/queries/upgrade-preview";
 import { FontSelectOption, type FontOption } from "@/components/font-select-option";
 import { DEFAULT_EDIT_STYLE, isFxTemplate, type EditStyle } from "@/lib/fx/core/types";
-import { editStylePreference, fxCreateFields, offeredFxTemplates, sendableCaptionTemplate, withFleeceDefault } from "@/lib/fx/edit-style-request";
+import { editStylePreference, fxCreateFields, offeredFxTemplates, sendableCaptionTemplate, withFleeceDefault, withPickedCaptions } from "@/lib/fx/edit-style-request";
 
 const NO_FONTS: FontOption[] = [];
 const NO_TEMPLATES: CaptionTemplate[] = [];
@@ -213,6 +213,8 @@ export default function HomeApp({ agentMoved = false, preview }: {
   const editStylesInfo = useEditStylesInfo(Boolean(session?.user?.id));
   const fxEnabled = editStylesInfo?.enabled === true;
   const [editStyle, setEditStyle] = useState<EditStyle>(DEFAULT_EDIT_STYLE);
+  /** A caption setting changed by the person themselves: from then on theirs count, not the ones a preset learned. */
+  const byHand = <T,>(set: (value: T) => void) => (value: T) => { set(value); setEditStyle(withPickedCaptions); };
   /** The intensity is a choice (made here, saved, or a preset's), not just where the form starts. */
   const [editsChosen, setEditsChosen] = useState(false);
   const [outputFormat, setOutputFormat] = useState<OutputFormat>("vertical");
@@ -897,7 +899,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
         return;
       }
       const data = await response.json();
-      if (data?.font?.name) setFontFamily(data.font.name);
+      if (data?.font?.name) byHand(setFontFamily)(data.font.name);
       await queryClient.invalidateQueries({ queryKey: createOptionKeys.fonts });
     } catch (uploadError) {
       console.error("Failed to upload font:", uploadError);
@@ -1735,7 +1737,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
                   ) }] : []),
                   { id: "captions", label: t("captions"), value: captionSummary, action: <Switch id="add-captions" aria-label={t("captions")} checked={addSubtitles} onCheckedChange={setAddSubtitles} disabled={controlsDisabled} />, content: (
                       <div className={cn("space-y-3", !addSubtitles && "pointer-events-none opacity-50")} inert={!addSubtitles}>
-                        <CaptionStyleTiles options={captionOptions} value={shownTemplate} onChange={setCaptionTemplate} disabled={controlsDisabled} />
+                        <CaptionStyleTiles options={captionOptions} value={shownTemplate} onChange={byHand(setCaptionTemplate)} disabled={controlsDisabled} />
                         {captionDescription && <p className="text-xs text-muted-foreground">{captionDescription}</p>}
                         <Disclosure label={t("customize")} count={customCount} open={customizeOpen ?? customized} onOpenChange={setCustomizeOpen} className="pt-1">
                           <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_132px]">
@@ -1756,7 +1758,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
                           {availableFonts.length > FONT_SEARCH_THRESHOLD && (
                             <Input value={fontSearch} onChange={(e) => setFontSearch(e.target.value)} placeholder={t("searchFonts")} className="h-8" />
                           )}
-                          <Select value={fontFamily ?? FONT_TEMPLATE_DEFAULT_VALUE} onValueChange={(value) => setFontFamily(value === FONT_TEMPLATE_DEFAULT_VALUE ? null : value)}>
+                          <Select value={fontFamily ?? FONT_TEMPLATE_DEFAULT_VALUE} onValueChange={(value) => byHand(setFontFamily)(value === FONT_TEMPLATE_DEFAULT_VALUE ? null : value)}>
                             <SelectTrigger className="w-full"><SelectValue placeholder={t("templateDefault")} /></SelectTrigger>
                             <SelectContent>
                               <SelectItem value={FONT_TEMPLATE_DEFAULT_VALUE}>{t("templateDefault")}</SelectItem>
@@ -1768,18 +1770,18 @@ export default function HomeApp({ agentMoved = false, preview }: {
                           </Select>
                           {fontLoadError && <p className="text-xs text-amber-700 dark:text-amber-400">{fontLoadError}</p>}
                         </div>
-                        <CaptionSizeControl value={fontSize} onChange={setFontSize} disabled={controlsDisabled} />
+                        <CaptionSizeControl value={fontSize} onChange={byHand(setFontSize)} disabled={controlsDisabled} />
                         <div className="space-y-2">
                           <p className="text-sm">{t("color")}</p>
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <button type="button" onClick={() => setFontColor(null)} className={cn("h-7 rounded-md px-2.5 text-xs", fontColor === null ? "bg-foreground text-background" : "bg-muted hover:bg-accent")}>{t("template")}</button>
+                            <button type="button" onClick={() => byHand(setFontColor)(null)} className={cn("h-7 rounded-md px-2.5 text-xs", fontColor === null ? "bg-foreground text-background" : "bg-muted hover:bg-accent")}>{t("template")}</button>
                             {COLOR_SWATCHES.map((color) => (
-                              <button key={color} type="button" onClick={() => setFontColor(color)} title={color} aria-label={t("captionColor", { color })}
+                              <button key={color} type="button" onClick={() => byHand(setFontColor)(color)} title={color} aria-label={t("captionColor", { color })}
                                 className={cn("size-7 rounded-full border-2 transition-transform hover:scale-110", fontColor === color ? "border-foreground" : "border-border")}
                                 style={{ backgroundColor: color }} />
                             ))}
                             <label className="relative size-7 cursor-pointer overflow-hidden rounded-full border-2 border-dashed border-border" title={t("customColor")}>
-                              <input type="color" value={fontColor ?? "#FFFFFF"} onChange={(e) => setFontColor(e.target.value)} className="absolute inset-0 cursor-pointer opacity-0" aria-label={t("customCaptionColor")} />
+                              <input type="color" value={fontColor ?? "#FFFFFF"} onChange={(e) => byHand(setFontColor)(e.target.value)} className="absolute inset-0 cursor-pointer opacity-0" aria-label={t("customCaptionColor")} />
                               <span className="absolute inset-1 rounded-full bg-[conic-gradient(red,yellow,lime,cyan,blue,magenta,red)]" />
                             </label>
                           </div>

@@ -123,6 +123,8 @@ def _with(settings: Mapping[str, Any], field: str, value: Any) -> dict[str, Any]
     part, _dot, key = field.partition(".")
     look = _look(settings)
     look = {**look, part: {**look[part], key: value} if key else value}
+    if part == "captions":      # they want to see these, not the caption style picked instead of them
+        look.pop("template_captions", None)
     style = {"intensity": "subtle", **(settings.get("edit_style") or {}), "look": look}     # a look needs edits to be on
     changed = clean_settings({**settings, "edit_style": style})
     return with_standard_captions(changed) if part == "captions" else changed

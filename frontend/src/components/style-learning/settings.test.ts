@@ -38,6 +38,13 @@ group("changing a preset", () => {
     expect(pausesOf(choose.pauses(plain, plain, "keep"))).toBe("keep");
   });
 
+  it("shows the learned captions again once they are changed, after another caption style was picked", () => {
+    const picked: Settings = { ...learned, edit_style: { ...learned.edit_style, look: { ...look, template_captions: true } } };
+    expect(describe(picked).captions).toEqual([{ message: "standardCaptions" }]);
+    expect(lookOf(changeLook(picked, { pace: "slow" }))!.template_captions).toBe(true);
+    expect(lookOf(changeLook(picked, { captions: { color: "#FF3B30" } }))).toEqual({ ...look, captions: { ...look.captions, color: "#FF3B30" } });
+  });
+
   it("does nothing to the look of a preset that has none", () => {
     expect(changeLook(plain, { captions: { color: "#FF3B30" } })).toBe(plain);
   });

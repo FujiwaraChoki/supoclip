@@ -24,6 +24,8 @@ export function changeLook(settings: Settings, change: { captions?: Partial<OwnC
   const next: OwnLook = {
     ...look, pace: change.pace ?? look.pace, captions: { ...look.captions, ...change.captions }, title: { ...look.title, ...change.title },
   };
+  // Whoever changes the learned captions wants to see them, not the caption style picked instead.
+  if (change.captions) delete next.template_captions;
   const changed: Settings = { ...settings, edit_style: { ...record(settings.edit_style), look: next } };
   if (settings.font_options !== undefined) {
     const font = { ...record(settings.font_options) };
@@ -118,7 +120,7 @@ const where = (position: number): Phrase => ({ message: `place.${position < 0.35
 
 function captionWords(settings: Settings, look: OwnLook | undefined): Phrase[] {
   if (settings.add_subtitles === false) return [{ message: "noCaptions" }];
-  if (!look) return [{ message: "standardCaptions" }];
+  if (!look || look.template_captions) return [{ message: "standardCaptions" }];
   const line = look.captions;
   return [
     { message: "letters", values: { size: captionSize(look), letters: line.case, font: line.font } },
