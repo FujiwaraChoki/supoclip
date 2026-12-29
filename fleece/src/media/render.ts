@@ -109,6 +109,7 @@ export function groupPlanningSamples(
   details: Pick<MediaDetails, "frameWidth" | "frameHeight" | "fps" | "noIndex" | "still">,
   videoFps: number,
   keyframes?: number[],
+  lastPacket?: number,
 ): number[][] {
   if (samples.length === 0) return [];
   const srcFps = details.fps > 0 ? details.fps : videoFps;
@@ -121,7 +122,10 @@ export function groupPlanningSamples(
     const currTime = clipFrom + curr / videoFps;
     const dt = currTime - prevTime;
     let shouldContinue: boolean;
-    if (details.noIndex) {
+    if (lastPacket !== undefined && currTime >= lastPacket - 0.002) {
+      // Seeking at or past the final video packet decodes nothing for tpad to hold; stay on the previous decoder.
+      shouldContinue = true;
+    } else if (details.noIndex) {
       shouldContinue = dt <= NO_INDEX_MAX_GAP;
     } else if (keyframes && keyframes.length > 0) {
       const kf = lastAtOrBefore(keyframes, currTime + 0.002);
@@ -153,14 +157,21 @@ function lastAtOrBefore(sorted: number[], target: number): number | undefined {
   return found >= 0 ? sorted[found] : undefined;
 }
 
-function parseKeyframeLine(line: string, keyframes: number[], onStart: (startTime: number) => void): void {
+function parsePacketLine(
+  line: string,
+  keyframes: number[],
+  onPacket: (pts: number) => void,
+  onStart: (startTime: number) => void,
+): void {
   const trimmed = line.trim();
   if (trimmed.startsWith("packet,")) {
     const first = trimmed.indexOf(",");
     const second = trimmed.indexOf(",", first + 1);
-    if (second === -1 || !trimmed.slice(second + 1).includes("K")) return;
+    if (second === -1) return;
     const pts = Number.parseFloat(trimmed.slice(first + 1, second));
-    if (Number.isFinite(pts)) keyframes.push(pts);
+    if (!Number.isFinite(pts)) return;
+    onPacket(pts);
+    if (trimmed.slice(second + 1).includes("K")) keyframes.push(pts);
   } else if (trimmed.startsWith("format,")) {
     const st = Number.parseFloat(trimmed.slice(7));
     if (Number.isFinite(st)) onStart(st);
@@ -174,14 +185,14 @@ async function probeKeyframes(
   maxTime: number,
   videoFps: number,
   signal?: AbortSignal,
-): Promise<number[] | undefined> {
+): Promise<{ keyframes: number[]; lastPacket?: number } | undefined> {
   if (details.still || details.noIndex) return undefined;
   const srcFps = details.fps > 0 ? details.fps : videoFps;
   if ((maxTime - minTime) * srcFps <= seekBreakEvenFrames(details)) return undefined;
   signal?.throwIfAborted();
   const useInterval = details.duration > 180 && maxTime - minTime < details.duration * 0.6;
-  const scan = async (interval?: string): Promise<{ startTime: number; keyframes: number[] }> => {
-    let startTime = 0, rest = "";
+  const scan = async (interval?: string): Promise<{ startTime: number; keyframes: number[]; lastPts: number }> => {
+    let startTime = 0, lastPts = -Infinity, rest = "";
     const keyframes: number[] = [];
     const args = [
       "-select_streams", String(details.videoStream),
@@ -189,13 +200,14 @@ async function probeKeyframes(
       "-show_entries", "format=start_time:packet=pts_time,flags",
       "-of", "csv=p=1",
     ];
+    const onPacket = (pts: number): void => { if (pts > lastPts) lastPts = pts; };
     await runFfprobe(path, args, (text) => {
       const lines = (rest + text).split("\n");
       rest = lines.pop()!;
-      for (const line of lines) parseKeyframeLine(line, keyframes, (st) => { startTime = st; });
+      for (const line of lines) parsePacketLine(line, keyframes, onPacket, (st) => { startTime = st; });
     }, signal);
-    if (rest) parseKeyframeLine(rest, keyframes, (st) => { startTime = st; });
-    return { startTime, keyframes };
+    if (rest) parsePacketLine(rest, keyframes, onPacket, (st) => { startTime = st; });
+    return { startTime, keyframes, lastPts };
   };
   try {
     const lo = Math.max(0, minTime - 15), hi = maxTime + 1;
@@ -206,7 +218,8 @@ async function probeKeyframes(
     }
     const base = Number.isFinite(res.startTime) ? res.startTime : 0;
     const adjusted = res.keyframes.map((t) => t - base).sort((a, b) => a - b);
-    return adjusted.length > 0 ? adjusted : undefined;
+    const lastPacket = Number.isFinite(res.lastPts) ? res.lastPts - base : undefined;
+    return adjusted.length > 0 ? { keyframes: adjusted, lastPacket } : undefined;
   } catch (error) {
     if (signal?.aborted) throw error;
     return undefined;
@@ -242,10 +255,11 @@ export async function planningFrames(
 
   const minTime = clip.from + samples[0]! / video.fps;
   const maxTime = clip.from + samples.at(-1)! / video.fps;
-  const keyframes = await probeKeyframes(clip.path, source, minTime, maxTime, video.fps, signal);
+  const index = await probeKeyframes(clip.path, source, minTime, maxTime, video.fps, signal);
   signal?.throwIfAborted();
+  if (index?.lastPacket !== undefined && minTime >= index.lastPacket - 0.002) return;
 
-  const groups = groupPlanningSamples(samples, clip.from, source, video.fps, keyframes);
+  const groups = groupPlanningSamples(samples, clip.from, source, video.fps, index?.keyframes, index?.lastPacket);
   const megapixels = (source.frameWidth * source.frameHeight) / 1_000_000;
   const maxInputsPerRun = megapixels > 3 ? 4 : 8;
   const chunks: number[][][] = [];

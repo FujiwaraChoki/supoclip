@@ -49,3 +49,10 @@ test("missing keyframe index falls back conservatively; unindexed streams respec
   );
   assert.deepEqual(groupPlanningSamples([], 0, hd30, 30, [0]), []);
 });
+
+test("samples at or past the last video packet continue the previous group instead of seeking past EOF", () => {
+  const kfs1s = Array.from({ length: 30 }, (_, i) => i);
+  // 30 s audio with picture ending at 29.167 s: 29.375 s stays in 28.125 s's group so tpad holds the last frame.
+  const groups = groupPlanningSamples(frames(25.625, 28.125, 29.375), 0, hd30, 30, kfs1s, 29.167);
+  assert.deepEqual(groups, [frames(25.625), frames(28.125, 29.375)]);
+});

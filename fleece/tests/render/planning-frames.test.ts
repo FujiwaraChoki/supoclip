@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { drawFrames } from "../../src/engine/pictures.ts";
+import { fileUrl, runFfmpeg } from "../../src/media/ffmpeg.ts";
+import { buildGraph } from "../../src/media/graph.ts";
 import { probeDetails } from "../../src/media/probe.ts";
 import { planningFrames } from "../../src/media/render.ts";
 import { counter, ffmpeg, makeClip, makeVideo, scratchDir } from "./media-helpers.ts";
@@ -81,6 +83,39 @@ test("offset-timestamp MKV and unindexed MPEG-TS match individual seeks", async 
     assert.ok(batched, label);
     separate.forEach((file, i) => assert.ok(readFileSync(file).equals(readFileSync(batched[i]!)), `${label} frame ${samples[i]}`));
   }
+});
+
+test("when sound outlasts picture, late samples hold the final frame identically to a one-pass render", async (t) => {
+  const dir = scratchDir("planning-short-video");
+  t.after(dir.remove);
+  const path = dir.path("short-picture.mp4");
+  // 30 s of audio, picture ends at 29.2 s with -g 30: seeking directly to 29.375 s would decode no frames.
+  ffmpeg(
+    "-f", "lavfi", "-i", `testsrc2=s=320x180:r=30:d=29.2,${counter}`,
+    "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo:d=30",
+    "-c:v", "libx264", "-preset", "ultrafast", "-g", "30", "-keyint_min", "30", "-sc_threshold", "0", "-pix_fmt", "yuv420p",
+    "-c:a", "aac", path,
+  );
+  const video = makeVideo([makeClip(path, 0, 30, 0, { layout: "fit" })], { width: 320, height: 180 });
+  const samples = [Math.round(25.625 * 30), Math.round(28.125 * 30), Math.round(29.375 * 30)];
+
+  // One-pass reference starting before the picture ends so tpad holds the final frame to 29.375 s.
+  const first = samples[0]!, last = samples.at(-1)!;
+  const refGraph = await buildGraph(video, undefined, { first, frames: last - first + 1, samples }, 1);
+  const refDir = dir.path("one-pass");
+  await runFfmpeg([
+    "-filter_complex_threads", "1", ...refGraph.inputs,
+    "-filter_complex", [...refGraph.chains, "[picture]scale=in_color_matrix=bt709:in_range=tv:out_color_matrix=bt601:out_range=pc:flags=accurate_rnd,format=yuvj420p[still]"].join(";"),
+    "-map", "[still]", "-frames:v", String(samples.length), "-fps_mode", "passthrough", "-c:v", "mjpeg", "-q:v", "2",
+    "-f", "image2", "-start_number", "0", fileUrl(`${refDir}-%d.jpg`),
+  ]);
+
+  const batched = await planningFrames(video, samples, dir.path("batch"));
+  assert.ok(batched);
+  assert.equal(batched.length, samples.length);
+  samples.forEach((n, i) => {
+    assert.ok(readFileSync(`${refDir}-${i}.jpg`).equals(readFileSync(batched[i]!)), `frame ${n}`);
+  });
 });
 
 test("non-planning shapes, duplicates, and time-dependent effects keep individual seeks", async () => {
