@@ -1,4 +1,5 @@
 import { stat } from "node:fs/promises";
+import type { Band } from "../capture/bands.ts";
 import { FleeceError } from "../errors.ts";
 import type { ProbeInfo } from "../types.ts";
 import { PIXEL_LIMIT, runFfprobe } from "./ffmpeg.ts";
@@ -108,9 +109,6 @@ export async function probeDetails(path: string): Promise<MediaDetails> {
     frameHeight: sideways ? w : h,
   };
 }
-
-/** Frames `from` up to but not including `to`, and the rows that are used during them. */
-export interface Band { from: number; to: number; top: number; bottom: number }
 
 /** What src/capture notes in its movies. Any other picture or movie has no such note, and all of it counts. */
 export async function overlayBands(path: string): Promise<Band[] | undefined> {

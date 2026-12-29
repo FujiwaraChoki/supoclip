@@ -1,9 +1,10 @@
 import { open, rename, rm, type FileHandle } from "node:fs/promises";
 import { cutBands, type Band } from "./bands.ts";
-import type { Rows } from "./png.ts";
+import type { Strip } from "./captions.ts";
+import { blankPng, type Rows } from "./png.ts";
 
 /** Where a picture lies in the file, and which of its rows are used. */
-export interface Stored extends Rows { offset: number; size: number }
+export interface Stored extends Rows { offset: number; size: number; narrow?: boolean }
 
 /**
  * Writes PNG pictures into a QuickTime movie without touching them. Pictures arrive in any order, from several
@@ -32,9 +33,37 @@ export class PngMovie {
   }
 
   /** `frames` lists the picture of every frame, in order. */
-  async finish(frames: Stored[], width: number, height: number, fps: number): Promise<void> {
+  async finish(frames: Stored[], width: number, height: number, fps: number, captions?: { strip: Strip; blank: Stored }): Promise<void> {
+    // PNG dimensions must stay constant within a video stream. When we need both sizes, the tracks share
+    // a clock and the inactive one shows a transparent picture.
+    const bands = cutBands(frames, height);
+    const tracks = [{ frames, height }];
+    let parts: Band[] = bands;
+    if (captions && frames.some((f) => f.narrow)) {
+      const { strip, blank } = captions;
+      // Split after choosing the blend bounds. Even transparent rows in a band make the RGB round trip.
+      parts = bands.flatMap((band) => {
+        const runs = [];
+        for (let from = band.from; from < band.to;) {
+          // An empty stretch can be read from either track.
+          let to = from;
+          while (to < band.to && frames[to] === blank) to++;
+          const narrow = to < band.to && !!frames[to]!.narrow;
+          while (to < band.to && (frames[to] === blank || !!frames[to]!.narrow === narrow)) to++;
+          runs.push({ ...band, from, to, ...(narrow ? { strip } : {}) });
+          from = to;
+        }
+        return runs;
+      });
+      if (parts.some((b) => !b.strip) || !parts.length) tracks[0]!.frames = frames.map((f) => f.narrow ? blank : f);
+      else tracks.pop();
+      if (parts.some((b) => b.strip)) {
+        const small = await this.store(blankPng(width, strip.height), { top: strip.height, bottom: 0 });
+        tracks.push({ frames: frames.map((f) => f.narrow ? f : small), height: strip.height });
+      }
+    }
     await writeAll(this.#file, fileHeader(this.#end), 0);
-    await writeAll(this.#file, movieTable(shown(frames), width, height, fps, cutBands(frames, height)), this.#end);
+    await writeAll(this.#file, movieTable(tracks, width, fps, parts), this.#end);
     await this.#file.close();
     await rename(`${this.#path}.part`, this.#path);
   }
@@ -46,11 +75,11 @@ export class PngMovie {
 }
 
 /** A picture and the number of frames it stays. The last frame stands alone: programs disagree on how long a last picture lasts. */
-function shown(frames: Stored[]): { picture: Stored; frames: number }[] {
+function shown(frames: Stored[], longest: number): { picture: Stored; frames: number }[] {
   const runs: { picture: Stored; frames: number }[] = [];
   frames.forEach((picture, i) => {
     const last = runs.at(-1);
-    if (last?.picture === picture && i < frames.length - 1) last.frames++;
+    if (last?.picture === picture && i < frames.length - 1 && last.frames < longest) last.frames++;
     else runs.push({ picture, frames: 1 });
   });
   return runs;
@@ -74,13 +103,21 @@ function fileHeader(end: number): Buffer {
   return Buffer.concat([atom("ftyp", text("qt  "), u32(0x200), text("qt  ")), data]);
 }
 
-function movieTable(runs: ReturnType<typeof shown>, width: number, height: number, fps: number, bands: Band[]): Buffer {
-  const count = runs.length;
+function movieTable(tracks: { frames: Stored[]; height: number }[], width: number, fps: number, bands: Band[]): Buffer {
   // Each frame lasts 1000 units, which also gives 29.97 its exact place.
   const timescale = Math.round(fps * 1000);
-  const duration = runs.reduce((sum, run) => sum + run.frames, 0) * 1000;
-  const matrix = u32(0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000);
+  const duration = tracks[0]!.frames.length * 1000;
+  const comment = text(JSON.stringify({ bands }));
+  return atom("moov",
+    atom("mvhd", u32(0, 0, 0, timescale, duration, 0x10000), u16(0x100), Buffer.alloc(10), matrix, Buffer.alloc(24), u32(tracks.length + 1)),
+    // The fps filter reads one sample ahead. With two interleaved tracks, an arbitrarily long hold on one
+    // would queue the other track in memory until the end of the hold.
+    ...tracks.map(({ frames, height }, i) => track(shown(frames, tracks.length > 1 ? 15 : Infinity), i + 1, width, height, timescale, duration)),
+    atom("udta", atom("\u00a9cmt", u16(comment.length, 0), comment)));
+}
 
+function track(runs: ReturnType<typeof shown>, id: number, width: number, height: number, timescale: number, duration: number): Buffer {
+  const count = runs.length;
   const offsets = Buffer.alloc(count * 8);
   runs.forEach(({ picture }, i) => offsets.writeBigUInt64BE(BigInt(picture.offset), i * 8));
   const picture = atom("png ",
@@ -96,21 +133,16 @@ function movieTable(runs: ReturnType<typeof shown>, width: number, height: numbe
     atom("stsz", u32(0, 0, count, ...runs.map(({ picture }) => picture.size))),
     atom("co64", u32(0, count), offsets));
 
-  const comment = text(JSON.stringify({ bands }));
-
-  return atom("moov",
-    atom("mvhd", u32(0, 0, 0, timescale, duration, 0x10000), u16(0x100), Buffer.alloc(10), matrix, Buffer.alloc(24), u32(2)),
-    atom("trak",
-      atom("tkhd", u32(3, 0, 0, 1, 0, duration, 0, 0, 0, 0), matrix, u32(width * 0x10000, height * 0x10000)),
-      atom("mdia",
-        atom("mdhd", u32(0, 0, 0, timescale, duration, 0)),
-        atom("hdlr", u32(0), text("mhlrvide"), u32(0, 0, 0), Buffer.from([0])),
-        atom("minf",
-          atom("vmhd", u32(1), u16(0, 0, 0, 0)),
-          atom("hdlr", u32(0), text("dhlrurl "), u32(0, 0, 0), Buffer.from([0])),
-          atom("dinf", atom("dref", u32(0, 1), atom("url ", u32(1)))),
-          samples))),
-    atom("udta", atom("\u00a9cmt", u16(comment.length, 0), comment)));
+  return atom("trak",
+    atom("tkhd", u32(3, 0, 0, id, 0, duration, 0, 0, 0, 0), matrix, u32(width * 0x10000, height * 0x10000)),
+    atom("mdia",
+      atom("mdhd", u32(0, 0, 0, timescale, duration, 0)),
+      atom("hdlr", u32(0), text("mhlrvide"), u32(0, 0, 0), Buffer.from([0])),
+      atom("minf",
+        atom("vmhd", u32(1), u16(0, 0, 0, 0)),
+        atom("hdlr", u32(0), text("dhlrurl "), u32(0, 0, 0), Buffer.from([0])),
+        atom("dinf", atom("dref", u32(0, 1), atom("url ", u32(1)))),
+        samples)));
 }
 
 function atom(type: string, ...content: Buffer[]): Buffer {
@@ -131,3 +163,5 @@ function u16(...values: number[]): Buffer {
   values.forEach((value, i) => out.writeUInt16BE(value, i * 2));
   return out;
 }
+
+const matrix = u32(0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000);

@@ -2,11 +2,11 @@ import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import { mkdir, rename } from "node:fs/promises";
 import { availableParallelism } from "node:os";
-import { dirname, extname } from "node:path";
+import { dirname, extname, join } from "node:path";
 import { onProcessEnd } from "../cleanup.ts";
 import type { ResolvedVideo } from "../types.ts";
 import { fileUrl, runFfmpeg } from "./ffmpeg.ts";
-import { buildGraph } from "./graph.ts";
+import { buildGraph, WORTH_A_SEEK } from "./graph.ts";
 
 export const PRESETS = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"] as const;
 export type Preset = (typeof PRESETS)[number];
@@ -64,13 +64,15 @@ export interface FrameOptions {
   timeoutMs?: number;
 }
 
+const JPEG = ["scale=in_color_matrix=bt709:in_range=tv:out_color_matrix=bt601:out_range=pc:flags=accurate_rnd,format=yuvj420p", "-c:v", "mjpeg", "-q:v", "2"];
+
 /** One frame of the video without encoding the rest: the same graph, cut down to that frame. JPEG or PNG, by the name of `out`. */
 export async function footageFrame(video: ResolvedVideo, seconds: number, out: string, options: FrameOptions = {}): Promise<void> {
   const frame = Math.min(video.frames - 1, Math.max(0, Math.floor(seconds * video.fps + 0.05)));
   const graph = await buildGraph(video, options.overlay, { first: frame, frames: 1 }, 2);
   const jpeg = /^\.jpe?g$/i.test(extname(out));
   const encode = jpeg
-    ? ["scale=in_color_matrix=bt709:in_range=tv:out_color_matrix=bt601:out_range=pc:flags=accurate_rnd,format=yuvj420p", "-c:v", "mjpeg", "-q:v", "2"]
+    ? JPEG
     : ["scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd+full_chroma_int,format=rgb24", "-c:v", "png"];
   await mkdir(dirname(out), { recursive: true });
   await runFfmpeg([
@@ -78,4 +80,29 @@ export async function footageFrame(video: ResolvedVideo, seconds: number, out: s
     "-filter_complex", [...graph.chains, `[picture]${encode[0]}[still]`].join(";"),
     "-map", "[still]", "-frames:v", "1", ...encode.slice(1), "-f", "image2", "-update", "1", fileUrl(out),
   ], { signal: options.signal, timeoutMs: options.timeoutMs ?? 60_000 });
+}
+
+/**
+ * The planner looks at a bare clip about once a second. Seek once and keep just those frames before resizing.
+ * Sparse moments are cheaper to seek separately, and a moving camera or an effect needs its original clock.
+ */
+export async function planningFrames(video: ResolvedVideo, samples: number[], dir: string, signal?: AbortSignal): Promise<string[] | undefined> {
+  const [clip] = video.clips;
+  if (!clip || video.clips.length !== 1 || clip.layout !== "fit" || clip.speed !== 1 || clip.focus.length !== 1 ||
+    clip.grade?.length || video.punches.length || video.media.length || video.layers.length) return;
+  if (samples.length < 2) return;
+  for (let i = 1; i < samples.length; i++) {
+    const gap = samples[i]! - samples[i - 1]!;
+    if (gap <= 0 || gap > WORTH_A_SEEK * video.fps) return;
+  }
+  const first = samples[0]!, frames = samples.at(-1)! - first + 1;
+  const graph = await buildGraph(video, undefined, { first, frames, samples }, 2);
+  await mkdir(dir, { recursive: true });
+  await runFfmpeg([
+    "-filter_complex_threads", "2", ...graph.inputs,
+    "-filter_complex", [...graph.chains, `[picture]${JPEG[0]}[still]`].join(";"),
+    "-map", "[still]", "-frames:v", String(samples.length), "-fps_mode", "passthrough", ...JPEG.slice(1),
+    "-f", "image2", "-start_number", "0", fileUrl(join(dir.replaceAll("%", "%%"), "moment-%d.jpg")),
+  ], { signal, timeoutMs: 60_000 * Math.ceil(samples.length / 4) });
+  return samples.map((_, i) => join(dir, `moment-${i}.jpg`));
 }

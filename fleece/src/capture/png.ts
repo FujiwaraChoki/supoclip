@@ -10,7 +10,7 @@ export function blankPng(width: number, height: number): Buffer {
   header.writeUInt32BE(height, 4);
   header.set([8, 6], 8); // 8 bits per channel, RGBA
   // Every row is one filter byte and its pixels, all zero.
-  const pixels = deflateSync(Buffer.alloc(height * (1 + width * 4)));
+  const pixels = deflateSync(Buffer.alloc(height * (1 + width * 4)), { level: 1 });
   return Buffer.concat([SIGNATURE, chunk("IHDR", header), chunk("IDAT", pixels), chunk("IEND", Buffer.alloc(0))]);
 }
 
@@ -52,7 +52,12 @@ export async function usedRows(png: Buffer): Promise<Rows> {
     const same = data.compare(zero, 0, stride, start, start + stride) === 0;
     // Chrome writes rows as they are (0) or as the difference to the row above (2). After anything else, all could be used.
     if (filter !== 0 && filter !== 2 && !(blank && same)) return { top: Math.min(used.top, y), bottom: height };
-    if (filter === 0 || !same) {
+    if (same && filter === 0) {
+      if (!blank) row.fill(0);
+      blank = true;
+      continue;
+    }
+    if (!same) {
       bytes.set(data.subarray(start, start + stride));
       let any = 0;
       for (let x = 0; x < width; x++) {

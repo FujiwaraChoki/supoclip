@@ -56,8 +56,11 @@ const faceView = (rate: number): View => ({
 
 async function facesIn(frames: AsyncIterable<Frame>, model: Model): Promise<FaceSample[]> {
   const samples: FaceSample[] = [];
+  // Inference finishes before we read the next sample, so one 4.7 MiB input serves the whole clip.
+  const input = new Float32Array(SIDE * SIDE * 3);
   for await (const { t, pixels, picture } of frames) {
-    const faces = nearest(decodeFaces(await model.run(planes(pixels)), SIDE, MIN_SCORE)
+    planes(pixels, input);
+    const faces = nearest(decodeFaces(await model.run(input), SIDE, MIN_SCORE)
       .map((f) => ({ ...inside(f, picture), score: f.score })));
     samples.push({ t, faces, light: lightOf(pixels, picture) });
   }
@@ -98,14 +101,13 @@ function inside(face: Rect, picture: Frame["picture"]): Rect {
 }
 
 /** RGB pixels to the model's layout: all blue values, then green, then red, 0 to 255. */
-function planes(pixels: Frame["pixels"]): Float32Array {
-  const count = SIDE * SIDE, out = new Float32Array(count * 3);
+function planes(pixels: Frame["pixels"], out: Float32Array): void {
+  const count = SIDE * SIDE;
   for (let i = 0; i < count; i++) {
     out[i] = pixels[i * 3 + 2] ?? 0;
     out[count + i] = pixels[i * 3 + 1] ?? 0;
     out[count * 2 + i] = pixels[i * 3] ?? 0;
   }
-  return out;
 }
 
 interface Model { run(input: Float32Array): Promise<Outputs>; close(): Promise<void> }
@@ -121,7 +123,8 @@ async function openModel(): Promise<Model> {
       fix: "Run `pnpm add onnxruntime-node`, or leave out the faces and set `focus` keys on the clips instead.",
     });
   }
-  const session = await ort.InferenceSession.create(packageFile("models", "yunet.onnx"), { intraOpNumThreads: 2, executionProviders: ["cpu"] });
+  // One inference thread per clip keeps CPU time down while FFmpeg decodes the next samples.
+  const session = await ort.InferenceSession.create(packageFile("models", "yunet.onnx"), { intraOpNumThreads: 1, executionProviders: ["cpu"] });
   return {
     run: async (input) => {
       const results = await session.run({ input: new ort.Tensor("float32", input, [1, 3, SIDE, SIDE]) });

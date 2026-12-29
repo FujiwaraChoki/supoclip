@@ -107,6 +107,12 @@ try {
 - Plan 1.5 GB and 4 processors per render, with `concurrency: 2, threads: 4`. The footage was a test pattern, so real footage will differ; measure before raising the number of renders per machine.
 - `concurrency` is the number of Chrome processes over all jobs of one engine. Separate processes do not know of each other.
 
+### Comparing CPU use
+
+Run `node scripts/bench-cpu.ts cut.mp4 base.mp4 short` alone in a Linux container with a private cgroup v2. The test image in `tests/Dockerfile.test` includes the script. Mount the same two demo files for each build. Supply a 14-second cut in the source dimensions and its 1080 × 1920, 30 fps reframed base. Choose `short`, `clean`, `pop` or `type` for the captions.
+
+The script measures planning up to a local substitute for the model, shot and face detection on the base, and a render at CRF 21 with two Chrome processes and four FFmpeg threads. It counts CPU seconds for the entire container, including Chrome's children. It excludes making the inputs and the final verification pass. Use the same Chrome, FFmpeg, fonts and hardware for each build. Alternate builds and compare medians across several runs. Check the hashes of the contact sheets, analysis and timed audio and video packets before comparing costs.
+
 ## Chrome's sandbox
 
 Chrome never gets page scripts or a network, and templates are checked before they reach it. The sandbox is the layer below that: it limits what a bug in Chrome could do, for example with a crafted picture. What worked in containers:

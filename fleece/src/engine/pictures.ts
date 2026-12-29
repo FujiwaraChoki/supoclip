@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { captureFrames, type CaptureOptions } from "../capture/index.ts";
 import { withScratch } from "../cleanup.ts";
 import { contactSheet, footageFrame } from "../media/index.ts";
+import { planningFrames } from "../media/render.ts";
 import type { ResolvedVideo } from "../types.ts";
 
 export interface Moment { time: number; label: string }
@@ -31,11 +32,13 @@ export function pickMoments(video: ResolvedVideo, count = Math.min(PER_SHEET, Ma
   return moments.sort((a, b) => a.time - b.time);
 }
 
+const frameNumbers = (video: ResolvedVideo, seconds: number[]) => seconds.map((s) => Math.min(video.frames - 1, Math.max(0, Math.round(s * video.fps))));
+
 /** Finished frames, footage and scenes together, exactly as the render has them. One JPEG per entry of `seconds`. */
 export async function drawFrames(video: ResolvedVideo, seconds: number[], dir: string, options: CaptureOptions): Promise<string[]> {
   await mkdir(dir, { recursive: true });
   return withScratch("frames", async (scratch) => {
-    const numbers = seconds.map((s) => Math.min(video.frames - 1, Math.max(0, Math.round(s * video.fps))));
+    const numbers = frameNumbers(video, seconds);
     const overlays = video.layers.length > 0 ? await captureFrames(video, numbers.map((n) => n / video.fps), scratch, options) : [];
     const path = (n: number): string => join(dir, `frame-${String(n).padStart(6, "0")}.jpg`);
     const left = [...new Map(numbers.map((n, i) => [n, overlays[i]]))];
@@ -56,7 +59,9 @@ export async function drawFrames(video: ResolvedVideo, seconds: number[], dir: s
 
 /** Contact sheets of these moments in `dir`, with the time and the scene under each frame. */
 export async function drawSheets(video: ResolvedVideo, moments: Moment[], dir: string, options: CaptureOptions): Promise<string[]> {
-  const frames = await drawFrames(video, moments.map((m) => m.time), join(dir, "frames"), options);
+  const seconds = moments.map((m) => m.time), folder = join(dir, "frames");
+  const frames = await planningFrames(video, frameNumbers(video, seconds), folder, options.signal)
+    ?? await drawFrames(video, seconds, folder, options);
   const cells = moments.map(({ time, label }, i) => ({ path: frames[i]!, label: `${time.toFixed(1)}s ${label}`.trim() }));
   const sheets: string[] = [];
   for (let from = 0; from < cells.length; from += PER_SHEET) {

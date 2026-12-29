@@ -175,7 +175,7 @@ export async function createFleece(options: FleeceOptions = {}): Promise<Fleece>
           return result;
         };
         const drawing = video.layers.length === 0 ? undefined : timed("overlay", captureOverlay(video, overlay, {
-          browser: await browser(), signal, timeoutMs,
+          browser: await browser(), signal, timeoutMs, compact: true,
           onProgress: (done, total) => onProgress?.({ stage: "draw", progress: PREPARED + (DRAWN - PREPARED) * (done / total) }),
         }));
         const mixing = timed("soundtrack", mixSoundtrack(video, soundtrack, { cacheDir, signal, timeoutMs }));

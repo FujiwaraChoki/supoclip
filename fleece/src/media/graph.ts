@@ -1,9 +1,10 @@
+import type { Band } from "../capture/bands.ts";
 import { FleeceError } from "../errors.ts";
 import type { Box, FocusKey, Grade, ResolvedClip, ResolvedMedia, ResolvedVideo } from "../types.ts";
 import { fileUrl, MAX_PIXELS } from "./ffmpeg.ts";
 import { arrival, constant, focusTrack, number, punchTrack, ramp } from "./motion.ts";
 import { overlayBands, probeDetails } from "./probe.ts";
-import type { Band, MediaDetails } from "./probe.ts";
+import type { MediaDetails } from "./probe.ts";
 import { BT709, even, toBt709, viewFilters } from "./view.ts";
 import type { Camera } from "./view.ts";
 
@@ -17,7 +18,12 @@ export interface Graph {
 }
 
 /** Frames of the output to build, so a preview is one frame of exactly the graph that renders the video. */
-export interface Window { first: number; frames: number }
+export interface Window {
+  first: number;
+  frames: number;
+  /** For a single static view only: output frame numbers to keep before scaling. */
+  samples?: number[];
+}
 
 export async function buildGraph(video: ResolvedVideo, overlay: string | undefined, window: Window, threads: number): Promise<Graph> {
   const paths = new Set([...video.clips, ...video.media].map((item) => item.path));
@@ -31,9 +37,9 @@ export async function buildGraph(video: ResolvedVideo, overlay: string | undefin
   const takes = joinTakes(video, details, window);
   const graph: Graph = { inputs: [], count: 0, chains: [] };
   // One source is decoded at a time, but every open decoder keeps its threads' frames in memory.
-  const decoder = ["-threads", String(Math.min(threads, takes.length > 8 ? 2 : 4)), ...MAX_PIXELS];
-  const open = (args: string[], path: string): number => {
-    graph.inputs.push(...decoder, ...args, "-i", fileUrl(path));
+  const decoderThreads = Math.min(threads, takes.length > 8 ? 2 : 4);
+  const open = (args: string[], path: string, count = decoderThreads): number => {
+    graph.inputs.push("-threads", String(count), ...MAX_PIXELS, ...args, "-i", fileUrl(path));
     return graph.count++;
   };
 
@@ -46,7 +52,9 @@ export async function buildGraph(video: ResolvedVideo, overlay: string | undefin
     graph.chains.push(`[${input}:${source.videoStream}]split=${clips.length}${clips.map((_, i) => `[${label(i)}i]`).join("")}`);
     clips.forEach(({ clip, at, span: { total, first, frames } }, i) => {
       const shown = `[${label(i)}i]${steady(video.fps, clip.speed, frames, lead + at - from)}`;
-      graph.chains.push(...clipChains(video, clip, source, shown, label(i), total, first));
+      // Sample on the output clock, so a held frame in variable-rate footage appears at every requested moment.
+      const select = window.samples ? `,select='${window.samples.map((n) => `eq(n,${n - first})`).join("+")}',setpts=N` : "";
+      graph.chains.push(...clipChains(video, clip, source, shown + select, label(i), total, first));
       const graded = gradeFilters(clip.grade ?? [], clip.start + first / video.fps);
       if (graded) graph.chains.push(`[${label(i)}]${graded}[${label(i)}g]`);
       labels.push(graded ? `[${label(i)}g]` : `[${label(i)}]`);
@@ -88,8 +96,11 @@ export async function buildGraph(video: ResolvedVideo, overlay: string | undefin
   }
 
   if (overlay) {
-    const input = open([], overlay);
-    graph.chains.push(...overlayChains(video, picture, `[${input}:v:0]`, (await overlayBands(overlay)) ?? [{ from: 0, to: window.frames, top: 0, bottom: video.height }], window.frames));
+    // A threaded PNG decoder reads several variable-duration samples ahead of the other track.
+    const bands = await overlayBands(overlay) ?? [{ from: 0, to: window.frames, top: 0, bottom: video.height }];
+    const dual = bands.some((b) => b.strip) && bands.some((b) => !b.strip);
+    const input = open([], overlay, dual ? 1 : decoderThreads);
+    graph.chains.push(...overlayChains(video, picture, input, bands, window.frames));
   } else graph.chains.push(`${picture}format=yuv420p,setparams=${BT709}[picture]`);
   return graph;
 }
@@ -99,7 +110,7 @@ export async function buildGraph(video: ResolvedVideo, overlay: string | undefin
  * Going there and back costs as much as encoding, so only the rows and frames that have something on them do: the video
  * is cut into those stretches and the ones in between, and joined again.
  */
-function overlayChains({ width, fps }: ResolvedVideo, footage: string, overlay: string, bands: Band[], frames: number): string[] {
+function overlayChains({ width, height, fps }: ResolvedVideo, footage: string, input: number, bands: Band[], frames: number): string[] {
   const parts: { from: number; to: number; band?: Band }[] = [];
   let done = 0;
   for (const band of bands) {
@@ -112,15 +123,25 @@ function overlayChains({ width, fps }: ResolvedVideo, footage: string, overlay: 
   const labels = (name: string, count: number): string => Array.from({ length: count }, (_, i) => `[${name}${i}]`).join("");
   const chains = [`${footage}format=yuv420p,split=${parts.length}${labels("part", parts.length)}`];
   // A picture that stays for many frames is decoded once, and repeated here.
-  if (bands.length) chains.push(`${overlay}fps=${fps}:start_time=0,split=${bands.length}${labels("scene", bands.length)}`);
+  let track = 0;
+  for (const narrow of [false, true]) {
+    const scenes = bands.flatMap(({ strip }, i) => !!strip === narrow ? [`[scene${i}]`] : []);
+    if (!scenes.length) continue;
+    chains.push(`[${input}:v:${track}]fps=${fps}:start_time=0,split=${scenes.length}${scenes.join("")}`);
+    track++;
+  }
   parts.forEach(({ from, to, band }, i) => {
     const cut = `trim=start_frame=${from}:end_frame=${to},${onFrames(fps)}`;
     if (!band) return void chains.push(`[part${i}]${cut}[done${i}]`);
-    const rows = `crop=${width}:${band.bottom - band.top}:0:${band.top}`;
+    const rows = (offset = 0) => `crop=${width}:${band.bottom - band.top}:0:${band.top - offset}`;
+    const { strip } = band;
+    // A band can span a scene change. Restore transparent rows only if the shared bounds go outside the strip.
+    const above = strip && (band.top < strip.top || band.bottom > strip.top + strip.height)
+      ? `pad=${width}:${height}:0:${strip.top}:color=black@0,${rows()}` : rows(strip?.top);
     chains.push(
       `[part${i}]${cut},split[under${i}][rows${i}]`,
-      `[rows${i}]${rows},scale=in_color_matrix=bt709:in_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,format=gbrp[below${i}]`,
-      `[scene${bands.indexOf(band)}]${cut},${rows},format=gbrap[above${i}]`,
+      `[rows${i}]${rows()},scale=in_color_matrix=bt709:in_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,format=gbrp[below${i}]`,
+      `[scene${bands.indexOf(band)}]${cut},${above},format=gbrap[above${i}]`,
       `[below${i}][above${i}]overlay=format=gbrp:alpha=straight:eof_action=pass,scale=out_color_matrix=bt709:out_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,format=yuv420p[blended${i}]`,
       `[under${i}][blended${i}]overlay=0:${band.top}[done${i}]`,
     );
@@ -141,7 +162,7 @@ function span(item: { start: number; end: number }, fps: number, window: Window)
 interface Take { path: string; from: number; to: number; clips: { clip: ResolvedClip; at: number; span: ReturnType<typeof span> }[] }
 
 /** Seeking decodes from the keyframe before, which is about this many seconds away. Smaller gaps are cheaper to play through. */
-const WORTH_A_SEEK = 3;
+export const WORTH_A_SEEK = 3;
 
 /**
  * An open 4K decoder holds about 100 MB, and talks are cut into dozens of clips. So clips that follow each other closely
