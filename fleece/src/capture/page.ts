@@ -49,6 +49,8 @@ export class Page {
   #loaded = false;
   #last: string | undefined;
   #still = false;
+  #stillFrom = Infinity;
+  #stillUntil = -Infinity;
   /** Nothing was drawn since the last photograph. */
   #fresh = false;
   #unlisten: () => void;
@@ -74,19 +76,21 @@ export class Page {
     })).targetId;
     this.#session = (await this.#connection.send("Target.attachToTarget", { targetId: this.#target, flatten: true })).sessionId;
 
-    await this.#send("Page.enable");
-    await this.#send("Inspector.enable");
     // The window has output pixels, the page inside it design pixels. The rest was found by looking at pictures:
     // frame control reads the size from `scale`, ordinary screenshots read it from `deviceScaleFactor`, and
     // without dontSetVisibleSize the window grows to the size of the page and the picture is stretched.
-    await this.#send("Emulation.setDeviceMetricsOverride", {
-      width: Math.ceil(width / scale - 0.01), height: Math.ceil(height / scale - 0.01),
-      deviceScaleFactor: scale, scale, mobile: false, dontSetVisibleSize: true,
-    });
-    await this.#send("Emulation.setDefaultBackgroundColorOverride", { color: { r: 0, g: 0, b: 0, a: 0 } });
-    await this.#send("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
-    // Scripts of the page never run. Runtime.evaluate below is not affected.
-    await this.#send("Emulation.setScriptExecutionDisabled", { value: true });
+    await Promise.all([
+      this.#send("Page.enable"),
+      this.#send("Inspector.enable"),
+      this.#send("Emulation.setDeviceMetricsOverride", {
+        width: Math.ceil(width / scale - 0.01), height: Math.ceil(height / scale - 0.01),
+        deviceScaleFactor: scale, scale, mobile: false, dontSetVisibleSize: true,
+      }),
+      this.#send("Emulation.setDefaultBackgroundColorOverride", { color: { r: 0, g: 0, b: 0, a: 0 } }),
+      this.#send("Fetch.enable", { patterns: [{ urlPattern: "*" }] }),
+      // Scripts of the page never run. Runtime.evaluate below is not affected.
+      this.#send("Emulation.setScriptExecutionDisabled", { value: true }),
+    ]);
 
     // Without a frame before the first navigation, about one tab in 300 never shows anything on a busy machine.
     if (this.#frameControl) for (let i = 0; i < 2; i++) await this.#beginFrame({});
@@ -97,7 +101,7 @@ export class Page {
     this.#world = (await this.#send("Page.createIsolatedWorld", { frameId, worldName: "fleece" })).executionContextId;
     // "contents" stops Chrome from giving every animated element a layer of its own, which would be slower here
     // and drawn at the resolution of the moment it first appeared.
-    await this.#evaluate(`${this.#source.runtime}\n;document.documentElement.style.willChange = "contents", 0`);
+    await this.#evaluate(`${this.#source.runtime}\n;document.documentElement.style.willChange = "contents", 0`, false);
 
     let ready = false;
     const setup = this.#evaluate("__fleece.ready()").finally(() => { ready = true; });
@@ -110,35 +114,45 @@ export class Page {
   forget(): void {
     this.#last = undefined;
     this.#still = false;
+    this.#stillFrom = Infinity;
+    this.#stillUntil = -Infinity;
   }
 
   /** The picture at `seconds` as base64 PNG, or undefined if it is the same as the one before. */
   async picture(seconds: number): Promise<string | undefined> {
-    const seek = `__fleece.seek(${seconds})`;
-    // A picture always costs a full one, but asking whether anything changed is cheap. Worth it once things stand still.
-    if (this.#still) {
-      // Up to Chrome 159 the first frame after a photograph always counts as changed, whatever the page did.
-      if (this.#fresh && this.#frameControl) await this.#draw();
-      this.#fresh = false;
-      await this.#evaluate(`${seek}, 0`);
-      if (!(await this.#draw())) return undefined;
+    const timeMs = Math.round(seconds * 1e6) / 1e3;
+    if (this.#last !== undefined && timeMs >= this.#stillFrom && timeMs < this.#stillUntil) return undefined;
+    // If an active animation still produced identical pixels (e.g. an empty/offscreen target), ask Chrome whether
+    // anything visible changed before paying for another photograph. Up to Chrome 159 the first frame after a
+    // photograph always counts as changed, whatever the page did.
+    if (this.#still && this.#fresh && this.#frameControl) await this.#draw();
+    if (this.#still) this.#fresh = false;
+    const [changed, nextMs] = await this.#evaluate(`__fleece.step(${seconds})`, false) as [number, number];
+    if (this.#last !== undefined && !changed) {
+      this.#stillFrom = timeMs;
+      this.#stillUntil = nextMs;
+      return undefined;
     }
-    // Chrome updates what it drew before, and what it keeps shows: a letter can sit a quarter of a pixel elsewhere
-    // depending on when its element first appeared. Hiding everything for a frame makes it start from nothing, so
-    // a picture depends on its time alone.
-    await this.#evaluate(`document.body.style.contentVisibility = "hidden", 0`);
-    await this.#draw();
-    await this.#evaluate(`document.body.style.contentVisibility = "", ${seek}, 0`);
+    if (this.#still && !(await this.#draw())) return undefined;
     const picture = await this.#photograph();
     this.#fresh = true;
     this.photographs++;
-    this.#still = picture === this.#last;
+    const same = picture === this.#last;
     this.#last = picture;
-    return this.#still ? undefined : picture;
+    this.#still = this.#frameControl && same && nextMs <= timeMs;
+    if (nextMs > timeMs) {
+      this.#stillFrom = timeMs;
+      this.#stillUntil = nextMs;
+    } else {
+      this.#stillFrom = Infinity;
+      this.#stillUntil = -Infinity;
+    }
+    return same ? undefined : picture;
   }
 
   async inspect(seconds: number): Promise<RuntimeProblem[]> {
-    return this.#evaluate(`__fleece.inspect(${seconds})`);
+    this.forget();
+    return this.#evaluate(`__fleece.inspect(${seconds})`, false);
   }
 
   async close(): Promise<void> {
@@ -184,9 +198,9 @@ export class Page {
     return this.#connection.send(method, params, this.#session);
   }
 
-  async #evaluate(expression: string): Promise<any> {
+  async #evaluate(expression: string, awaitPromise = true): Promise<any> {
     const { result, exceptionDetails } = await this.#send("Runtime.evaluate", {
-      expression, contextId: this.#world, awaitPromise: true, returnByValue: true,
+      expression, contextId: this.#world, awaitPromise, returnByValue: true,
     });
     if (exceptionDetails) {
       throw new FleeceError({

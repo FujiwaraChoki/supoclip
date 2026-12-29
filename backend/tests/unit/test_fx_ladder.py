@@ -755,16 +755,17 @@ def test_a_clip_whose_graphics_fail_is_the_clip_it_would_have_been(ladder, layer
 
 
 @pytest.mark.parametrize("drawn", [True, False])
-def test_a_logo_comes_last_over_the_layers_pictures(ladder, layer, monkeypatch, drawn):
-    from src import video_utils
+def test_a_logo_comes_last_over_the_layers_pictures(ladder, layer, drawn):
     from src.brand_logo import LogoOverlay
+    from src.media.fleece import FleeceError
 
-    logo, burned = LogoOverlay(b"png", 1, 0, 0.2), []
-    monkeypatch.setattr(video_utils, "_burn_logo", lambda path, mark: burned.append((path.read_bytes(), mark)) or drawn)
+    logo = LogoOverlay(b"png", 1, 0, 0.2)
+    if not drawn:
+        layer.error = FleeceError("render", "invalid-logo")
     ladder.state["chain_results"] = [result(level="safe"), result()]
     out = ladder.run(graphics_plan(), template="default", logo=logo)
     base, *classic = fx_renders(ladder.calls)
-    assert "logo" not in base and burned == [(b"fleece", logo)]
+    assert "logo" not in base and layer.jobs[0].logo is logo
     # A logo is never lost: when it cannot be drawn there, the classic render draws it.
     assert out["report"]["fx_level"] == ("fleece" if drawn else "full")
     assert [call["logo"] for call in classic] == ([] if drawn else [logo])
