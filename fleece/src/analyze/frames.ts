@@ -23,6 +23,8 @@ export interface Span {
   signal?: AbortSignal;
   /** Optional worker output for text detection. These frames go straight to the open file. */
   writing?: { step: number; height: number; file: FileHandle };
+  /** Worker thumbnails for long-view detection, recorded during the shot scan. */
+  thumbnails?: FileHandle;
 }
 
 /** Small decoded frames with their exact times. Works with variable frame rates because the time comes from each frame. */
@@ -34,7 +36,7 @@ export function readFrames(path: string, options: View & Span): AsyncGenerator<F
  * The same for several views of one file, which is decoded once for all of them: decoding costs more than anything that is done with
  * the small frames. All views have to be read at the same time, because FFmpeg waits for the slowest.
  */
-export function readViews(path: string, views: View[], { from = 0, to, signal, writing }: Span): AsyncGenerator<Frame>[] {
+export function readViews(path: string, views: View[], { from = 0, to, signal, writing, thumbnails }: Span): AsyncGenerator<Frame>[] {
   signal?.throwIfAborted();
   if (!views.length) return [];
   // Keep showinfo for every view on one graph so their log lines cannot interleave.
@@ -62,12 +64,17 @@ export function readViews(path: string, views: View[], { from = 0, to, signal, w
     graph.push(`[0:v:0]trim=start=${skip},setpts=PTS-round(${skip}/TB),` +
       `fps=${(1 / step).toFixed(6)}:round=down:start_time=0,trim=end_frame=40,scale=480:${height},format=bgr24[writing]`);
     outputs.push("-map", "[writing]", "-fps_mode", "passthrough", "-threads", "1", "-f", "rawvideo", `pipe:${3 + views.length}`);
+  } else if (thumbnails) {
+    // Match the worker's stand-alone MJPEG stream. Leave the original PTS and colour conversion of
+    // the shot detector alone, including on variable-rate footage.
+    graph.push("[0:v:0]fps=2:start_time=0,trim=end_frame=240,scale=480:-2[thumbs]");
+    outputs.push("-map", "[thumbs]", "-q:v", "4", "-threads", "1", "-f", "image2pipe", "-c:v", "mjpeg", `pipe:${views.length + 3}`);
   }
   const child = spawn("ffmpeg", [
     "-hide_banner", "-nostats", "-nostdin", "-filter_complex_threads", "1", "-threads", "1", "-an", "-sn", "-dn",
     ...(from > 0 ? ["-ss", from.toFixed(6)] : []), ...(to === undefined ? [] : ["-t", (to - from).toFixed(6)]),
     ...CONFINED, ...MAX_PIXELS, "-i", fileUrl(path), "-filter_complex", graph.join(";"), ...outputs,
-  ], { stdio: ["ignore", "ignore", "pipe", ...stdio, ...(writing ? [writing.file.fd] : [])] });
+  ], { stdio: ["ignore", "ignore", "pipe", ...stdio, ...(writing ? [writing.file.fd] : thumbnails ? [thumbnails.fd] : [])] });
   const stop = (): void => void child.kill("SIGKILL");
   signal?.addEventListener("abort", stop, { once: true });
 

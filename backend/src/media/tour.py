@@ -95,11 +95,15 @@ def stretches(faces: Sequence[bool], cuts: Sequence[bool], every: float = LOOK_E
 
 
 def _looks(footage: Path) -> list[np.ndarray]:
-    import cv2
-
     command = ["ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-threads", "3", "-i", str(footage), "-an", "-sn",
                "-vf", f"fps={1 / LOOK_EVERY:g}:start_time=0,scale={WIDTH}:-2", "-q:v", "4", "-threads", "1", "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1"]
     raw = subprocess.run(command, capture_output=True, timeout=90, check=False).stdout
+    return decode_looks(raw)
+
+
+def decode_looks(raw: bytes) -> list[np.ndarray]:
+    import cv2
+
     frames = [cv2.imdecode(np.frombuffer(b"\xff\xd8" + part, np.uint8), cv2.IMREAD_COLOR) for part in raw.split(b"\xff\xd8")[1:]]
     return [frame for frame in frames if frame is not None]
 
@@ -304,13 +308,14 @@ class _Moments:
 
 
 def beside(footage: Path, words: Sequence[Mapping[str, Any]], moments_of: Callable[[], Sequence[Look]], grab: Callable[[float], Optional[bytes]],
-           key: str, model: str) -> tuple[list[dict[str, Any]], list[Look], Optional[float]]:
+           key: str, model: str, *, looks: Optional[list[np.ndarray]] = None) -> tuple[list[dict[str, Any]], list[Look], Optional[float]]:
     """The pictures that lie over views that say nothing, the moments they name, and what the questions cost.
 
     Most clips have no such view, and then nothing is looked for."""
     import cv2
 
-    looks = _looks(footage) if words else []
+    if looks is None:
+        looks = _looks(footage) if words else []
     views = []
     for start, end in long_views(looks):
         heard = [i for i, word in enumerate(words) if start <= (word["start"] + word["end"]) / 2 < end]
