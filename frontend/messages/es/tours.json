@@ -7,6 +7,15 @@
   "start": "Muéstrame 👀",
   "notNow": "Ahora no",
   "progress": "{current} de {total}",
+  "redesign": {
+    "intro": {
+      "title": "Conoce el nuevo SupoClip",
+      "body": "Descubre el nuevo selector de flujos de trabajo, la biblioteca y el calendario."
+    },
+    "watch": "Ver video",
+    "error": "No se pudo reproducir el video. Vuelve a intentarlo o cierra esta ventana.",
+    "credits": "Créditos"
+  },
   "welcome": {
     "intro": {
       "title": "Te damos la bienvenida a SupoClip",

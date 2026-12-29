@@ -7,6 +7,15 @@
   "start": "Zeig mir 👀",
   "notNow": "Nicht jetzt",
   "progress": "{current} von {total}",
+  "redesign": {
+    "intro": {
+      "title": "Das neue SupoClip ist da",
+      "body": "Entdecke die neue Workflow-Auswahl, die Mediathek und den Kalender."
+    },
+    "watch": "Video ansehen",
+    "error": "Das Video konnte nicht abgespielt werden. Versuche es erneut oder wähle „Fertig“.",
+    "credits": "Mitwirkende"
+  },
   "welcome": {
     "intro": {
       "title": "Willkommen bei SupoClip",
