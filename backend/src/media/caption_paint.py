@@ -26,6 +26,7 @@ import numpy as np
 
 from ..context_pool import ContextPool
 from ..edit_fx.env import fleece_job
+from ._ppocr_ov import rewrite_ppocrv3
 from .common import logger
 
 TEXT_MODEL_PATH = Path(__file__).parent / "models" / "text_detection_ppocrv3_2023may.onnx"
@@ -81,7 +82,12 @@ class PaintBox:
 
 _local = threading.local()
 _compile_lock = threading.Lock()
+_ov_core: Any = None
 _MEAN_BGR = (122.67891434, 116.66876762, 104.00698793)
+_INPUT_LUT = np.stack(
+    [(np.arange(256, dtype=np.float32) - np.float32(m)) * np.float32(1.0 / 255.0) for m in _MEAN_BGR],
+    axis=-1,
+).reshape(256, 1, 3)
 # Whole frames and the near-full-height band for captions that follow speakers,
 # at either export resolution. Only compile these common shapes on the 32-pixel grid.
 _CPU_SHAPES = {(TRACK_WIDTH, h) for h in (416, 1280, 1312)}
@@ -105,9 +111,43 @@ def _text_model(width: int, height: int) -> Any:
     return _local.model
 
 
+@dataclass(slots=True)
+class _CpuRunner:
+    """Thread-local OpenVINO inference request and OpenCV DB postprocessor for one strip size."""
+
+    size: tuple[int, int]
+    request: Any
+    detector: Any
+    in_buf: Optional[np.ndarray] = None
+    out_buf: Optional[np.ndarray] = None
+    scores_buf: Optional[np.ndarray] = None
+
+    def detect(self, frame: np.ndarray) -> Any:
+        if self.in_buf is not None and self.out_buf is not None and self.scores_buf is not None:
+            if frame.dtype == np.uint8:
+                cv2.LUT(frame, _INPUT_LUT, self.in_buf[0])
+            else:
+                np.subtract(frame, _MEAN_BGR, out=self.in_buf[0], dtype=np.float32)
+                self.in_buf[0] *= np.float32(1.0 / 255.0)
+            self.request.infer()
+            view = self.out_buf[0]
+            if float(view.max()) <= 0.3:
+                return []
+            self.scores_buf[0::2, 0::2] = view[:, :, 0]
+            self.scores_buf[0::2, 1::2] = view[:, :, 1]
+            self.scores_buf[1::2, 0::2] = view[:, :, 2]
+            self.scores_buf[1::2, 1::2] = view[:, :, 3]
+            return self.detector.detect(self.scores_buf)[0]
+
+        blob = cv2.dnn.blobFromImage(frame, 1 / 255.0, self.size, _MEAN_BGR)
+        scores = self.request.infer(blob, share_inputs=True, share_outputs=True)[0]
+        return self.detector.detect(scores)[0]
+
+
 @cache
 def _cpu_model(size: tuple[int, int]) -> Any:
     """Compile one fixed shape of the shipped model, shared across clips in the worker."""
+    global _ov_core
     os.environ["OPENVINO_TELEMETRY_OPTOUT"] = "1"
     try:
         import openvino as ov
@@ -119,16 +159,53 @@ def _cpu_model(size: tuple[int, int]) -> Any:
         # OpenVINO initializes its NumPy type table lazily. Do that under the compile
         # lock before concurrent first requests can wait on each other in to_dtype().
         ov.Type.f32.to_dtype()
-        core = ov.Core()
-        net = core.read_model(str(TEXT_MODEL_PATH))
+        if _ov_core is None:
+            _ov_core = ov.Core()
         width, height = size
-        net.reshape([1, 3, height, width])
         # The worker already distributes pictures among threads. Reduced precision can move the boxes.
-        return core.compile_model(net, "CPU", {"INFERENCE_PRECISION_HINT": "f32", "ENABLE_CPU_PINNING": False,
-                                               "INFERENCE_NUM_THREADS": 3, "NUM_STREAMS": "3"})
+        config = {"INFERENCE_PRECISION_HINT": "f32", "ENABLE_CPU_PINNING": False,
+                  "INFERENCE_NUM_THREADS": 3, "NUM_STREAMS": "3"}
+        net = _ov_core.read_model(str(TEXT_MODEL_PATH))
+        net.reshape([1, 3, height, width])
+        optimized = False
+        try:
+            net, optimized = rewrite_ppocrv3(ov, net, TEXT_MODEL_PATH, width, height)
+        except Exception as exc:
+            logger.warning("text_graph_opt_fallback error=%s", type(exc).__name__)
+            net = _ov_core.read_model(str(TEXT_MODEL_PATH))
+            net.reshape([1, 3, height, width])
+        try:
+            return _ov_core.compile_model(net, "CPU", config)
+        except Exception as exc:
+            if not optimized:
+                raise
+            logger.warning("text_graph_opt_fallback error=%s", type(exc).__name__)
+            plain = _ov_core.read_model(str(TEXT_MODEL_PATH))
+            plain.reshape([1, 3, height, width])
+            return _ov_core.compile_model(plain, "CPU", config)
     except Exception as exc:  # OpenCV still reads the same file on unsupported CPUs
         logger.warning("text_compile_failed error=%s", type(exc).__name__)
         return None
+
+
+def _make_cpu_runner(model: Any, size: tuple[int, int]) -> _CpuRunner:
+    # TextDetectionModel_DB takes a network. Feed it the already computed probability map,
+    # collapsing the two singleton axes of its input (1 x 1 x H x W) back to H x W.
+    identity = cv2.dnn.Net()
+    identity.addLayerToPrev("map", "Flatten", cv2.CV_32F, {"axis": 0, "end_axis": 2})
+    detector = _detector(identity)
+    detector.setInputParams(1.0, size)
+    request = model.create_infer_request()
+    width, height = size
+    in_buf = out_buf = scores_buf = None
+    if hasattr(request, "get_input_tensor") and hasattr(request, "get_output_tensor"):
+        in_tensor = request.get_input_tensor()
+        out_tensor = request.get_output_tensor()
+        if tuple(in_tensor.shape) == (1, height, width, 3) and tuple(out_tensor.shape) == (1, height // 2, width // 2, 4):
+            in_buf = in_tensor.data
+            out_buf = out_tensor.data
+            scores_buf = np.empty((height, width), dtype=np.float32)
+    return _CpuRunner(size, request, detector, in_buf, out_buf, scores_buf)
 
 
 def _cpu_text(frame: np.ndarray, size: tuple[int, int]) -> Any:
@@ -140,19 +217,10 @@ def _cpu_text(frame: np.ndarray, size: tuple[int, int]) -> Any:
                 model = _cpu_model(size)
             if model is None:
                 return None
-            # TextDetectionModel_DB takes a network. Feed it the already computed probability map,
-            # collapsing the two singleton axes of its input (1 x 1 x H x W) back to H x W.
-            identity = cv2.dnn.Net()
-            identity.addLayerToPrev("map", "Flatten", cv2.CV_32F, {"axis": 0, "end_axis": 2})
-            detector = _detector(identity)
-            detector.setInputParams(1.0, size)
-            _local.cpu = (model.create_infer_request(), detector)
+            _local.cpu = _make_cpu_runner(model, size)
         if _local.cpu is None:
             return None
-        request, detector = _local.cpu
-        blob = cv2.dnn.blobFromImage(frame, 1 / 255.0, size, _MEAN_BGR)
-        scores = request.infer(blob, share_inputs=True, share_outputs=True)[0]
-        return detector.detect(scores)[0]
+        return _local.cpu.detect(frame)
     except Exception as exc:
         _local.cpu = None
         logger.warning("text_inference_failed error=%s", type(exc).__name__)
