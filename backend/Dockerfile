@@ -1,7 +1,7 @@
 # Build from the repository root so the worker and browser use the same effects source.
 # Fleece draws the animated graphics of dynamic edits (docs/dynamic-edits.md, "Animated graphics"). It adds about
-# 480 MB, so it is only built with --build-arg FLEECE=on; without it clips render exactly as they do today.
-# Everything it needs ends up under /out, laid out like the final image.
+# 660 MB including the CPU text detector, so it is only built with --build-arg FLEECE=on.
+# The CLI and browser end up under /out. The Python worker installs the fleece extra below.
 ARG FLEECE=off
 
 FROM python:3.11.17-slim-trixie AS fleece-off
@@ -78,12 +78,11 @@ COPY backend/pyproject.toml backend/uv.lock* ./
 
 # New self-hosted setups can select CPU wheels without changing legacy builds.
 ARG BACKEND_CPU_ONLY=false
+ARG FLEECE
 RUN uv venv .venv && \
-    if [ "$BACKEND_CPU_ONLY" = "true" ]; then \
-      uv sync --frozen --extra cpu; \
-    else \
-      uv sync --frozen --extra cuda; \
-    fi
+    if [ "$BACKEND_CPU_ONLY" = "true" ]; then set -- --extra cpu; else set -- --extra cuda; fi && \
+    if [ "$FLEECE" = "on" ]; then set -- "$@" --extra fleece; fi && \
+    uv sync --frozen "$@"
 
 # yt-dlp and its PO-token plugin are installed from uv.lock above.
 
