@@ -299,6 +299,8 @@ async def _follow(run_id: str, cursor: str, request: Request):
     watcher, over = uuid4().hex, False
     await events.watch(run_id, watcher)
     try:
+        # Something at once: the way to the browser holds the headers back until there is a body.
+        yield {"event": "ping", "data": "{}"}
         async for event_id, event, data in events.listen(run_id, cursor):
             if await request.is_disconnected():
                 return
