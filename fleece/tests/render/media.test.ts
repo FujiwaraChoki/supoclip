@@ -183,6 +183,30 @@ test("thin coloured overlay edges keep full chroma saturation and untouched foot
   assert.equal(vAt(100, 134), vAt(100, 50));
 });
 
+test("distant bands on one track are time-trimmed and cropped independently without leaking across gaps", async () => {
+  const picture = (name: string, box: string): Buffer => {
+    ffmpeg("-f", "lavfi", "-i", `color=black@0:s=540x960,format=rgba${box}`, "-frames:v", "1", at(name));
+    return readFileSync(at(name));
+  };
+  const movie = await PngMovie.create(at("distant.mov"));
+  const [blank, top, bottom] = await Promise.all([
+    picture("d-blank.png", ""),
+    picture("d-top.png", ",drawbox=0:120:540:80:color=0xFF7A00:t=fill:replace=1"),
+    picture("d-bot.png", ",drawbox=0:720:540:80:color=0x00A0FF:t=fill:replace=1"),
+  ].map(async (png) => movie.store(png, await usedRows(png))));
+  // Band 0 at frames 0..30 (top), blank gap 30..60, band 1 at frames 60..90 (bottom).
+  await movie.finish([...Array(30).fill(top), ...Array(30).fill(blank), ...Array(30).fill(bottom)], 540, 960, 30);
+  const out = await render(makeVideo([fit(at("counter.mp4"), 0, 3)], small), at("distant.mov"));
+  const seen = (frame: number) => {
+    const rgb = rgbFrame(out, frame);
+    return [160, 480, 760].map((y) => {
+      const [r, , b] = rgb.subarray((y * 540 + 270) * 3);
+      return r! > 200 && b! < 60 ? "top" : b! > 200 && r! < 60 ? "bot" : "-";
+    }).join(" ");
+  };
+  assert.deepEqual([0, 29, 30, 59, 60, 89].map(seen), ["top - -", "top - -", "- - -", "- - -", "- - bot", "- - bot"]);
+});
+
 test("a captured overlay covers its frames and rows exactly, and the footage around it stays as it was", async () => {
   const picture = (name: string, box: string): Buffer => {
     ffmpeg("-f", "lavfi", "-i", `color=black@0:s=540x960,format=rgba${box}`, "-frames:v", "1", at(name));

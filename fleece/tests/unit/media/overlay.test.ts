@@ -2,9 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Band } from "../../../src/capture/bands.ts";
 import { overlayChains } from "../../../src/media/graph.ts";
-import type { ResolvedVideo } from "../../../src/types.ts";
+import type { ResolvedLayer, ResolvedVideo } from "../../../src/types.ts";
 
-const video = (width = 1080, height = 1920, fps = 30) => ({ width, height, fps }) as ResolvedVideo;
+const video = (width = 1080, height = 1920, fps = 30, layers: ResolvedLayer[] = []) =>
+  ({ width, height, fps, layers }) as ResolvedVideo;
+
+const layer = (templateId: string, start: number, end: number, html = ""): ResolvedLayer =>
+  ({ id: templateId, kind: "scene", template: { id: templateId }, start, end, expanded: { html } }) as ResolvedLayer;
 
 test("overlayChains converts unique overlay frames once before fps and blends directly in yuv420", () => {
   const chains = overlayChains(video(), "[footage]", 1, [{ from: 0, to: 120, top: 0, bottom: 1920 }], 120);
@@ -16,6 +20,19 @@ test("overlayChains converts unique overlay frames once before fps and blends di
   assert.match(joined, /overlay=0:0:format=yuv420:alpha=straight:eof_action=pass/);
 });
 
+test("overlayChains splits, time-trims, and crops distant bands separately instead of converting their union", () => {
+  const bands: Band[] = [
+    { from: 0, to: 90, top: 200, bottom: 560 },
+    { from: 120, to: 240, top: 1250, bottom: 1530 },
+  ];
+  const chains = overlayChains(video(), "[footage]", 1, bands, 300);
+  const joined = chains.join(";");
+  assert.match(joined, /\[1:v:0\]split=2\[raw0\]\[raw1\]/);
+  assert.match(joined, /\[raw0\]trim=end=3\.016667,crop=1080:360:0:200,split\[b0a\]\[b0b\]/);
+  assert.match(joined, /\[raw1\]trim=start=3\.983333:end=8\.016667,crop=1080:280:0:1250,split\[b1a\]\[b1b\]/);
+  assert.doesNotMatch(joined, /crop=1080:1330/, "never crops or converts the bounding union of distant bands");
+});
+
 test("overlayChains intersects strip bounds and aligns odd strip rows to even output chroma rows", () => {
   const strip = { top: 543, height: 225 };
   const bands: Band[] = [
@@ -25,13 +42,35 @@ test("overlayChains intersects strip bounds and aligns odd strip rows to even ou
   ];
   const chains = overlayChains(video(540, 960), "[footage]", 1, bands, 90);
   const joined = chains.join(";");
-  // Strip track (track 1) intersects [100,768] with [543,768] -> [543,768], expanded to even [542,768] via 1px top pad.
-  assert.match(joined, /\[1:v:1\]pad=540:226:0:1:color=black@0,crop=540:226:0:0,split/);
+  // Band 0 on strip track (track 1): intersects [100,768] with [543,768] -> even [542,768] via 1px top pad.
+  assert.match(joined, /\[1:v:1\]split=2\[raw0\]\[raw2\]/);
+  assert.match(joined, /\[raw0\]trim=end=0\.350000,pad=540:226:0:1:color=black@0,crop=540:226:0:0,split\[b0a\]\[b0b\]/);
   assert.match(joined, /overlay=0:542:format=yuv420:alpha=straight:eof_action=pass/);
+  // Band 2 on strip track: crops directly to [580,720] (140 rows, offset 37 in strip) with 15-frame dual-track lead.
+  assert.match(joined, /\[raw2\]trim=start=0\.816667,crop=540:140:0:37,split\[b2a\]\[b2b\]/);
   assert.match(joined, /overlay=0:580:format=yuv420:alpha=straight:eof_action=pass/);
-  // Full track (track 0) crops to [100,768] before converting.
-  assert.match(joined, /\[1:v:0\]crop=540:668:0:100,split/);
+  // Band 1 on full track (track 0): single band on track 0, no split, cropped to [100,768].
+  assert.match(joined, /\[1:v:0\]trim=end=1\.350000,crop=540:668:0:100,split\[b1a\]\[b1b\]/);
   assert.match(joined, /overlay=0:100:format=yuv420:alpha=straight:eof_action=pass/);
+});
+
+test("overlayChains uses zscale gbrp for bands with continuous animations like wave or data-loop", () => {
+  const bands: Band[] = [
+    { from: 0, to: 90, top: 200, bottom: 1400 },
+    { from: 90, to: 180, top: 1200, bottom: 1400 },
+  ];
+  const waveChains = overlayChains(video(1080, 1920, 30, [layer("wave@1", 0, 3)]), "[footage]", 1, bands, 180).join(";");
+  // Band 0 (0..3s) overlaps wave@1 -> uses zscale gbrp.
+  assert.match(waveChains, /\[rows0\]crop=1080:1200:0:200,zscale=min=bt709:rin=tv:f=bilinear,format=gbrp\[below0\]/);
+  assert.match(waveChains, /\[below0\]\[above0\]overlay=format=gbrp:alpha=straight:eof_action=pass,zscale=min=gbr:rin=pc:m=bt709:r=tv:f=bilinear,format=yuv420p\[blended0\]/);
+  // Band 1 (3..6s) is after wave@1 -> uses alpha-weighted yuv420.
+  assert.match(waveChains, /\[below1\]\[above1\]overlay=0:1200:format=yuv420:alpha=straight:eof_action=pass\[done1\]/);
+
+  const loopChains = overlayChains(video(1080, 1920, 30, [layer("custom@1", 0, 6, '<div data-loop="float"></div>')]), "[footage]", 1, [
+    { from: 0, to: 180, top: 0, bottom: 1920 },
+  ], 180).join(";");
+  assert.match(loopChains, /zscale=min=bt709:rin=tv:f=bilinear,format=gbrp\[below0\]/);
+  assert.doesNotMatch(loopChains, /\[under0\]/, "full-frame continuous band skips redundant second overlay");
 });
 
 test("overlayChains passes blank and empty-intersection stretches through untouched", () => {
