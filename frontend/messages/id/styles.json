@@ -1,1 +1,301 @@
-{}
+{
+  "loading": "Memuat…",
+  "cancel": "Batal",
+  "close": "Tutup",
+  "create": "Buat",
+  "openFailed": "Halaman ini tidak bisa dibuka. Coba lagi.",
+  "discardFailed": "Tidak bisa dibuang. Coba lagi.",
+  "menu": {
+    "learn": "Belajar dari klipmu",
+    "learnHint": "Tambahkan klip yang sudah kamu buat dan dapatkan preset yang cocok.",
+    "run": {
+      "adding": "Lanjutkan menambah klipmu.",
+      "learning": "SupoClip sedang melihat klipmu.",
+      "ready": "Gayamu sudah siap. Pilih yang mau disimpan.",
+      "failed": "Tidak berhasil. Lihat yang bisa dilakukan.",
+      "saved": "Tambahkan klip yang sudah kamu buat dan dapatkan preset yang cocok.",
+      "cancelled": "Tambahkan klip yang sudah kamu buat dan dapatkan preset yang cocok."
+    },
+    "edit": "Edit {name}",
+    "editShort": "Edit",
+    "delete": "Hapus {name}",
+    "deleteShort": "Hapus"
+  },
+  "delete": {
+    "title": "Hapus “{name}”?",
+    "body": "Kamu tidak bisa lagi memakainya untuk video baru. Klip yang sudah dibuat dengannya tetap seperti semula.",
+    "confirm": "Hapus preset",
+    "done": "“{name}” dihapus",
+    "failed": "Tidak bisa dihapus. Coba lagi."
+  },
+  "sample": {
+    "title": "Aku tayang tiap Senin",
+    "line": "Kami merilis episode setiap *Senin*, dan orang mulai *menunggunya*",
+    "alt": "Contoh video dengan gaya ini"
+  },
+  "edit": {
+    "title": "Edit preset",
+    "preview": "Pratinjau pada contoh video",
+    "name": "Nama",
+    "tellAi": "Beri tahu AI apa yang diubah",
+    "color": "Warna teks",
+    "spokenWord": "Kata yang diucapkan",
+    "keyWord": "Kata kunci",
+    "size": "Ukuran",
+    "sizes": {
+      "small": "Kecil",
+      "medium": "Sedang",
+      "large": "Besar"
+    },
+    "position": "Posisi",
+    "places": {
+      "auto": "Otomatis",
+      "top": "Atas",
+      "middle": "Tengah",
+      "bottom": "Bawah"
+    },
+    "capitals": "Huruf besar semua",
+    "video": "Video",
+    "fill": "Penuhi layar",
+    "whole": "Gambar utuh",
+    "cuts": "Potongan",
+    "paces": {
+      "slow": "Lambat",
+      "normal": "Normal",
+      "fast": "Cepat"
+    },
+    "pauses": "Jeda",
+    "pauseOptions": {
+      "keep": "Biarkan",
+      "cut": "Potong yang panjang",
+      "tight": "Potong hampir semua"
+    },
+    "lengths": {
+      "auto": "Otomatis",
+      "short": "15–30 dtk",
+      "medium": "30–60 dtk",
+      "long": "1–2 mnt"
+    },
+    "delete": "Hapus",
+    "keepsClips": "Klip yang sudah dibuat tidak berubah.",
+    "unsaved": "Ada perubahan yang belum disimpan.",
+    "discard": "Buang",
+    "save": "Simpan"
+  },
+  "correct": {
+    "open": "Perbaiki dengan AI",
+    "label": "Apa yang harus diubah?",
+    "placeholder": "Apa yang harus diubah? Mis. teks lebih kecil",
+    "send": "Perbaiki preset",
+    "busy": "Memperbaiki: “{wish}”",
+    "undo": "Urungkan",
+    "limit": "Semua perbaikan hari ini sudah terpakai. Lanjutkan besok.",
+    "unavailable": "AI sedang tidak bisa dihubungi. Tidak ada yang berubah. Coba lagi beberapa menit lagi.",
+    "notPossible": "Preset tidak bisa melakukannya. Tidak ada yang berubah.",
+    "failed": "Tidak berhasil. Tidak ada yang berubah. Coba lagi."
+  },
+  "ideas": {
+    "recolor": "{color}, bukan {other}",
+    "highlight": "Warnai kata yang diucapkan",
+    "smaller": "Teks lebih kecil",
+    "bigger": "Teks lebih besar",
+    "noTitle": "Tanpa judul",
+    "addTitle": "Tambahkan judul",
+    "fill": "Penuhi layar",
+    "whole": "Tampilkan gambar utuh",
+    "faster": "Potongan lebih cepat",
+    "shorter": "Klip lebih pendek"
+  },
+  "colors": {
+    "white": "putih",
+    "black": "hitam",
+    "gray": "abu-abu",
+    "red": "merah",
+    "orange": "oranye",
+    "yellow": "kuning",
+    "green": "hijau",
+    "turquoise": "toska",
+    "blue": "biru",
+    "purple": "ungu",
+    "pink": "merah muda"
+  },
+  "rows": {
+    "captions": "Teks",
+    "title": "Judul",
+    "framing": "Bingkai",
+    "pace": "Tempo",
+    "length": "Durasi"
+  },
+  "describe": {
+    "noCaptions": "Tanpa teks",
+    "standardCaptions": "Teks standar",
+    "standardTitle": "Judul standar di awal",
+    "noTitle": "Tanpa judul",
+    "letters": "Huruf {letters, select, upper {kapital} lower {kecil semua} other {biasa}} {font}, ukuran {size, select, small {kecil} large {besar} other {sedang}}",
+    "text": "warna <c>{color}</c>",
+    "outline": "garis tepi <c>{color}</c>",
+    "box": "di atas kotak <c>{color}</c>",
+    "card": "di atas kartu <c>{color}</c>",
+    "spoken": {
+      "color": "kata yang diucapkan berwarna <c>{color}</c>",
+      "box": "kotak <c>{color}</c> pada kata yang diucapkan"
+    },
+    "key": {
+      "color": "kata kunci berwarna <c>{color}</c>",
+      "box": "kotak <c>{color}</c> pada kata kunci"
+    },
+    "words": "{count, plural, one {satu kata} other {paling banyak # kata sekaligus}}",
+    "place": {
+      "top": "di atas",
+      "middle": "di tengah",
+      "bottom": "di bawah"
+    },
+    "stays": "tampil terus",
+    "starts": "di detik-detik awal",
+    "framing": {
+      "vertical": "Memenuhi layar dan mengikuti pembicara",
+      "vertical_fit": "Gambar utuh dengan tepi buram",
+      "vertical_pan": "Bergeser ke orang yang bicara",
+      "vertical_split": "Dua pembicara, atas dan bawah",
+      "original": "Bentuk video aslinya"
+    },
+    "pace": {
+      "slow": "Sedikit potongan",
+      "normal": "Potongan dengan ritme teratur",
+      "fast": "Potongan cepat"
+    },
+    "pauses": {
+      "keep": "jeda alami dibiarkan",
+      "cut": "jeda panjang dipotong",
+      "tight": "hampir semua jeda dipotong"
+    },
+    "length": {
+      "auto": "15 sampai 60 detik, sesuai momennya",
+      "short": "15 sampai 30 detik",
+      "medium": "30 sampai 60 detik",
+      "long": "1 sampai 2 menit"
+    }
+  },
+  "add": {
+    "title": "Belajar dari klipmu",
+    "body": "Tambahkan klip jadi yang kamu suka. SupoClip menemukan gaya yang kamu pakai dan membuat preset untuk masing-masing."
+  },
+  "agent": {
+    "title": "Biarkan agenmu yang mengerjakan",
+    "body": "Agen mencari klipmu, bertanya sedikit, lalu mengunggahnya.",
+    "prompt": {
+      "help": "Bantu aku mengajarkan gaya editku ke SupoClip.",
+      "ask": "Tanyai aku satu per satu: di mana klip jadiku, mana yang tampilannya sesuai keinginanku sekarang, apakah berasal dari acara berbeda, dan apa yang ingin kuubah.",
+      "pick": "Pilih 10 sampai 20 klip, tunjukkan daftarnya, dan tunggu persetujuanku.",
+      "upload": "Lalu ikuti {url} untuk mengunggahnya bersama jawabanku.",
+      "finish": "Kalau sudah selesai, suruh aku menekan Mulai belajar di SupoClip.",
+      "key": "Kunci:"
+    },
+    "copy": "Salin prompt",
+    "copied": "Disalin",
+    "show": "Tampilkan kunci",
+    "hide": "Sembunyikan kunci",
+    "keyHidden": "tersembunyi",
+    "keyFailed": "Kunci tidak bisa dibuat. Coba lagi.",
+    "note": "Untuk agen yang bisa membuka file di komputermu, seperti Claude Code, Codex, atau Cursor. Kunci ini hanya bisa menambah klip di sini dan berhenti berlaku setelah 24 jam.",
+    "status": {
+      "waiting": "Menunggu agenmu",
+      "adding": "Agenmu sedang menambah klip",
+      "done": "Agenmu sudah selesai"
+    },
+    "told": "Yang kamu sampaikan ke agenmu:"
+  },
+  "drop": {
+    "title": "Letakkan klipmu di sini",
+    "over": "Lepaskan untuk menambahkan",
+    "body": "File atau satu folder penuh. Paling baik 10 sampai 20 klip.",
+    "files": "Pilih file",
+    "folder": "Pilih folder",
+    "limits": "Masing-masing 3 detik sampai 5 menit, maksimal 300 MB",
+    "nothing": "Tidak ada video di dalamnya."
+  },
+  "clips": {
+    "title": "Klipmu",
+    "count": "Klipmu ({count} dari {max})",
+    "empty": "Klip muncul di sini begitu tiba, darimu atau dari agenmu.",
+    "remove": "Hapus {name}",
+    "uploading": "Mengunggah {name}",
+    "retry": "Coba lagi",
+    "removeFailed": "{name} tidak bisa dihapus. Coba lagi.",
+    "leave": "Klipmu masih diunggah. Tetap keluar dan hentikan?"
+  },
+  "problems": {
+    "notVideo": "bukan video.",
+    "tooBig": "lebih dari 300 MB.",
+    "length": "harus berdurasi 3 detik sampai 5 menit.",
+    "duplicate": "sudah ada di sini.",
+    "full": "tidak muat lagi: tempatnya untuk 20 klip.",
+    "closed": "tidak bisa ditambahkan sekarang.",
+    "failed": "gagal diunggah.",
+    "more": "{count, plural, one {dan # lagi} other {dan # lagi}}",
+    "clear": "Bersihkan semua",
+    "left": "{count, plural, one {# klip tidak ditambahkan} other {# klip tidak ditambahkan}}: tempatnya untuk {max}. Hapus beberapa untuk menambah yang lain.",
+    "tomorrow": "tidak bisa ditambahkan hari ini: sudah banyak klip."
+  },
+  "start": {
+    "button": "Mulai belajar",
+    "first": "Tambahkan minimal {count} klip untuk mulai.",
+    "more": "{count, plural, one {Tambahkan # klip lagi untuk mulai.} other {Tambahkan # klip lagi untuk mulai.}}",
+    "uploading": "{count, plural, one {# klip masih diunggah.} other {# klip masih diunggah.}}",
+    "ready": "Kamu sudah bisa mulai. Beberapa klip lagi membuat hasilnya lebih mirip.",
+    "plenty": "{count} klip sudah lebih dari cukup.",
+    "limit": "Batas untuk hari ini sudah tercapai. Klipmu tetap ada di sini besok.",
+    "notEnough": "Tambahkan minimal {count} klip dulu.",
+    "failed": "Tidak bisa dimulai. Klipmu masih ada di sini. Coba lagi."
+  },
+  "results": {
+    "title": "{count, plural, one {Kami menemukan # gaya} other {Kami menemukan # gaya}}",
+    "body": "Namanya hanya saran, jadi ganti sesukamu. Kalau ada gaya yang kurang pas, bilang apa yang salah dan akan diperbaiki.",
+    "yours": "Klipmu",
+    "preview": "Video baru, preset ini",
+    "play": "Putar {name}",
+    "pause": "Jeda {name}",
+    "show": "Tampilkan {name}",
+    "name": "Nama preset",
+    "rename": "Ganti nama {name}",
+    "from": "{count, plural, one {Dipelajari dari # klip} other {Dipelajari dari # klip}}",
+    "noLimits": "Semua yang kami lihat di klip ini bisa ditiru.",
+    "remove": "Hapus",
+    "removeStyle": "Hapus {name}",
+    "removed": "“{name}” dihapus",
+    "putBack": "Kembalikan",
+    "odd": "{count, plural, one {# klip tidak cocok dengan yang lain.} other {# klip tidak cocok dengan yang lain.}}",
+    "oddBody": "Kami butuh minimal {count} klip untuk mempelajari satu gaya.",
+    "unread": "{count, plural, one {# klip tidak bisa dibaca.} other {# klip tidak bisa dibaca.}}",
+    "unreadBody": "Gaya di atas dibuat tanpanya.",
+    "cleanup": "Klipmu dihapus 7 hari setelah kamu menyimpan.",
+    "nothingKept": "Kembalikan satu gaya untuk menyimpannya.",
+    "save": "{count, plural, one {Simpan # preset} other {Simpan # preset}}",
+    "saved": "{count, plural, one {# preset disimpan} other {# preset disimpan}}",
+    "discard": "Buang semua dan keluar",
+    "editFailed": "Tidak bisa disimpan, jadi dikembalikan seperti semula.",
+    "saveFailed": "Preset tidak bisa disimpan. Tidak ada yang hilang. Coba lagi.",
+    "limit": "Presetmu terlalu banyak. Hapus beberapa di Buat, lalu simpan yang ini."
+  },
+  "failed": {
+    "no_styles": {
+      "title": "Kami tidak menemukan gaya",
+      "body": "Satu gaya butuh minimal 3 klip yang mirip, dan semua klip ini berbeda. Mulai lagi dengan beberapa klip dari acara yang sama."
+    },
+    "clips_unreadable": {
+      "title": "Kami tidak bisa membaca klipmu",
+      "body": "Terlalu banyak file yang rusak atau formatnya tidak kami kenal. Ekspor lagi sebagai MP4 lalu mulai lagi."
+    },
+    "learner_unavailable": {
+      "title": "Kami belum bisa menyelesaikannya",
+      "body": "AI yang melihat klipmu sedang tidak bisa dihubungi. Klipmu masih ada. Coba lagi beberapa menit lagi."
+    },
+    "internal": {
+      "title": "Ada yang salah",
+      "body": "Bukan karena klipmu, dan klipmu masih ada. Coba lagi."
+    },
+    "retry": "Coba lagi",
+    "startOver": "Mulai lagi dengan klip lain",
+    "startOverHint": "Memulai lagi akan menghapus klip yang kamu tambahkan di sini."
+  }
+}

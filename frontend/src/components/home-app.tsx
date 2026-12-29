@@ -230,6 +230,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
   // The show's logo, and the saved preset the settings came from (with the version applied, so a teammate's change is picked up).
   const [logo, setLogo] = useState<LogoPlacement | null>(null);
   const [presetRef, setPresetRef] = useState<CreateSettings["preset"] | null>(null);
+  const [presetsOpen, setPresetsOpen] = useState(false);
 
   // What to make. Hidden, and always plain highlights, unless the server enables workflows.
   const router = useRouter();
@@ -287,6 +288,14 @@ export default function HomeApp({ agentMoved = false, preview }: {
     setWorkflow(requestedWorkflow);
     router.replace("/", { scroll: false });
   }, [requestedWorkflow, router]);
+
+  // "/?presets=open": back from learning styles, with the new presets in the menu.
+  const showPresets = searchParams.get("presets") === "open";
+  useEffect(() => {
+    if (!showPresets) return;
+    setPresetsOpen(true);
+    router.replace("/", { scroll: false });
+  }, [showPresets, router]);
 
   useEffect(() => {
     try { window.localStorage.setItem(WORKFLOW_STORAGE_KEY, workflow); } catch { /* storage blocked: still works for this visit */ }
@@ -702,7 +711,13 @@ export default function HomeApp({ agentMoved = false, preview }: {
   // A tour step about something inside the settings menu opens it on that section (idempotent: an open menu stays
   // open). The menu is the composer's own popover, driven through its trigger and tabs.
   const settingsOpenedByTour = useRef(false);
+  const presetsOpenedByTour = useRef(false);
   const openSettingsSection = useCallback((id: string) => {
+    if (id === "presets") {
+      presetsOpenedByTour.current = true;
+      setPresetsOpen(true);
+      return;
+    }
     const trigger = document.querySelector<HTMLElement>('[data-tour="composer-settings"]');
     if (!trigger) return;
     // The popover's rows mount a frame or two after the trigger opens it: keep looking briefly.
@@ -727,6 +742,8 @@ export default function HomeApp({ agentMoved = false, preview }: {
     const trigger = document.querySelector<HTMLElement>('[data-tour="composer-settings"]');
     if (settingsOpenedByTour.current && trigger?.getAttribute("aria-expanded") === "true") trigger.click();
     settingsOpenedByTour.current = false;
+    if (presetsOpenedByTour.current) setPresetsOpen(false);
+    presetsOpenedByTour.current = false;
   }, [endWorkflowPreview]);
 
   const chooseWorkflow = (next: Workflow) => {
@@ -1643,7 +1660,8 @@ export default function HomeApp({ agentMoved = false, preview }: {
                 </Button>
               )}
 
-              <ComposerPresets presets={presets} failed={presetsQuery.isError} selected={selectedPreset} look={look} disabled={controlsDisabled} onSelect={selectPreset} />
+              <ComposerPresets presets={presets} failed={presetsQuery.isError} selected={selectedPreset} look={look} templates={availableTemplates} disabled={controlsDisabled}
+                open={presetsOpen} onOpenChange={setPresetsOpen} onSelect={selectPreset} />
 
               <ComposerSettings
                 label={t("composerSettings.chip")}
