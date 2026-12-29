@@ -25,22 +25,6 @@ const PLENTY = 10;
 /** Reasons listed one by one; the rest are only counted. */
 const MAX_PROBLEMS = 6;
 
-/** Asks before uploads are cut off, by closing the tab or by a link out of the page. */
-function useLeaveWarning(on: boolean, question: string) {
-  useEffect(() => {
-    if (!on) return;
-    const closing = (event: BeforeUnloadEvent) => event.preventDefault();
-    const clicking = (event: MouseEvent) => {
-      const link = (event.target as Element | null)?.closest?.("a[href]");
-      if (!link || link.getAttribute("target") === "_blank" || event.metaKey || event.ctrlKey || event.shiftKey) return;
-      if (!window.confirm(question)) { event.preventDefault(); event.stopPropagation(); }
-    };
-    window.addEventListener("beforeunload", closing);
-    document.addEventListener("click", clicking, true);
-    return () => { window.removeEventListener("beforeunload", closing); document.removeEventListener("click", clicking, true); };
-  }, [on, question]);
-}
-
 const TILE = "relative aspect-[9/16] overflow-hidden rounded-lg bg-muted shadow-surface";
 
 function RemoveButton({ name, onClick }: { name: string; onClick: () => void }) {
@@ -113,7 +97,6 @@ export function AddClips({ run, onChange, onGone }: {
   const withClip = (clip: LearnedClip) => (current: LearningRun): LearningRun =>
     current.clips.some((item) => item.id === clip.id) ? current : { ...current, clips: [...current.clips, clip] };
   const { uploads, active, left, forgetLeft, add, retry, remove } = useClipUploads(run.id, run.clips.length, (clip) => onChange(withClip(clip)));
-  useLeaveWarning(active > 0, t("clips.leave"));
 
   const count = run.clips.length;
   const missing = MIN_CLIPS - count;

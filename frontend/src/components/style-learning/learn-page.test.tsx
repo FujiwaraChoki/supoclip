@@ -141,6 +141,31 @@ describe("the way through a run", () => {
     vi.unstubAllGlobals();
   });
 
+  it("goes on uploading when somebody leaves the page, and shows it when they come back", async () => {
+    serve();
+    const sent: { abort: ReturnType<typeof vi.fn>; finish: () => void }[] = [];
+    vi.stubGlobal("XMLHttpRequest", class {
+      upload = {}; status = 0; responseText = ""; onload?: () => void;
+      open() {}
+      abort = vi.fn();
+      send() { sent.push({ abort: this.abort, finish: () => { this.status = 201; this.responseText = JSON.stringify({ clip: clip("a") }); this.onload?.(); } }); }
+    });
+    const asks = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+    const { unmount } = render(<LearnPage />);
+    fireEvent.change(await screen.findByTestId("clip-files"), { target: { files: [new File(["x"], "long.mp4", { type: "video/mp4" })] } });
+    await waitFor(() => expect(sent).toHaveLength(1));
+    unmount();
+    expect(sent[0].abort).not.toHaveBeenCalled();
+    expect(asks()).toBe(true);
+    render(<LearnPage />);
+    expect(await screen.findByRole("progressbar", { name: /long\.mp4/ })).toBeInTheDocument();
+    sent[0].finish();
+    expect(await screen.findByText("Your clips (1 of 20)")).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(asks()).toBe(false);
+    vi.unstubAllGlobals();
+  });
+
   it("shows the finale to whoever watched, and the results at once to whoever comes back", async () => {
     current = run("learning");
     serve();
