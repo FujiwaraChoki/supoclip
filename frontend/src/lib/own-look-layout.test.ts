@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { withPickedCaptions } from "./fx/edit-style-request";
 import { DEFAULT_EDIT_STYLE } from "./fx/core/types";
 import { DEFAULT_OWN_LOOK, parseOwnLook, type OwnLook } from "./own-look";
-import { captionGroup, lookLayout } from "./own-look-layout";
+import { captionBox, captionGroup, lookLayout } from "./own-look-layout";
 import { lookFromPreset, presetFromLook } from "./clip-presets";
 import { parseCreateSettings } from "./create-settings";
 
@@ -19,6 +19,12 @@ describe("the preview of a look", () => {
   it.each(Object.entries(looks))("follows the rules of the clip's templates: %s", (_name, { look, layout }) => {
     expect(parseOwnLook(look)).toEqual(look);
     expect(lookLayout(look)).toEqual(layout);
+  });
+
+  it("keeps captions clear of the apps' buttons as soon as the clip does", () => {
+    const box = (position: number) => captionBox({ ...DEFAULT_OWN_LOOK.captions, position });
+    expect(box(0.41)).toMatchObject({ x: 48, w: 984 });
+    expect(box(0.43)).toMatchObject({ x: 130, w: 820 });
   });
 
   it("shows the words that are on screen together with the one being said", () => {

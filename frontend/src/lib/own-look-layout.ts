@@ -64,7 +64,7 @@ export function maxChars(line: OwnCaptions): number {
 export function captionBox(line: OwnCaptions): { x: number; y: number; w: number; h: number } {
   const at = line.position === "auto" ? CAPTION_HOME : line.position;
   const y = Math.max(0, Math.min(HEIGHT - CAPTION_ROOM, Math.round(at * HEIGHT - CAPTION_ROOM / 2)));
-  const x = y + CAPTION_ROOM > 948 ? 130 : 48;
+  const x = y + CAPTION_ROOM > 888 ? 130 : 48;     // where the first app's buttons begin (fleece/src/layout/safe-areas.ts)
   return { x, y, w: 1080 - 2 * x, h: CAPTION_ROOM };
 }
 
