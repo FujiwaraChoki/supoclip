@@ -189,7 +189,7 @@ export function distinctCues(cues: SoundCue[], seconds: number): SoundCue[] {
   return kept;
 }
 
-/** AAC does not keep the wave exactly: peaks in the finished video come out up to 0.25 dB higher than in the mix. */
+/** Headroom for AAC in dB. Short peaks can still exceed the target after encoding. */
 const FOR_AAC = 0.4;
 
 /**

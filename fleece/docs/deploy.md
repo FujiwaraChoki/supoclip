@@ -96,9 +96,19 @@ In the Python worker, `FLEECE_MAX_RENDERS` limits concurrent clips in **one proc
 
 **Set a memory limit on the container.** Each process shares a 256 MiB frame cache among clips and can retain another 512 MiB of large frame packs during analysis. Those limits cover only retained frames. Allow for other frames in use, active decoders, model memory, Chrome and the file cache.
 
-In [one benchmark](https://github.com/FujiwaraChoki/supoclip/pull/792) after [#849](https://github.com/FujiwaraChoki/supoclip/pull/849), four 1080 × 1920, 30 fps demo clips totalling 135 seconds took about 110 CPU seconds on a 32-thread CPU. This measured the Fleece layer at CRF 21, excluding the cut and base render. Peak container memory for a single clip reached 2.05 GiB including file cache.
+In [one benchmark](https://github.com/FujiwaraChoki/supoclip/pull/792), four 1080 × 1920, 30 fps demo clips totalling 135 seconds took 98 CPU seconds for the Fleece layer on 32 logical CPUs. That figure sums the medians of four runs at CRF 21. Including the cut and base render brought the total to 204 CPU seconds.
 
-In a separate test on 16 logical CPUs, two clips drawing graphics alongside three in source analysis peaked at 5.54 GiB for the worker including file cache. Measure your own workload with room for larger sources before raising concurrency.
+Peak container memory varied with the input and the number of clips in progress. These measurements include the file cache.
+
+| Work in one worker process | Logical CPUs | Peak |
+| --- | ---: | ---: |
+| One clip, Fleece layer only | 32 | 1.64 GiB |
+| One clip, including the cut and base render | 32 | 2.32 GiB |
+| Two renders alongside three clips in source analysis | 16 | 4.29 GiB |
+| Two renders alongside six clips in source analysis | 32 | 5.78 GiB |
+| Five clips from the same recording, up to two renders at once | 32 | 7.02 GiB |
+
+The five-clip peak came from a landscape screen recording. Test your own inputs with room for larger sources before raising concurrency.
 
 ### Earlier per-stage settings
 
@@ -145,6 +155,12 @@ The script times one `render_layer` call with a fresh recording cache, a fixed t
 The base callback copies the supplied file. Making the cut and base, sourcing extra pictures, model latency and output verification are excluded. No picture is inserted and the final frame needs no hold, so test picture colour checks and holds separately. A retry, media warning or missing recording pictures invalidates the run.
 
 Compare the `sheets`, `project` and `frames` fields before comparing CPU seconds. The project hash includes faces, shots, text positions and caption timing. The audio and video hashes include packet timing and the FFmpeg library version. Use `--output` with a new file on a writable mount to keep a clip for decoded comparisons. Check frame timing and audio sync and measure both encodes against the same lossless reference.
+
+Check loudness and true peak on the decoded export. AAC can raise short peaks above the headroom left by the mixer. Compare the integrated loudness and true peak in the final summary for each build.
+
+```sh
+ffmpeg -hide_banner -nostats -i export.mp4 -vn -af ebur128=peak=true:framelog=verbose -f null -
+```
 
 ## Chrome's sandbox
 
