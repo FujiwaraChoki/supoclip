@@ -10,7 +10,7 @@ const IS_LE = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 const blankPngCache = new Map<string, Buffer>();
 const blankQtrleCache = new Map<string, Buffer>();
 
-/** A fully transparent picture in the same pixel format as Chrome's, so FFmpeg sees one unchanging stream. */
+/** A fully transparent RGBA PNG in the same pixel format as Chrome's. */
 export function blankPng(width: number, height: number): Buffer {
   const key = `${width}x${height}`;
   const cached = blankPngCache.get(key);
@@ -58,7 +58,6 @@ let scratchOut: Buffer = Buffer.alloc(0);
 let scratchWidth = 0;
 let zeroStride: Buffer = Buffer.alloc(0);
 let upZeroBlock: Buffer = Buffer.alloc(0);
-let noneZeroBlock: Buffer = Buffer.alloc(0);
 let zeroQtrleRow: Buffer = Buffer.alloc(0);
 let zeroQtrleBlock: Buffer = Buffer.alloc(0);
 let row32 = new Uint32Array(0);
@@ -80,7 +79,6 @@ function ensureWidth(width: number): void {
   zeroStride = Buffer.alloc(stride);
   upZeroBlock = Buffer.alloc(rowLen * BLOCK_ROWS);
   for (let r = 0; r < BLOCK_ROWS; r++) upZeroBlock[r * rowLen] = 2;
-  noneZeroBlock = Buffer.alloc(rowLen * BLOCK_ROWS);
   zeroQtrleRow = buildZeroQtrleRow(width);
   zeroQtrleBlock = Buffer.concat(Array<Buffer>(BLOCK_ROWS).fill(zeroQtrleRow));
   row32 = new Uint32Array(width);
@@ -221,35 +219,16 @@ function encodeQtrleRow(width: number, out: Buffer, pos: number): number {
       }
     }
   } else {
+    // Simple lossless literal-run fallback on big-endian hosts.
     while (x < width) {
-      const o = x * 4;
-      const r = row8[o]!, g = row8[o + 1]!, b = row8[o + 2]!, a = row8[o + 3]!;
-      let end = x + 1;
-      const limit = x + 127 < width ? x + 127 : width;
-      while (end < limit) {
-        const eo = end * 4;
-        if (row8[eo] !== r || row8[eo + 1] !== g || row8[eo + 2] !== b || row8[eo + 3] !== a) break;
-        end++;
-      }
-      if (end - x >= 2) {
-        out[pos++] = (x - end) & 0xff;
-        out[pos++] = a; out[pos++] = r; out[pos++] = g; out[pos++] = b;
-        x = end;
-      } else {
-        const litStart = x;
-        x = end;
-        while (x < limit) {
-          if (x + 1 < limit) {
-            const ao = x * 4, bo = ao + 4;
-            if (row8[ao] === row8[bo] && row8[ao + 1] === row8[bo + 1] && row8[ao + 2] === row8[bo + 2] && row8[ao + 3] === row8[bo + 3]) break;
-          }
-          x++;
-        }
-        out[pos++] = x - litStart;
-        for (let i = litStart; i < x; i++) {
-          const io = i * 4;
-          out[pos++] = row8[io + 3]!; out[pos++] = row8[io]!; out[pos++] = row8[io + 1]!; out[pos++] = row8[io + 2]!;
-        }
+      const count = Math.min(127, width - x);
+      out[pos++] = count;
+      for (let i = 0; i < count; i++, x++) {
+        const o = x * 4;
+        out[pos++] = row8[o + 3]!;
+        out[pos++] = row8[o]!;
+        out[pos++] = row8[o + 1]!;
+        out[pos++] = row8[o + 2]!;
       }
     }
   }
@@ -257,22 +236,20 @@ function encodeQtrleRow(width: number, out: Buffer, pos: number): number {
   return pos;
 }
 
-function decodePng(png: Buffer, wantQtrle: boolean): { rows: Rows; qtrle?: QtrleFrame } {
+function decodePng(png: Buffer): { rows: Rows; qtrle?: QtrleFrame } {
   const { width, height } = pngSize(png);
   const stride = width * 4;
   const rowLen = stride + 1;
   const data = inflatePng(extractIdat(png), height * rowLen);
 
   ensureWidth(width);
-  let out = scratchOut;
+  const maxRowBytes = stride + Math.ceil(width / 127) + 2;
+  const maxBytes = 6 + height * maxRowBytes;
+  if (scratchOut.length < maxBytes) scratchOut = Buffer.allocUnsafe(maxBytes);
+  const out = scratchOut;
   let pos = 6;
-  if (wantQtrle) {
-    const maxRowBytes = stride + Math.ceil(width / 127) + 2;
-    const maxBytes = 6 + height * maxRowBytes;
-    if (out.length < maxBytes) out = scratchOut = Buffer.allocUnsafe(maxBytes);
-    out[4] = 0;
-    out[5] = 0;
-  }
+  out[4] = 0;
+  out[5] = 0;
 
   let top = height, bottom = 0;
   let blank = true;
@@ -282,17 +259,12 @@ function decodePng(png: Buffer, wantQtrle: boolean): { rows: Rows; qtrle?: Qtrle
 
   for (let y = 0; y < height; y++) {
     const off = y * rowLen;
-    if (blank && y + BLOCK_ROWS <= height) {
-      const f0 = data[off];
-      if ((f0 === 2 && data.compare(upZeroBlock, 0, blockLen, off, off + blockLen) === 0)
-        || (f0 === 0 && data.compare(noneZeroBlock, 0, blockLen, off, off + blockLen) === 0)) {
-        if (wantQtrle) {
-          zeroQtrleBlock.copy(out, pos);
-          pos += zeroQtrleBlock.length;
-        }
-        y += BLOCK_ROWS - 1;
-        continue;
-      }
+    if (blank && y + BLOCK_ROWS <= height && data[off] === 2
+      && data.compare(upZeroBlock, 0, blockLen, off, off + blockLen) === 0) {
+      zeroQtrleBlock.copy(out, pos);
+      pos += zeroQtrleBlock.length;
+      y += BLOCK_ROWS - 1;
+      continue;
     }
 
     const filter = data[off]!;
@@ -302,30 +274,24 @@ function decodePng(png: Buffer, wantQtrle: boolean): { rows: Rows; qtrle?: Qtrle
       if (filter === 0) {
         if (!blank) row32.fill(0);
         blank = true;
-        if (wantQtrle) {
-          zeroQtrleRow.copy(out, pos);
-          pos += zeroQtrleRow.length;
-        }
+        zeroQtrleRow.copy(out, pos);
+        pos += zeroQtrleRow.length;
         continue;
       }
       if (blank && filter <= 4) {
-        if (wantQtrle) {
-          zeroQtrleRow.copy(out, pos);
-          pos += zeroQtrleRow.length;
-        }
+        zeroQtrleRow.copy(out, pos);
+        pos += zeroQtrleRow.length;
         continue;
       }
       if (filter === 2) {
         // Identical to the non-blank row above: reuse both its pixels and its encoded RLE.
         if (top === height) top = y;
         bottom = y + 1;
-        if (wantQtrle) {
-          const len = prevQtrleEnd - prevQtrleStart;
-          out.copy(out, pos, prevQtrleStart, prevQtrleEnd);
-          prevQtrleStart = pos;
-          pos += len;
-          prevQtrleEnd = pos;
-        }
+        const len = prevQtrleEnd - prevQtrleStart;
+        out.copy(out, pos, prevQtrleStart, prevQtrleEnd);
+        prevQtrleStart = pos;
+        pos += len;
+        prevQtrleEnd = pos;
         continue;
       }
     }
@@ -362,23 +328,18 @@ function decodePng(png: Buffer, wantQtrle: boolean): { rows: Rows; qtrle?: Qtrle
 
     blank = any === 0;
     if (blank) {
-      if (wantQtrle) {
-        zeroQtrleRow.copy(out, pos);
-        pos += zeroQtrleRow.length;
-      }
+      zeroQtrleRow.copy(out, pos);
+      pos += zeroQtrleRow.length;
     } else {
       if (top === height) top = y;
       bottom = y + 1;
-      if (wantQtrle) {
-        prevQtrleStart = pos;
-        pos = encodeQtrleRow(width, out, pos);
-        prevQtrleEnd = pos;
-      }
+      prevQtrleStart = pos;
+      pos = encodeQtrleRow(width, out, pos);
+      prevQtrleEnd = pos;
     }
   }
 
   const rows: Rows = { top, bottom };
-  if (!wantQtrle) return { rows };
   if (bottom <= top) {
     const blankFrame = blankQtrle(width, height);
     return { rows, qtrle: { data: blankFrame, size: blankFrame.length, pooled: false } };
@@ -392,7 +353,7 @@ export async function usedRows(png: Buffer): Promise<Rows> {
     const { height } = pngSize(png);
     return { top: 0, bottom: height };
   }
-  const { rows, qtrle } = decodePng(png, true);
+  const { rows, qtrle } = decodePng(png);
   if (qtrle) preparedQtrle.set(png, qtrle);
   return rows;
 }
@@ -413,5 +374,5 @@ export function takeQtrle(png: Buffer, rows: Rows): QtrleFrame | undefined {
     const blank = blankQtrle(width, height);
     return { data: blank, size: blank.length, pooled: false };
   }
-  return decodePng(png, true).qtrle;
+  return decodePng(png).qtrle;
 }

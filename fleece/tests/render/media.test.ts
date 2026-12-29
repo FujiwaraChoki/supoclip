@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { after, before, test } from "node:test";
+import { crc32, deflateSync } from "node:zlib";
 import { PngMovie } from "../../src/capture/mov.ts";
-import { usedRows } from "../../src/capture/png.ts";
+import { blankPng, usedRows } from "../../src/capture/png.ts";
 import type { RenderOptions } from "../../src/media/index.ts";
 import { FleeceError } from "../../src/errors.ts";
 import { contactSheet, footageFrame, probe, renderVideo, runFfmpeg } from "../../src/media/index.ts";
@@ -184,6 +185,134 @@ test("a captured overlay covers its frames and rows exactly, and the footage aro
   const seen = (frame: number): string => { const rgb = rgbFrame(out, frame); return [99, 102, 599, 602, 698, 701].map((y) => colour(rgb, y)).join(" "); };
   const [none, lower, upper] = ["- - - - - -", "- - - low low -", "- high high high high -"];
   assert.deepEqual([0, 19, 20, 59, 60, 80, 81, 119].map(seen), [none, none, lower, lower, upper, upper, lower, lower]);
+});
+
+test("overlay QTRLE round-trips exact RGBA pixels through FFmpeg across all PNG filters, repeated frames, transparent rows and mixed tracks", async () => {
+  const [W, H, stripTop, stripH, fps] = [130, 80, 40, 36, 30];
+  const encodePng = (rgba: Buffer, width: number, height: number, filterForRow: (y: number) => number): Buffer => {
+    const stride = width * 4;
+    const raw = Buffer.alloc(height * (stride + 1));
+    const paeth = (a: number, b: number, c: number): number => {
+      const p = a + b - c;
+      const pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+      return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+    };
+    for (let y = 0; y < height; y++) {
+      const f = filterForRow(y);
+      const off = y * (stride + 1);
+      raw[off] = f;
+      for (let i = 0; i < stride; i++) {
+        const cur = rgba[y * stride + i]!;
+        const a = i >= 4 ? rgba[y * stride + i - 4]! : 0;
+        const b = y > 0 ? rgba[(y - 1) * stride + i]! : 0;
+        const c = y > 0 && i >= 4 ? rgba[(y - 1) * stride + i - 4]! : 0;
+        const pred = f === 0 ? 0 : f === 1 ? a : f === 2 ? b : f === 3 ? (a + b) >>> 1 : paeth(a, b, c);
+        raw[off + 1 + i] = (cur - pred) & 0xff;
+      }
+    }
+    const chunk = (type: string, data: Buffer): Buffer => {
+      const out = Buffer.concat([Buffer.alloc(4), Buffer.from(type, "latin1"), data, Buffer.alloc(4)]);
+      out.writeUInt32BE(data.length, 0);
+      out.writeUInt32BE(crc32(out.subarray(4, -4)), out.length - 4);
+      return out;
+    };
+    return Buffer.concat([blankPng(width, height).subarray(0, 33), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+  };
+
+  // Build full-height frames (each with >32 leading transparent rows, transparent margins, runs >127, literals, alpha and repeated rows).
+  const makeFull = (seed: number): Buffer => {
+    const rgba = Buffer.alloc(W * H * 4);
+    for (let x = 0; x < W; x++) {
+      // Row 36: transparent edges + 2-pixel runs + alternating literals + semi-transparent alpha
+      const o36 = (36 * W + x) * 4;
+      if (x >= 5 && x < W - 5) {
+        const v = x < 15 ? 40 + seed * 17 : ((x * 29 + seed * 53) & 0xff);
+        rgba[o36] = v; rgba[o36 + 1] = (v ^ 0x5a) & 0xff; rgba[o36 + 2] = (v * 3 + seed) & 0xff; rgba[o36 + 3] = x % 4 === 0 ? 128 : 255;
+      }
+      // Row 37: exact repeat of row 36 (tests Up-filter repeated-row RLE copy)
+      rgba.copy(rgba, 37 * W * 4, 36 * W * 4, 37 * W * 4);
+      // Row 38: full-width solid fill (>127 pixels to test run splitting)
+      const o38 = (38 * W + x) * 4;
+      rgba[o38] = (20 + seed * 31) & 0xff; rgba[o38 + 1] = 180; rgba[o38 + 2] = 90; rgba[o38 + 3] = 200;
+    }
+    return rgba;
+  };
+  const makeStrip = (seed: number): Buffer => {
+    const rgba = Buffer.alloc(W * stripH * 4);
+    for (let y = 8; y < 14; y++) {
+      for (let x = 10; x < W - 10; x++) {
+        const o = (y * W + x) * 4;
+        rgba[o] = (x * 7 + seed * 41) & 0xff;
+        rgba[o + 1] = (y * 19 + seed * 13) & 0xff;
+        rgba[o + 2] = 240;
+        rgba[o + 3] = y === 10 ? 64 : 255;
+      }
+    }
+    return rgba;
+  };
+
+  const movie = await PngMovie.create(at("roundtrip-mixed.mov"));
+  const fullBlankRgba = Buffer.alloc(W * H * 4);
+  const stripBlankRgba = Buffer.alloc(W * stripH * 4);
+  const blank = await movie.store(blankPng(W, H), { top: H, bottom: 0 });
+  const blankDupPng = encodePng(fullBlankRgba, W, H, () => 2);
+  const blankDup = await movie.store(blankDupPng, await usedRows(blankDupPng));
+  assert.equal(blankDup.offset, blank.offset, "duplicate blank frame shares storage");
+
+  const fullExpected: Buffer[] = [];
+  const fullStored: (typeof blank)[] = [];
+  for (let filter = 0; filter <= 4; filter++) {
+    const rgba = makeFull(filter + 1);
+    const encoded = encodePng(rgba, W, H, (y) => (y < 36 ? 2 : filter));
+    const rows = await usedRows(encoded);
+    assert.deepEqual(rows, { top: 36, bottom: 39 }, `full filter=${filter}`);
+    fullExpected.push(rgba);
+    fullStored.push(await movie.store(encoded, rows));
+  }
+
+  const stripExpected: Buffer[] = [];
+  const stripStored: (typeof blank)[] = [];
+  for (const [i, filter] of [2, 4].entries()) {
+    const rgba = makeStrip(i + 1);
+    const encoded = encodePng(rgba, W, stripH, () => filter);
+    const rows = await usedRows(encoded);
+    assert.deepEqual(rows, { top: 8, bottom: 14 }, `strip filter=${filter}`);
+    const stored = await movie.store(encoded, { top: rows.top + stripTop, bottom: rows.bottom + stripTop });
+    stored.narrow = true;
+    stripExpected.push(rgba);
+    stripStored.push(stored);
+  }
+
+  // Timeline with repeated blanks, all 5 full filters (each repeated), mixed narrow strips with blank gap, and trailing repeat.
+  const entries: { stored: typeof blank; full: Buffer; strip: Buffer }[] = [
+    ...Array.from({ length: 4 }, () => ({ stored: blank, full: fullBlankRgba, strip: stripBlankRgba })),
+    ...Array.from({ length: 3 }, () => ({ stored: blankDup, full: fullBlankRgba, strip: stripBlankRgba })),
+    ...fullStored.flatMap((s, i) => Array.from({ length: 3 }, () => ({ stored: s, full: fullExpected[i]!, strip: stripBlankRgba }))),
+    ...Array.from({ length: 4 }, () => ({ stored: stripStored[0]!, full: fullBlankRgba, strip: stripExpected[0]! })),
+    ...Array.from({ length: 3 }, () => ({ stored: blank, full: fullBlankRgba, strip: stripBlankRgba })),
+    ...Array.from({ length: 4 }, () => ({ stored: stripStored[1]!, full: fullBlankRgba, strip: stripExpected[1]! })),
+    ...Array.from({ length: 3 }, () => ({ stored: fullStored[4]!, full: fullExpected[4]!, strip: stripBlankRgba })),
+  ];
+  await movie.finish(entries.map((e) => e.stored), W, H, fps, { strip: { top: stripTop, height: stripH }, blank });
+
+  const { streams } = ffprobe(at("roundtrip-mixed.mov"), "stream=codec_name,pix_fmt,width,height");
+  assert.deepEqual(streams, [
+    { codec_name: "qtrle", pix_fmt: "argb", width: W, height: H },
+    { codec_name: "qtrle", pix_fmt: "argb", width: W, height: stripH },
+  ]);
+
+  const decodeTrack = (track: number): Buffer =>
+    ffmpeg("-i", at("roundtrip-mixed.mov"), "-map", `0:v:${track}`, "-vf", `fps=${fps}:start_time=0`, "-pix_fmt", "rgba", "-f", "rawvideo", "-");
+  const fullRaw = decodeTrack(0);
+  const stripRaw = decodeTrack(1);
+  assert.equal(fullRaw.length, entries.length * W * H * 4);
+  assert.equal(stripRaw.length, entries.length * W * stripH * 4);
+  entries.forEach((e, f) => {
+    const fBytes = W * H * 4;
+    const sBytes = W * stripH * 4;
+    assert.equal(fullRaw.compare(e.full, 0, fBytes, f * fBytes, (f + 1) * fBytes), 0, `track 0 frame ${f} exact RGBA`);
+    assert.equal(stripRaw.compare(e.strip, 0, sBytes, f * sBytes, (f + 1) * sBytes), 0, `track 1 frame ${f} exact RGBA`);
+  });
 });
 
 test("split shows the first focus above and the second below; fit puts the whole frame on a dark, blurred copy", async () => {

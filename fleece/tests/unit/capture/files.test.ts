@@ -36,7 +36,9 @@ test("the used rows of a picture are found without missing any", async () => {
   assert.deepEqual(await used([2, 0], [2, 200], [2, 0], [2, 56], [2, 0]), [1, 3], "as differences: 200 stays for a row, and 56 more make 256, which is 0");
   assert.deepEqual(await used([0, 0], [2, 1], [2, 0], [2, 0]), [1, 4], "a card that reaches the lower edge");
   assert.deepEqual(await used([1, 0], [2, 1], [2, 255], [4, 0]), [1, 2], "a filter that changes nothing");
-  assert.deepEqual(await used([0, 0], [0, 0], [4, 1], [2, 0]), [2, 4], "a filter that is not read counts to the end");
+  assert.deepEqual(await used([0, 0], [0, 0], [4, 1], [0, 0]), [2, 3], "Paeth rows are decoded accurately");
+  assert.deepEqual(await used([0, 0], [0, 0], [4, 1], [2, 0]), [2, 4], "Paeth followed by an Up copy keeps its pixels");
+  assert.deepEqual(await used([0, 0], [0, 0], [9, 1], [0, 0]), [2, 4], "an unknown filter counts to the end");
 });
 
 test("the movie's table finds every picture, whatever order they were stored in", async (t) => {

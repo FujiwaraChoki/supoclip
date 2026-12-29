@@ -34,40 +34,21 @@ export class PngMovie {
       const frame = takeQtrle(png, rows);
       if (frame) {
         this.#codec = "rle ";
+        let blankKey: string | undefined;
         if (rows.bottom <= rows.top) {
           const { width, height } = pngSize(png);
-          const key = `${width}x${height}`;
-          const existing = this.#blanks.get(key);
-          if (existing) {
-            releaseQtrle(frame);
-            return { offset: existing.offset, size: existing.size, ...rows };
-          }
-          const stored = { offset: this.#end, size: frame.size, ...rows };
-          this.#end += frame.size;
-          this.#blanks.set(key, { offset: stored.offset, size: stored.size });
-          try {
-            await writeAll(this.#file, frame.data, stored.offset, frame.size);
-          } finally {
-            releaseQtrle(frame);
-          }
-          return stored;
+          blankKey = `${width}x${height}`;
         }
-        const stored = { offset: this.#end, size: frame.size, ...rows };
-        this.#end += frame.size;
         try {
-          await writeAll(this.#file, frame.data, stored.offset, frame.size);
+          return await this.#write(frame.data, frame.size, rows, blankKey);
         } finally {
           releaseQtrle(frame);
         }
-        return stored;
       }
       if (this.#codec === "rle ") throw new Error("Cannot mix non-RGBA PNG pictures into an RLE movie.");
       this.#codec = "png ";
     }
-    const stored = { offset: this.#end, size: png.length, ...rows };
-    this.#end += png.length;
-    await writeAll(this.#file, png, stored.offset, png.length);
-    return stored;
+    return this.#write(png, png.length, rows);
   }
 
   /** `frames` lists the picture of every frame, in order. */
@@ -97,7 +78,7 @@ export class PngMovie {
       else tracks.pop();
       if (parts.some((b) => b.strip)) {
         const small = this.#codec === "rle "
-          ? await this.#storeRaw(blankQtrle(width, strip.height), { top: strip.height, bottom: 0 }, `${width}x${strip.height}`)
+          ? await (() => { const q = blankQtrle(width, strip.height); return this.#write(q, q.length, { top: strip.height, bottom: 0 }, `${width}x${strip.height}`); })()
           : await this.store(blankPng(width, strip.height), { top: strip.height, bottom: 0 });
         tracks.push({ frames: frames.map((f) => f.narrow ? f : small), height: strip.height });
       }
@@ -113,15 +94,15 @@ export class PngMovie {
     await rm(`${this.#path}.part`, { force: true });
   }
 
-  async #storeRaw(data: Buffer, rows: Rows, blankKey?: string): Promise<Stored> {
+  async #write(data: Buffer, size: number, rows: Rows, blankKey?: string): Promise<Stored> {
     if (blankKey) {
       const existing = this.#blanks.get(blankKey);
       if (existing) return { offset: existing.offset, size: existing.size, ...rows };
     }
-    const stored = { offset: this.#end, size: data.length, ...rows };
-    this.#end += data.length;
+    const stored = { offset: this.#end, size, ...rows };
+    this.#end += size;
     if (blankKey) this.#blanks.set(blankKey, { offset: stored.offset, size: stored.size });
-    await writeAll(this.#file, data, stored.offset, data.length);
+    await writeAll(this.#file, data, stored.offset, size);
     return stored;
   }
 }
