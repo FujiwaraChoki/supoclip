@@ -170,13 +170,22 @@ test("sound files are playable 48 kHz stereo", async () => {
   assert.deepEqual([s.sample_rate, s.channels], ["48000", 2]);
 });
 
-test("reusing pre-probed details produces the exact same WAV and loudness", async () => {
-  const video = makeVideo([makeClip(at("speech.mkv"), 0, 5, 0)], audio({ music: bed({ fadeIn: 0.2, fadeOut: 0.5 }) }));
+test("ducking resampled and looped music is repeatable with and without pre-probed details", async () => {
   const details = { [at("speech.mkv")]: await probeDetails(at("speech.mkv")), [at("music.wav")]: await probeDetails(at("music.wav")) };
-  const plain = await mixSoundtrack(video, at("plain.wav"), { cacheDir: at("sounds") });
-  const reused = await mixSoundtrack(video, at("reused.wav"), { cacheDir: at("sounds"), details });
-  assert.deepEqual(reused, plain);
-  assert.ok(readFileSync(at("reused.wav")).equals(readFileSync(at("plain.wav"))));
+  for (const [seconds, fadeOut] of [[3, 0], [5, 0.5]] as const) {
+    // The music is a four-second 44.1 kHz file. Both cases end partway through a 1024-sample block.
+    const video = makeVideo([makeClip(at("speech.mkv"), 0, seconds, 0)], audio({ music: bed({ fadeIn: 0.2, fadeOut }) }));
+    const plain = await mixSoundtrack(video, at("plain.wav"), { cacheDir: at("sounds") });
+    const reused = await mixSoundtrack(video, at("reused.wav"), { cacheDir: at("sounds"), details });
+    assert.deepEqual(reused, plain);
+    assert.ok(readFileSync(at("reused.wav")).equals(readFileSync(at("plain.wav"))));
+    assert.equal(read(at("reused.wav")).length, seconds * RATE);
+    // The voice or silence padding can hide a truncated music track in a duration check.
+    if (!fadeOut) {
+      const tone = read(at("reused.wav"), "bandpass=f=3100:w=100,bandpass=f=3100:w=100");
+      assert.ok(rms(tone, 2.85, 2.98) > -50, "music reaches the final pause");
+    }
+  }
 });
 
 test("loudness-only stem meter matches full peak meter integrated loudness on stereo audio", async () => {
