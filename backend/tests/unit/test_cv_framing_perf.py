@@ -208,10 +208,64 @@ def test_fleece_shares_one_large_decode_only_while_planning(tmp_path, monkeypatc
         assert frame_pack.lookup_cached_frame_at(path, 0.2) is None
         assert frame_pack.lookup_cached_frames_in_range(path, 0, 1, 2) is None
         assert get(path, sample_fps=2) is not a
-        assert len(slot) == 1 and get(path) is not a
+        assert slot.pack is not None and get(path) is not a
         assert len(calls) == 3
-    assert not slot and get(path) is not a
+    assert slot.pack is None and get(path) is not a
     assert len(calls) == 4
+
+
+def test_large_packs_share_a_worker_budget_and_release_it_before_encoding(tmp_path, monkeypatch):
+    path = tmp_path / "clip.mp4"
+    path.touch()
+    monkeypatch.setattr(env, "fleece_job", lambda: True)
+    monkeypatch.setattr(frame_pack, "MAX_SINGLE_PACK_BYTES", 100)
+    monkeypatch.setattr(frame_pack, "MAX_ANALYSIS_BYTES", 2 * 384)
+
+    def decode(*args, **kwargs):
+        frames = np.zeros((2, 8, 8, 3), dtype=np.uint8)
+        return frame_pack.ClipFramePack(80, 80, 8, 8, kwargs["sample_fps"], frames)
+
+    monkeypatch.setattr(frame_pack, "_decode_pack", decode)
+    get = frame_pack.get_clip_frame_pack
+    share = frame_pack.share_analysis_frames
+    with share() as first:
+        a = get(path)
+        assert a is first.pack
+        with share() as second:
+            assert get(path) is not a
+            b = get(path, sample_fps=2)
+            assert b is second.pack
+            with share() as third:
+                # All slots are full. Readers still receive frames without retaining them.
+                assert get(path) is not get(path)
+                assert third.pack is None
+                first.clear()
+                first.retain(("late",), a)
+                assert first.pack is None
+                assert get(path) is get(path) is third.pack
+            assert get(path, sample_fps=2) is b
+    assert frame_pack._ANALYSIS_BYTES == 0
+
+
+def test_parallel_analysis_releases_reservations_even_on_failure(monkeypatch):
+    monkeypatch.setattr(env, "fleece_job", lambda: True)
+    monkeypatch.setattr(frame_pack, "MAX_ANALYSIS_BYTES", 768)
+    ready = threading.Barrier(4, timeout=10)
+
+    def analyze(i):
+        frames = np.zeros((2, 8, 8, 3), dtype=np.uint8)
+        pack = frame_pack.ClipFramePack(80, 80, 8, 8, 3.0, frames)
+        with pytest.raises(RuntimeError, match="cancelled"):
+            with frame_pack.share_analysis_frames() as slot:
+                slot.retain((i,), pack)
+                ready.wait()
+                retained = slot.pack is pack
+                raise RuntimeError("cancelled")
+        return retained
+
+    with ContextPool(max_workers=4) as pool:
+        assert sum(pool.map(analyze, range(4))) == 2
+    assert frame_pack._ANALYSIS_BYTES == 0
 
 
 @pytest.mark.parametrize("enabled,budget", [(False, 500), (True, 300)])
@@ -225,7 +279,7 @@ def test_other_jobs_and_oversized_packs_are_not_retained(tmp_path, monkeypatch, 
     monkeypatch.setattr(frame_pack, "_decode_pack", lambda *a, **k: frame_pack.ClipFramePack(80, 80, 8, 8, 3.0, frames))
     with frame_pack.share_analysis_frames() as slot:
         assert frame_pack.get_clip_frame_pack(path) is not frame_pack.get_clip_frame_pack(path)
-        assert not slot
+        assert slot.pack is None
 
 
 def test_clip_frame_pack_evicts_over_budget():

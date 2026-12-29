@@ -31,6 +31,7 @@ DEFAULT_PACK_WIDTH = 480
 MAX_CACHE_ENTRIES = 8
 MAX_CACHE_BYTES = 256 * 1024 * 1024   # 256 MiB total across cached clips
 MAX_SINGLE_PACK_BYTES = 128 * 1024 * 1024  # skip caching very long clips (>~5 min @ 3fps 480x270)
+MAX_ANALYSIS_BYTES = 512 * 1024 * 1024  # room for two long portrait clips across the worker
 
 
 def resolve_analysis_decode_threads() -> int:
@@ -218,11 +219,42 @@ _LOCK = threading.Lock()
 _CACHE: "OrderedDict[tuple, ClipFramePack]" = OrderedDict()
 _CACHE_BYTES = 0
 _INFLIGHT: Dict[tuple, threading.Event] = {}
-_CLIP_PACK: ContextVar[Optional[dict[tuple, ClipFramePack]]] = ContextVar("clip_frames", default=None)
+_ANALYSIS_BYTES = 0
+
+
+@dataclass
+class _AnalysisFrames:
+    """One large pack for a clip's readers, charged to the worker until encoding."""
+
+    key: Optional[tuple] = None
+    pack: Optional[ClipFramePack] = None
+    closed: bool = False
+
+    def retain(self, key: tuple, pack: ClipFramePack) -> None:
+        global _ANALYSIS_BYTES
+        with _LOCK:
+            if self.closed:  # A parallel reader finished decoding after the clip was released.
+                return
+            previous = self.pack.nbytes if self.pack is not None else 0
+            total = _ANALYSIS_BYTES - previous + pack.nbytes
+            if total <= MAX_ANALYSIS_BYTES:
+                self.key, self.pack = key, pack
+                _ANALYSIS_BYTES = total
+
+    def clear(self) -> None:
+        global _ANALYSIS_BYTES
+        with _LOCK:
+            self.closed = True
+            if self.pack is not None:
+                _ANALYSIS_BYTES -= self.pack.nbytes
+                self.key, self.pack = None, None
+
+
+_CLIP_PACK: ContextVar[Optional[_AnalysisFrames]] = ContextVar("clip_frames", default=None)
 
 
 @contextmanager
-def share_analysis_frames() -> Iterator[dict[tuple, ClipFramePack]]:
+def share_analysis_frames() -> Iterator[_AnalysisFrames]:
     """Keep one large decode just for the stages planning this clip.
 
     A minute of portrait frames is over the shared cache's per-entry limit.
@@ -231,7 +263,7 @@ def share_analysis_frames() -> Iterator[dict[tuple, ClipFramePack]]:
     """
     from ..edit_fx.env import fleece_job
 
-    slot: dict[tuple, ClipFramePack] = {}
+    slot = _AnalysisFrames()
     token = _CLIP_PACK.set(slot if fleece_job() else None)
     try:
         yield slot
@@ -491,8 +523,8 @@ def get_clip_frame_pack(
                 return cached
             if not create:
                 return None
-            if slot is not None and key in slot:
-                return slot[key]
+            if slot is not None and slot.key == key:
+                return slot.pack
             inflight = _INFLIGHT.get(key)
             if inflight is None:
                 my_ev = threading.Event()
@@ -512,9 +544,7 @@ def get_clip_frame_pack(
         )
         if pack is not None:
             if slot is not None and MAX_SINGLE_PACK_BYTES < pack.nbytes <= MAX_CACHE_BYTES:
-                with _LOCK:
-                    slot.clear()
-                    slot[key] = pack
+                slot.retain(key, pack)
             else:
                 _cache_store(key, pack)
         return pack
