@@ -8,8 +8,9 @@ pub fn grey(t: &mut Tokens) {
     let of = |light: u32, dark: u32| rgb(if t.dark { dark } else { light });
     let (ink, on) = (of(0x1C1917, 0xE7E5E4), of(0xFAFAF9, 0x1C1917));
     t.back = of(0xFFFFFF, 0x0C0A09);
-    t.surface = of(0xFFFFFF, 0x1C1917);
-    t.raised = of(0xFFFFFF, 0x1C1917);
+    t.surface = of(0xFFFFFF, 0x181513);
+    // What lies above the page is a step lighter in the dark, where shadows can't be seen.
+    t.raised = of(0xFFFFFF, 0x24211E);
     t.well = of(0xF0EFED, 0x292524);
     t.control = of(0xF0EFED, 0x292524);
     t.field = of(0xFFFFFF, 0x1C1917);
@@ -22,7 +23,7 @@ pub fn grey(t: &mut Tokens) {
     t.selection = ink.a(if t.dark { 0.30 } else { 0.16 });
     t.accent = Tone { fill: ink, on, ink: t.ink, soft: t.well };
     (t.good, t.caution, t.bad) = (t.accent, t.accent, t.accent);
-    t.ring.color = of(0xA8A29E, 0x78716C).a(0.5);
+    t.ring.color = of(0x78716C, 0xA8A29E).a(0.75);
     t.size.segment_gap = 2.0;
     // The side runs along the whole window, from the very top.
     (t.size.float, t.size.side) = (0.0, 236.0);
@@ -48,7 +49,7 @@ pub fn grey(t: &mut Tokens) {
             Part::Card => f.line(t.line),
             // A thin grey glow where one writes.
             Part::Field if (s.focus || s.open) && !s.disabled => Face { shadow: Some(hayai::Shadow { color: t.ring.color.a(0.28), x: 0.0, y: 0.0, blur: 0.0, spread: 2.5 }), ..f.line(t.ring.color.a(1.0)) },
-            Part::Side => Face::new(rgb(if t.dark { 0x1C1917 } else { 0xF5F5F4 }), t.ink, 0.0),
+            Part::Side => Face::new(rgb(if t.dark { 0x141210 } else { 0xF7F7F6 }), t.ink, 0.0),
             // See-through, as they also lie on the sidebar, which has a grey of its own.
             Part::Badge(_) | Part::Groove => Face { fill: if t.dark { white.a(0.13) } else { black.a(0.07) }.into(), ..f },
             _ => f,

@@ -63,7 +63,7 @@ mod tests {
     #[test]
     #[ignore]
     fn tokens_are_kept_and_forgotten() {
-        let (server, t) = ("http://test.invalid", Tokens { access: "sda_a".into(), refresh: "sdr_a".into(), until: 1 });
+        let (server, t) = ("http://test.invalid", Tokens { access: "sda_a".into(), refresh: "sdr_a".into(), until: 1, media_id: "test".into() });
         assert!(tokens::save(server, &t));
         assert_eq!(tokens::load(server), Some(t));
         tokens::forget(server);

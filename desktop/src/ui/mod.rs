@@ -1,11 +1,18 @@
 //! The window: places at the side, one of them next to it. Before that, the way in.
 
+pub mod icons;
 mod library;
 mod new;
 mod paint;
+mod plan;
 mod project;
+mod publishing;
 mod settings;
 mod signin;
+mod tools;
+mod tour;
+
+pub use tour::mark_seen;
 
 use crate::{
     api::{Project, Status},
@@ -14,17 +21,8 @@ use crate::{
 };
 use hayai::{kit::*, *};
 use std::path::PathBuf;
+use tour::Topic;
 
-macro_rules! line {
-    ($d:literal) => { concat!(r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d=""#, $d, r#""/></svg>"#) };
-}
-pub const PLAY: &str = r#"<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.6v12.8a1 1 0 0 0 1.500.900l10.300-6.400a1 1 0 0 0 0-1.700L9.500 4.700A1 1 0 0 0 8 5.600z"/></svg>"#;
-const LIBRARY: &str = line!("M4.500 4.500h6v6h-6zM13.500 4.500h6v6h-6zM4.500 13.500h6v6h-6zM13.500 13.500h6v6h-6z");
-const FILM: &str = line!("M5.500 4h13A1.500 1.500 0 0 1 20 5.500v13a1.500 1.500 0 0 1-1.500 1.500h-13A1.500 1.500 0 0 1 4 18.500v-13A1.500 1.500 0 0 1 5.500 4zM8.500 4v16M15.500 4v16M4 9h4.500M4 15h4.500M15.500 9H20M15.500 15H20");
-const DIALS: &str = line!("M4 8h8M17 8h3M4 16h3M12 16h8M14.500 5.500v5M9.500 13.500v5");
-const SAVE: &str = line!("M12 4.500v11M7.500 11.200l4.500 4.500 4.500-4.500M4.500 19.500h15");
-const COMPUTER: &str = line!("M5.500 5h13A1.500 1.500 0 0 1 20 6.500v8a1.500 1.500 0 0 1-1.500 1.500h-13A1.500 1.500 0 0 1 4 14.500v-8A1.500 1.500 0 0 1 5.500 5zM9 19.500h6M12 16v3.500");
-const SERVER: &str = line!("M5.500 4.500h13a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1zM5.500 13.500h13a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1zM8 7.500h.01M8 16.500h.01");
 /// SupoClip's scissors.
 const LOGO: &[u8] = include_bytes!("../../assets/logo.png");
 const DOWNLOADS: &str = "https://www.supoclip.com/downloads";
@@ -80,38 +78,62 @@ pub fn app(s: Store, prefs: Prefs, memory: Memory) -> El {
         Session::Out | Session::SigningIn => Screen::Door,
         Session::In(_) => Screen::Rooms,
     }));
+    let tour = tour::Tour::new(s, &memory);
     col().grow().swap(screen, move |now| match now {
         Screen::Blank => app_window("SupoClip", None, [], col().grow()).grow(),
         Screen::Door => signin::door(s).grow(),
-        Screen::Rooms => rooms(s, prefs, memory.clone()).grow(),
+        Screen::Rooms => rooms(s, prefs, tour, memory.clone()).grow(),
     })
 }
 
-fn rooms(s: Store, prefs: Prefs, memory: Memory) -> El {
+fn rooms(s: Store, prefs: Prefs, tour: tour::Tour, memory: Memory) -> El {
     let place = s.place;
-    let choices = new::Choices::new(&memory);
+    // Lives as long as these rooms: signing out ends it.
+    let library = signal(library::View::default());
+    let choices = new::Choices::new(&memory, s);
     let content = col().grow().swap(place, move |p| match p {
         Place::New => new::page(s, choices),
-        Place::Library => library::page(s),
-        Place::Settings => settings::page(s, prefs),
+        Place::Library => library::page(s, library),
+        Place::Calendar => publishing::calendar(s),
+        Place::Analytics => publishing::analytics(s),
+        Place::Tools => tools::page(s),
+        Place::Plan => plan::page(s),
+        Place::Settings => settings::page(s, prefs, tour),
         Place::Project(id) => project::page(s, id),
     }.grow());
-    let root = app_window("SupoClip", side(s), [], content);
+    let root = app_window("SupoClip", tour.side(side(s, tour)), [], content);
     // A video can be let go anywhere.
     let over = root.on_drop(move |d| if !d.files.is_empty() { s.take(d.files) } else if let Some(t) = d.text.filter(|t| words::is_link(t)) { paste(s, t) });
     let hint = move || col().fill().center().gap(10.0).click_through().themed(|e, t| _ = e.bg(t.back.a(0.92))).children([icon(icons::UPLOAD).size(40.0, 40.0).themed(|e, t| _ = e.color(t.accent.ink)), heading("Drop the video to make clips")]);
-    menus(s);
+    menus(s, tour);
+    tour.greet();
     root.child_if(over, hint)
         .command("New project", "ctrl+n", move || place.set(Place::New))
         .command("Library", "ctrl+l", move || place.set(Place::Library))
+        .command("Calendar", "", move || place.set(Place::Calendar))
+        .command("Analytics", "", move || place.set(Place::Analytics))
+        .command("All tools", "", move || place.set(Place::Tools))
         .command("Settings", "ctrl+,", move || place.set(Place::Settings))
         .command("Choose a video", "ctrl+o", move || choose(s))
-        .command("Refresh", "ctrl+r", move || { s.load(); s.open_project() })
-        .shortcut("ctrl+k", open_palette)
+        .command("Refresh", "ctrl+r", move || s.refresh())
+        .command(tour::SHOW, "", move || tour.start(Topic::Clips))
+        .command("Open SupoClip on the web", "", move || s.web("/"))
+        .shortcut("ctrl+k", move || find(s))
+}
+/// Every command, and the projects by their names.
+fn find(s: Store) {
+    open_palette_with(move |want| {
+        let want = want.trim().to_lowercase();
+        if want.is_empty() {
+            return vec![];
+        }
+        s.projects.with(|p| p.iter().map(|p| (name_of(&p.workflow_title, &p.source_title), p.id.clone())).filter(|(name, _)| name.to_lowercase().contains(&want)).take(8)
+            .map(|(name, id)| Command::new(name, "Project", move || s.place.set(Place::Project(id.clone())))).collect())
+    });
 }
 
 /// On a Mac the commands are in the menu bar as well.
-fn menus(s: Store) {
+fn menus(s: Store, tour: tour::Tour) {
     let place = s.place;
     menu_bar([
         AppMenu::new("SupoClip", [item("Settings…", move || place.set(Place::Settings)).keys("ctrl+,")]),
@@ -119,8 +141,10 @@ fn menus(s: Store) {
             item("New project", move || place.set(Place::New)).keys("ctrl+n"), item("Choose a video…", move || choose(s)).keys("ctrl+o"),
         ]),
         AppMenu::new("View", [
-            item("Library", move || place.set(Place::Library)).keys("ctrl+l"), item("Refresh", move || { s.load(); s.open_project() }).keys("ctrl+r"),
+            item("Library", move || place.set(Place::Library)).keys("ctrl+l"), item("Calendar", move || place.set(Place::Calendar)), item("Analytics", move || place.set(Place::Analytics)),
+            item("All tools", move || place.set(Place::Tools)), separator(), item("Refresh", move || s.refresh()).keys("ctrl+r"),
         ]),
+        AppMenu::new("Help", [item(tour::SHOW, move || tour.start(Topic::Clips)), item("Report a problem", open_url(PROBLEMS))]),
     ]);
 }
 
@@ -135,7 +159,7 @@ fn ask_delete(s: Store, id: String) {
     alert("Delete this project?", "Its clips are deleted from your account as well. Clips you saved to this computer stay.").cancel().danger("Delete", move || s.delete(id.clone())).open();
 }
 
-fn side(s: Store) -> El {
+fn side(s: Store, tour: tour::Tour) -> El {
     let recent = memo(move || s.projects.with(|p| p.iter().take(12).cloned().collect::<Vec<_>>()));
     let recent = move || recent.get().into_iter().map(|p| {
         let id = p.id.clone();
@@ -148,11 +172,18 @@ fn side(s: Store) -> El {
     let name = body("SupoClip").themed(|e, t| _ = e.font(t.text.body.size + 2.0, 650.0));
     // Under the row of the window's own buttons on a Mac, which stays empty.
     let above = if cfg!(target_os = "macos") { 4.0 } else { 14.0 };
-    let brand = row().align(Align::Center).gap(9.0).pad_each(18.0, above, 14.0, 10.0).children([logo(26.0), name.grow(), alpha()]);
+    let brand = row().align(Align::Center).gap(9.0).pad_each(18.0, above, 10.0, 10.0).children([logo(26.0), name, alpha(), col().grow(), icon_button(icons::SEARCH, "Find anything", move || find(s)).small()]);
+    let to = move |place: Place, name: &str, svg: &str| entry(place.clone(), name).icon(svg).with(tour.line(place));
+    // Whoever hosts SupoClip themselves has no plan.
+    let paid = memo(move || s.billing.with(|b| b.as_ref().is_some_and(|b| b.monetization_enabled)));
+    let plan = move || s.billing.with(|b| b.as_ref().map_or(String::new(), |b| words::plan(&b.plan).into()));
+    let more = move || [Some(to(Place::Tools, "All tools", icons::LAYERS)), paid.get().then(|| to(Place::Plan, "Plan", icons::USAGE).badge(plan)), Some(to(Place::Settings, "Settings", icons::SETTINGS))].into_iter().flatten().collect();
     col().children([
         brand,
         sidebar(s.place, [
-            section("", [entry(Place::New, "New project").icon(icons::PLUS), entry(Place::Library, "Library").icon(LIBRARY), entry(Place::Settings, "Settings").icon(DIALS)]),
+            section("", [to(Place::New, "New project", icons::CREATE), to(Place::Library, "Library", icons::LIBRARY)]),
+            section("Publish", [to(Place::Calendar, "Calendar", icons::CALENDAR), to(Place::Analytics, "Analytics", icons::ANALYTICS)]),
+            live_section("More", more),
             live_section("Recent", recent),
         ]).label("Places").grow(),
         note("No connection. Trying again.").pad(16.0, 8.0).live(Say::Polite).visible(s.offline),
@@ -163,8 +194,8 @@ fn side(s: Store) -> El {
 }
 fn sign(s: Status) -> &'static str {
     match s {
-        Status::Error => icons::WARN,
-        _ => FILM,
+        Status::Error => icons::WARNING,
+        _ => icons::LIBRARY,
     }
 }
 fn project_menu(s: Store, id: String) -> Vec<AppMenuItem> {
@@ -191,13 +222,37 @@ fn newer(s: Store) -> El {
         button("Download", open_url(DOWNLOADS)).small().visible(move || matches!(s.update.get(), Update::ByHand(_))),
     ]).visible(move || matches!(s.update.get(), Update::Ready(_) | Update::Installing(_) | Update::ByHand(_)) && s.sending.get() == Sending::No)
 }
-/// How much of the month is used.
+/// How much of the month is used, and the way to more for those who may need it.
 fn minutes(s: Store) -> El {
     let some = memo(move || s.billing.with(|b| b.as_ref().filter(|b| b.monetization_enabled).and_then(|b| b.minute_limit.filter(|l| *l > 0.0).map(|l| (b.usage_minutes, l)))));
-    col().pad_each(16.0, 10.0, 16.0, 14.0).gap(6.0).children([
-        note(move || some.get().map_or(String::new(), |(used, all)| format!("{used:.0} of {all:.0} minutes used"))).tabular(),
-        progress(move || Some(some.get().map_or(0.0, |(u, a)| (u / a) as f32).clamp(0.0, 1.0))).label("Minutes used this month"),
-    ]).visible(move || some.get().is_some())
+    let short = memo(move || s.billing.with(|b| b.as_ref().is_some_and(wants_more)));
+    col().pad_each(16.0, 10.0, 16.0, 14.0).gap(8.0).children([
+        col().gap(6.0).children([
+            note(move || some.get().map_or(String::new(), |(used, all)| format!("{used:.0} of {all:.0} minutes used"))).tabular(),
+            progress(move || Some(some.get().map_or(0.0, |(u, a)| (u / a) as f32).clamp(0.0, 1.0))).label("Minutes used this month"),
+        ]).visible(move || some.get().is_some()),
+        button("Upgrade", move || s.place.set(Place::Plan)).w(Len::Part(1.0)).visible(short),
+    ]).visible(move || some.get().is_some() || short.get())
+}
+/// Whether a larger plan would help. The largest ones have nothing above them.
+fn wants_more(b: &crate::api::Billing) -> bool {
+    b.monetization_enabled && (b.plan == "free" || b.plan == "pro" && b.upgrade_required)
+}
+
+/// A field to search with: Escape and a small button empty it. As `search_field` of the kit, which has drawings of its own.
+fn search_box(find: Signal<String>) -> El {
+    let some = move || find.with(|f| !f.is_empty());
+    // The keyboard stays in the field, which is not to take the press for one on its text.
+    let clear = icon_button(icons::CLOSE, theme().names.clear, move || find.set(String::new())).skip_tab().keep_focus()
+        .on_event(|e| matches!(e, Event::Down(_) | Event::Up(_)))
+        .themed(|e, t| { let side = t.size.control[1] - 10.0; e.size(side, side).radius((t.radius.control - 5.0).max(0.0)); });
+    text_field(find).icon(icons::SEARCH).trailing(clear.visible(some)).on_key(move |k| {
+        let empties = k.key == Key::Escape && some();
+        if empties && k.down {
+            find.set(String::new());
+        }
+        empties
+    })
 }
 
 /// The picture of a clip, fetched when it is needed.

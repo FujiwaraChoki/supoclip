@@ -6,6 +6,8 @@ Short cards on the real page. Three kinds:
 - **Onboarding** (`audience: "new"`) welcomes new accounts. The `welcome` tour opens on a rendered announcement (`frontend/public/tours/welcome.*`), shows how to make a first clip on the create screen, then goes to each page in turn (Library, Social and Analytics when they're on, Agents & API, Settings) and ends back on the create screen at the link field. Its `releasedAt` is the day it shipped, and only accounts created on or after it see it. It comes first in `FEATURE_TOURS` and its intro badge says "Welcome" instead of "New".
 - **Gifts** (`audience: "granted"`) introduce something an admin gives to chosen accounts, like Fleece. `requiresFlag` says who has it. The account's age doesn't matter, and the tour opens on the first visit after that, on any page of the app except `/admin`, without waiting for the day between two tours. While somebody is writing in a field it waits for the next page. Its opening step points at `app` (the whole shell), and every later step has a `path`. `showcase` replaces the opening card with a dialog of its own: `components/tours/fleece-showcase.tsx` plays the same video made both ways, from the clips in `lib/fleece-showcase.ts`.
 
+The redesign film opens once for signed-in accounts created before the web redesign went live. The server uses the existing per-account tour record to decide which tab can show it. Only the poster loads before **Watch Video**. **Done** closes the dialog even if the viewer skips the film.
+
 ## Adding a tour
 
 1. Add an entry to `FEATURE_TOURS` in `frontend/src/lib/feature-tours.ts`. Order matters: the first due tour wins.
@@ -13,7 +15,7 @@ Short cards on the real page. Three kinds:
 3. Add the title and body to `frontend/messages/<locale>/tours.json` in every language.
 4. The app shell mounts `<FeatureTourHost>` on every signed-in page. A tour only starts on the create screen or the Chat tab; a step with `path` is on that page, and the host goes there first (see "Across pages").
 5. For a big feature, give the opening announcement `media`: a seamless loop rendered in code with Blender (scripts and spare renders in `assets/blender/announcement/`, see its README), encoded to WebM, MP4 and a WebP poster at 1600×800 in `frontend/public/tours/`. To compare candidates, set `media.variants` to a `variants.json` beside them: previews then show a picker. Remove it once one is chosen.
-6. Check it with `?tour=<id>`, which replays it for anyone.
+6. Check it with `?tour=<id>`, which replays it for anyone. The redesign film always respects the signup cutoff and once-per-account limit, even on preview links.
 
 ## Rules
 

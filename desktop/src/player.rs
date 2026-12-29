@@ -43,5 +43,5 @@ pub fn player(path: &Path) -> El {
 pub fn player(path: &Path) -> El {
     use hayai::kit::*;
     let path = path.to_path_buf();
-    hayai::col().center().child(button("Play", move || crate::desktop::open(&path)).icon(crate::ui::PLAY).primary().large())
+    hayai::col().center().child(button("Play", move || crate::desktop::open(&path)).icon(crate::ui::icons::PLAY).primary().large())
 }

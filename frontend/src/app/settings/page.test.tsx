@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { vi } from "vitest";
 
+import { postAuthPath } from "@/lib/auth-redirect";
 import SettingsPage from "./page";
 
 vi.mock("next/navigation", () => ({
@@ -8,9 +9,11 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
 }));
 
+const signedIn = vi.hoisted(() => ({ value: true }));
+
 vi.mock("@/lib/auth-client", () => ({
   useSession: () => ({
-    data: { user: { id: "user-1", name: "Ada", email: "ada@example.com" } },
+    data: signedIn.value ? { user: { id: "user-1", name: "Ada", email: "ada@example.com" } } : null,
     isPending: false,
   }),
 }));
@@ -23,6 +26,9 @@ vi.mock("@/hooks/use-social-access", () => ({
 
 vi.mock("@/lib/datafast", () => ({ track: vi.fn() }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+const startUpgradeMock = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("@/lib/start-upgrade", () => ({ startUpgrade: startUpgradeMock }));
 
 const preferences = {
   fontFamily: "TikTokSans-Regular",
@@ -59,6 +65,84 @@ function mockFetches(summary: Record<string, unknown>) {
     return Response.json({});
   }));
 }
+
+describe("a plan picked in the desktop app", () => {
+  const scrollIntoView = vi.fn();
+  beforeEach(() => {
+    startUpgradeMock.mockClear();
+    scrollIntoView.mockClear();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    window.history.replaceState(null, "", "/settings?desktopPlan=scale&interval=year#plan");
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  });
+  afterEach(() => {
+    signedIn.value = true;
+    window.history.replaceState(null, "", "/settings");
+    vi.unstubAllGlobals();
+  });
+
+  it("is preselected for a free account, and checkout waits for a click", async () => {
+    mockFetches(billing({}));
+    render(<SettingsPage />);
+
+    const creator = await screen.findByRole("button", { name: /Choose Creator/ });
+    await waitFor(() => expect(creator).toHaveFocus());
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("radio", { name: /Yearly/ })).toBeChecked();
+    expect(creator).toHaveTextContent("$249.90");
+    expect(startUpgradeMock).not.toHaveBeenCalled();
+    fireEvent.click(creator);
+    await waitFor(() => expect(startUpgradeMock).toHaveBeenCalledWith("scale", "settings", "year"));
+  });
+
+  it("upgrades a monthly Pro subscriber at the picked interval", async () => {
+    mockFetches(billing({ plan: "pro", subscription_status: "active", subscription_provider: "stripe", billing_interval: "month",
+      minute_limit: 600, can_create_task: true, upgrade_required: false }));
+    render(<SettingsPage />);
+
+    expect(await screen.findByText("$249.90/yr", { exact: false })).toBeInTheDocument();
+    const upgrade = screen.getByRole("button", { name: "Upgrade" });
+    await waitFor(() => expect(upgrade).toHaveFocus());
+    expect(startUpgradeMock).not.toHaveBeenCalled();
+    fireEvent.click(upgrade);
+    await waitFor(() => expect(startUpgradeMock).toHaveBeenCalledWith("scale", "settings", "year"));
+  });
+
+  it("comes back after signing in, without anything else from the link", async () => {
+    signedIn.value = false;
+    window.history.replaceState(null, "", "/settings?desktopPlan=scale&interval=year&next=https://evil.example&billing=success#other");
+    mockFetches(billing({}));
+    render(<SettingsPage />);
+
+    const link = screen.getByRole("link", { name: "Sign In" });
+    await waitFor(() => expect(link).toHaveAttribute("href", expect.stringContaining("?next=")));
+    const href = new URL(link.getAttribute("href")!, window.location.origin);
+    expect(href.pathname).toBe("/sign-in");
+    expect([...href.searchParams.keys()]).toEqual(["next"]);
+    // What the sign-in page itself makes of it.
+    expect(postAuthPath(href.search)).toBe("/settings?desktopPlan=scale&interval=year#plan");
+  });
+
+  it.each(["", "?desktopPlan=gold&interval=year", "?desktopPlan=scale&interval=week", "?next=https://evil.example"])(
+    "signs in as usual without a valid choice (%s)", (query) => {
+      signedIn.value = false;
+      window.history.replaceState(null, "", `/settings${query}`);
+      mockFetches(billing({}));
+      render(<SettingsPage />);
+
+      expect(screen.getByRole("link", { name: "Sign In" })).toHaveAttribute("href", "/sign-in");
+    },
+  );
+
+  it("is ignored when the link names no plan we sell", async () => {
+    window.history.replaceState(null, "", "/settings?desktopPlan=gold&interval=year#plan");
+    mockFetches(billing({}));
+    render(<SettingsPage />);
+
+    expect(await screen.findByRole("button", { name: /Choose Creator/ })).toHaveTextContent("$24.99");
+    expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+});
 
 describe("settings plan section", () => {
   it.each([
