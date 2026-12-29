@@ -1601,6 +1601,8 @@ def build_analysis_range_args(
     keep_ranges: List[Tuple[float, float]],
     vf_filter: str,
     output_offsets: Optional[List[float]] = None,
+    *,
+    decoder_threads: int = 2,
 ) -> Tuple[List[str], List[str]]:
     """Build lightweight ffmpeg input + filter args to analyze multi-range clips without Pass 1.
 
@@ -1633,7 +1635,7 @@ def build_analysis_range_args(
     else:
         parts.append(f"{concat_in}concat=n={n}:v=1:a=0[aout]")
     return (
-        ["-threads", "2", *seek_args, "-i", str(video_path)],
+        ["-threads", str(max(1, int(decoder_threads))), *seek_args, "-i", str(video_path)],
         ["-filter_complex", ";".join(parts), "-map", "[aout]"],
     )
 

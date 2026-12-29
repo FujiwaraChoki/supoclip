@@ -814,7 +814,7 @@ def _tour_scan(footage: Path, work: Path, cancelled: Callable[[], bool]) -> tupl
         if cancelled():
             raise FleeceError("cancelled", "scan") from None
         if isinstance(exc, FleeceError) and "timeout" in str(exc):
-            # Do not repeat an expensive optional read when the worker is already overloaded.
+            # Skip the optional tour. The planner may still need to detect cuts on its own.
             logger.warning("fleece_scan_timeout")
             return [], []
         logger.warning("fleece_separate_scans reason=%s", str(exc)[:200] if isinstance(exc, FleeceError) else type(exc).__name__)

@@ -10,7 +10,7 @@ from .clip_source_map import (
     save_clip_vertical_layout,
 )
 from .context_pool import ContextPool
-from .media import clip_checks, framing_report
+from .media import clip_checks, frame_pack, framing_report
 from .media.common import (
     Any,
     Dict,
@@ -240,7 +240,8 @@ def create_optimized_clip(
             logger.info(f"Successfully created clip (stream copy): {output_path}")
             return True
 
-        with tempfile.TemporaryDirectory(prefix="supoclip_render_") as temp_dir:
+        with (tempfile.TemporaryDirectory(prefix="supoclip_render_") as temp_dir,
+              frame_pack.share_analysis_frames() as clip_frames):
             temp_root = Path(temp_dir)
             source_clip_path = temp_root / "source.mp4"
             final_clip_path = temp_root / "final.mp4"
@@ -606,6 +607,7 @@ def create_optimized_clip(
                     active_input_path = source_clip_path
                     direct_single_range = False
                     direct_multi_range = False
+            clip_frames.clear()  # The large analysis decode can go before encoding starts.
             if plan_report.get("painted_caption_y") is not None:
                 caption_y = plan_report["painted_caption_y"]
                 if layout_report is not None:
@@ -1713,7 +1715,7 @@ def _render_fx_ladder(
             fx_request=fx_request,
             fx_report=options,
             **({"max_short_side": max_short_side} if max_short_side else {}),
-            # Fleece lays pictures and films over its base, so there the logo comes last (``_burn_logo``).
+            # Fleece draws the logo above its pictures and graphics during the final encode.
             **({"logo": logo} if logo is not None and layer_base is None else {}),
         )[0]
         return ok, options.get("result")
