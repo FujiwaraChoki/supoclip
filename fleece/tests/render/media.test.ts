@@ -189,6 +189,41 @@ test("a crop at the very edge of the source never shows black", async () => {
   }
 });
 
+test("single-resize and two-resize camera frames stay smooth and steady across zoom cuts", async () => {
+  const path = at("rhythm-dot.mp4");
+  const { width, height } = small;
+  ffmpeg("-f", "lavfi", "-i", `color=gray:s=${width}x${height}:r=30:d=2,geq=lum='110+100*exp(-((X-270)^2+(Y-480)^2)/360)':cb=128:cr=128`,
+    ...encode, "-colorspace", "bt709", "-color_range", "tv", path);
+  // First second crosses near-1:1 (two-resize) into smooth zoom; second jumps to 1.35x creep (single-resize).
+  const keys: FocusKey[] = [
+    { t: 0, x: 0.5, y: 0.5, zoom: 1, ease: "cut" },
+    { t: 0.967, x: 0.52, y: 0.49, zoom: 1.08, ease: "smooth" },
+    { t: 1, x: 0.48, y: 0.51, zoom: 1.35, ease: "cut" },
+    { t: 1.967, x: 0.51, y: 0.49, zoom: 1.42, ease: "smooth" },
+  ];
+  const out = await render(makeVideo([makeClip(path, 0, 2, 0, { focus: keys })], small), undefined, { ...quick, crf: 4 });
+  const raw = ffmpeg("-i", out, "-vf", "extractplanes=y", "-f", "rawvideo", "-");
+  const cx = focusTrack(keys, 0, 30, (k) => k.x);
+  const cy = focusTrack(keys, 0, 30, (k) => k.y);
+  const zoom = focusTrack(keys, 0, 30, (k) => k.zoom ?? 1);
+  const clamp = (c: number, half: number) => Math.min(Math.max(c, half), Math.max(half, 1 - half));
+  assert.equal(raw.length, 60 * width * height);
+  for (let f = 0; f < 60; f++) {
+    const start = f * height * width;
+    assert.ok(Math.abs(raw[start + 80 * width + 80]! - 110) <= 1, `grey level on frame ${f}`);
+    let weight = 0, sx = 0, sy = 0;
+    for (let y = 320; y < 640; y++) for (let x = 120; x < 420; x++) {
+      const v = Math.max(0, raw[start + y * width + x]! - 116);
+      weight += v; sx += v * (x + 0.5); sy += v * (y + 0.5);
+    }
+    const z = sample(zoom, f);
+    const expX = width / 2 + (270.5 - clamp(sample(cx, f), 0.5 / z) * width) * z;
+    const expY = height / 2 + (480.5 - clamp(sample(cy, f), 0.5 / z) * height) * z;
+    assert.ok(Math.abs(sx / weight - expX) < 0.1, `x motion on frame ${f} off by ${(sx / weight - expX).toFixed(4)} px`);
+    assert.ok(Math.abs(sy / weight - expY) < 0.1, `y motion on frame ${f} off by ${(sy / weight - expY).toFixed(4)} px`);
+  }
+});
+
 test("overlay colours come out exactly, over footage and only where the overlay is", async () => {
   const boxes = "color=black@0:s=540x960:r=30:d=0.5,format=rgba,drawbox=0:0:270:200:color=0xFF7A00:t=fill:replace=1,drawbox=270:0:270:200:color=white:t=fill:replace=1,drawbox=0:200:540:200:color=white@0.5:t=fill:replace=1";
   ffmpeg("-f", "lavfi", "-i", boxes, "-c:v", "png", "-pix_fmt", "rgba", at("overlay.mov"));
