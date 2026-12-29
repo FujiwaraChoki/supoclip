@@ -101,6 +101,7 @@
     "bigger": "Größere Untertitel",
     "noTitle": "Kein Titel",
     "addTitle": "Mit Titel",
+    "addCaptions": "Mit Untertiteln",
     "fill": "Bild füllen",
     "whole": "Ganzes Bild zeigen",
     "faster": "Schneller schneiden",
@@ -221,8 +222,7 @@
     "remove": "{name} entfernen",
     "uploading": "{name} wird hochgeladen",
     "retry": "Noch einmal",
-    "removeFailed": "{name} konnte nicht entfernt werden. Versuch es noch einmal.",
-    "leave": "Deine Clips werden noch hochgeladen. Trotzdem gehen und das Hochladen abbrechen?"
+    "removeFailed": "{name} konnte nicht entfernt werden. Versuch es noch einmal."
   },
   "problems": {
     "notVideo": "ist kein Video.",

@@ -171,10 +171,12 @@ export function ideasFor(settings: Settings): { message: string; color?: ColorNa
   if (!look) return [{ message: fits ? "fill" : "whole" }, { message: "shorter" }];
   const color = colorName(look.captions.highlight_color);
   return [
-    look.captions.highlight === "none" ? { message: "highlight" } : { message: "recolor", color: color === "blue" ? "green" : "blue", other: color },
-    { message: captionSize(look) === "small" ? "bigger" : "smaller" },
+    ...(settings.add_subtitles === false ? [{ message: "addCaptions" }] : [
+      look.captions.highlight === "none" ? { message: "highlight" } : { message: "recolor", color: color === "blue" ? "green" as const : "blue" as const, other: color },
+      { message: captionSize(look) === "small" ? "bigger" : "smaller" },
+    ]),
     look.title.show ? { message: "noTitle" } : { message: "addTitle" },
-    fits ? { message: "fill" } : { message: "faster" },
+    ...(fits ? [{ message: "fill" }] : look.pace === "fast" ? [] : [{ message: "faster" }]),
   ];
 }
 

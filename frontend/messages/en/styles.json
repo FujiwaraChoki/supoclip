@@ -101,6 +101,7 @@
     "bigger": "Bigger captions",
     "noTitle": "No title",
     "addTitle": "Add a title",
+    "addCaptions": "Add captions",
     "fill": "Fill the screen",
     "whole": "Show the whole picture",
     "faster": "Cut faster",
@@ -221,8 +222,7 @@
     "remove": "Remove {name}",
     "uploading": "Uploading {name}",
     "retry": "Try again",
-    "removeFailed": "Couldn't remove {name}. Try again.",
-    "leave": "Your clips are still uploading. Leave anyway and stop them?"
+    "removeFailed": "Couldn't remove {name}. Try again."
   },
   "problems": {
     "notVideo": "isn't a video.",

@@ -101,6 +101,7 @@
     "bigger": "Legendas maiores",
     "noTitle": "Sem título",
     "addTitle": "Adicione um título",
+    "addCaptions": "Adicione legendas",
     "fill": "Preencha a tela",
     "whole": "Mostre a imagem inteira",
     "faster": "Cortes mais rápidos",
@@ -221,8 +222,7 @@
     "remove": "Remover {name}",
     "uploading": "Enviando {name}",
     "retry": "Tentar de novo",
-    "removeFailed": "Não foi possível remover {name}. Tente de novo.",
-    "leave": "Seus clipes ainda estão sendo enviados. Sair mesmo assim e parar o envio?"
+    "removeFailed": "Não foi possível remover {name}. Tente de novo."
   },
   "problems": {
     "notVideo": "não é um vídeo.",

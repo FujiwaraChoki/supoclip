@@ -68,6 +68,8 @@ group("a preset in words", () => {
     expect(ideasFor(learned)[0]).toEqual({ message: "recolor", color: "blue", other: "green" });
     expect(ideasFor(changeLook(learned, { captions: { highlight_color: "#3D8BFF" } }))[0]).toEqual({ message: "recolor", color: "green", other: "blue" });
     expect(ideasFor(plain).map((idea) => idea.message)).toEqual(["fill", "shorter"]);
+    // Nothing about captions that aren't there, and nothing it does already.
+    expect(ideasFor({ ...learned, add_subtitles: false }).map((idea) => idea.message)).toEqual(["addCaptions", "noTitle"]);
   });
 
   it("previews a preset without a look in a font it can draw", () => {

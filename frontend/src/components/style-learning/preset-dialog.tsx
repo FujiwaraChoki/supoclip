@@ -33,7 +33,7 @@ function shown(settings: Settings): Record<string, string> {
   return {
     framing: form.outputFormat, length: form.clipLength, cuts: look?.pace ?? pausesOf(settings),
     ...(look ? {
-      color: look.captions.color, spoken: look.captions.highlight + look.captions.highlight_color, size: String(look.captions.size),
+      captions: String(form.addSubtitles), color: look.captions.color, spoken: look.captions.highlight + look.captions.highlight_color, size: String(look.captions.size),
       place: String(look.captions.position), capitals: look.captions.case, title: String(look.title.show), titleSize: String(look.title.size),
     } : {}),
   };
@@ -176,16 +176,23 @@ export function PresetDialog({ preset, templates, canCorrect, onSave, onDelete, 
               <fieldset disabled={busy} className={cn("min-w-0 transition-opacity", busy && "pointer-events-none opacity-60")}>
                 {look && (
                   <>
-                    <h3 className="mt-5 text-sm font-semibold">{t("rows.captions")}</h3>
-                    {option("color", t("edit.color"), (labelId) => <Colors labelId={labelId} value={look.captions.color} original={lookOf(original)?.captions.color ?? look.captions.color} onChange={(color) => edit(changeLook(settings, { captions: { color } }))} />)}
-                    {look.captions.highlight !== "none" && option("spoken", t(look.captions.highlight === "key" ? "edit.keyWord" : "edit.spokenWord"), (labelId) => (
-                      <Colors labelId={labelId} value={look.captions.highlight_color} original={lookOf(original)?.captions.highlight_color ?? look.captions.highlight_color} onChange={(color) => edit(changeLook(settings, { captions: { highlight_color: color } }))} />
-                    ))}
-                    {option("size", t("edit.size"), (labelId) => <Segments labelId={labelId} value={captionSize(look)} options={sizes} onChange={(size) => edit(choose.captionSize(settings, original, size))} />)}
-                    {option("place", t("edit.position"), (labelId) => (
-                      <Segments labelId={labelId} value={placeOf(look.captions.position)} options={(["auto", "top", "middle", "bottom"] as const).map((place) => ({ id: place, label: t(`edit.places.${place}`) }))} onChange={(place) => edit(choose.place(settings, original, place))} />
-                    ))}
-                    {option("capitals", t("edit.capitals"), (labelId) => <Switch aria-labelledby={labelId} checked={look.captions.case === "upper"} onCheckedChange={(on) => edit(choose.capitals(settings, original, on))} />)}
+                    <Marked mark={mark("captions")} className="mt-4 flex min-h-8 items-center justify-between">
+                      <h3 id={`${id}-captions`} className="text-sm font-semibold">{t("rows.captions")}</h3>
+                      <Switch aria-labelledby={`${id}-captions`} checked={form.addSubtitles} onCheckedChange={(on) => edit({ ...settings, add_subtitles: on })} />
+                    </Marked>
+                    {form.addSubtitles && (
+                      <>
+                        {option("color", t("edit.color"), (labelId) => <Colors labelId={labelId} value={look.captions.color} original={lookOf(original)?.captions.color ?? look.captions.color} onChange={(color) => edit(changeLook(settings, { captions: { color } }))} />)}
+                        {look.captions.highlight !== "none" && option("spoken", t(look.captions.highlight === "key" ? "edit.keyWord" : "edit.spokenWord"), (labelId) => (
+                          <Colors labelId={labelId} value={look.captions.highlight_color} original={lookOf(original)?.captions.highlight_color ?? look.captions.highlight_color} onChange={(color) => edit(changeLook(settings, { captions: { highlight_color: color } }))} />
+                        ))}
+                        {option("size", t("edit.size"), (labelId) => <Segments labelId={labelId} value={captionSize(look)} options={sizes} onChange={(size) => edit(choose.captionSize(settings, original, size))} />)}
+                        {option("place", t("edit.position"), (labelId) => (
+                          <Segments labelId={labelId} value={placeOf(look.captions.position)} options={(["auto", "top", "middle", "bottom"] as const).map((place) => ({ id: place, label: t(`edit.places.${place}`) }))} onChange={(place) => edit(choose.place(settings, original, place))} />
+                        ))}
+                        {option("capitals", t("edit.capitals"), (labelId) => <Switch aria-labelledby={labelId} checked={look.captions.case === "upper"} onCheckedChange={(on) => edit(choose.capitals(settings, original, on))} />)}
+                      </>
+                    )}
                     <Marked mark={mark("title")} className="mt-4 flex min-h-8 items-center justify-between">
                       <h3 id={`${id}-title`} className="text-sm font-semibold">{t("rows.title")}</h3>
                       <Switch aria-labelledby={`${id}-title`} checked={look.title.show} onCheckedChange={(show) => edit(changeLook(settings, { title: { show } }))} />
