@@ -8,13 +8,11 @@
 export type FleeceVideo = { src: string; poster: string };
 export type FleeceChapter = {
   /** Key under `tours.fleece.chapters`. */
-  id: "story" | "action" | "words" | "critic";
+  id: "story" | "action" | "words";
   standard: FleeceVideo;
   fleece: FleeceVideo;
   /** Who made the footage, where its licence asks for it. */
   credit?: string;
-  /** Lists what Fleece looks at before a clip is done. */
-  checks?: boolean;
 };
 
 const BASE = "/tours/fleece";
@@ -22,9 +20,15 @@ const video = (name: string): FleeceVideo => ({ src: `${BASE}/${name}.mp4`, post
 const pair = (name: string) => ({ standard: video(`${name}-standard`), fleece: video(`${name}-fleece`) });
 const BLENDER = "Film: (CC) Blender Foundation | studio.blender.org";
 
+/** The scene behind it all: the "Meet Fleece." shot of the launch film without its titles, forward then back so it loops. */
+export const FLEECE_MEADOW: FleeceVideo = video("meadow");
+
+/** The launch film. Its files are cached for good, so a new cut gets a new folder. */
+const FILM = "https://pub-314b53c7628942c2901e78d15a8ce0b7.r2.dev/launch/fleece-v2";
+export const FLEECE_FILM = { src: `${FILM}/film.mp4`, credits: `${FILM}/credits.txt` };
+
 export const FLEECE_CHAPTERS: readonly FleeceChapter[] = [
   { id: "story", ...pair("talk") },
   { id: "action", ...pair("action"), credit: BLENDER },
   { id: "words", ...pair("words") },
-  { id: "critic", ...pair("talk"), checks: true },
 ];

@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { FLEECE_CHAPTERS } from "./fleece-showcase";
+import { FLEECE_CHAPTERS, FLEECE_MEADOW } from "./fleece-showcase";
 import { dueTours, FEATURE_TOURS, MAX_ONBOARDING_STEPS, MAX_TOUR_STEPS, maxSteps } from "./feature-tours";
 
 /** Tours for what only some accounts have: due at any age, held back by their flag. */
@@ -141,7 +141,7 @@ describe("feature tours", () => {
       const words = JSON.parse(readFileSync(join(process.cwd(), "messages", locale, "tours.json"), "utf8")).fleece;
       for (const chapter of FLEECE_CHAPTERS) expect(words.chapters[chapter.id].body, `${locale} ${chapter.id}`).toBeTruthy();
     }
-    for (const chapter of FLEECE_CHAPTERS) for (const { src, poster } of [chapter.standard, chapter.fleece]) for (const file of [src, poster]) {
+    for (const chapter of FLEECE_CHAPTERS) for (const { src, poster } of [chapter.standard, chapter.fleece, FLEECE_MEADOW]) for (const file of [src, poster]) {
       const size = statSync(join(process.cwd(), "public", file)).size;
       expect(size, file).toBeGreaterThan(0);
       expect(size, file).toBeLessThan(2 * 1024 * 1024);

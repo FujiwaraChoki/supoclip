@@ -200,40 +200,34 @@
     }
   },
   "fleece": {
-    "badge": "Your account now has Fleece",
     "standard": "Standard",
     "withFleece": "Fleece",
     "soundOn": "Turn the sound on",
     "soundOff": "Turn the sound off",
     "later": "Later",
+    "watch": "Watch the film",
+    "closeFilm": "Close the film",
+    "credits": "Credits",
+    "filmError": "The film couldn’t play. Try again.",
+    "compare": "See the difference",
     "showMe": "Make a clip",
     "intro": {
-      "title": "The Best Clipping Engine on the Market",
-      "body": "Fleece is our own video engine. It doesn’t just cut and caption your video: it watches it, finds the story and edits it like a person would."
+      "title": "Meet <name>Fleece.</name>",
+      "body": "The best clipping engine on the market, by far. Your account now has it."
     },
     "chapters": {
       "story": {
         "title": "Cuts a story, not a section",
-        "body": "It looks at what comes before and after a moment, keeps the lines that matter and leaves the detours out, so the clip makes sense to someone who never saw the video."
+        "body": "It keeps the lines that matter and leaves the detours out."
       },
       "action": {
         "title": "Follows what’s happening",
-        "body": "It looks at the picture as well as the words. The frame goes to the face, the play or the object the moment is about, even when nobody is talking."
+        "body": "The frame goes to what the moment is about, even when nobody is talking."
       },
       "words": {
         "title": "Everything lands on the word",
-        "body": "Titles, captions, photos, cuts and sounds arrive exactly when something is said, in one clean look made for the kind of video it is."
-      },
-      "critic": {
-        "title": "Checks its own work",
-        "body": "Before you see a clip, Fleece watches the cut like a stranger scrolling past. A weak one goes back to be cut again, or gets left out."
+        "body": "Captions, titles, photos and cuts arrive exactly when something is said."
       }
-    },
-    "checks": {
-      "hook": "Opens on a hook",
-      "story": "Makes sense on its own",
-      "frame": "Shows what matters",
-      "ending": "Ends on the point"
     },
     "try": {
       "title": "Now give it a video",

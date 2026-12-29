@@ -200,40 +200,34 @@
     }
   },
   "fleece": {
-    "badge": "Sua conta agora tem o Fleece",
     "standard": "Padrão",
     "withFleece": "Fleece",
     "soundOn": "Ligar o som",
     "soundOff": "Desligar o som",
     "later": "Mais tarde",
+    "watch": "Ver o filme",
+    "closeFilm": "Fechar o filme",
+    "credits": "Créditos",
+    "filmError": "Não foi possível reproduzir o filme. Tente de novo.",
+    "compare": "Ver a diferença",
     "showMe": "Criar um clipe",
     "intro": {
-      "title": "O melhor motor de clipes do mercado",
-      "body": "O Fleece é o nosso próprio motor de vídeo. Ele não só corta e legenda o seu vídeo: ele assiste, encontra a história e edita como uma pessoa faria."
+      "title": "Conheça o <name>Fleece.</name>",
+      "body": "De longe, o melhor motor de clipes do mercado. Sua conta agora tem ele."
     },
     "chapters": {
       "story": {
         "title": "Corta uma história, não um trecho",
-        "body": "Ele olha o que vem antes e depois de um momento, mantém as frases que importam e tira os desvios, para o clipe fazer sentido para quem nunca viu o vídeo."
+        "body": "Ele mantém as frases que importam e tira os desvios."
       },
       "action": {
         "title": "Acompanha o que acontece",
-        "body": "Ele olha a imagem, não só as palavras. O quadro vai para o rosto, a jogada ou o objeto de que o momento trata, mesmo quando ninguém fala."
+        "body": "O quadro vai para o que importa no momento, mesmo quando ninguém fala."
       },
       "words": {
         "title": "Tudo cai na palavra",
-        "body": "Títulos, legendas, fotos, cortes e sons chegam exatamente quando algo é dito, com um visual limpo feito para aquele tipo de vídeo."
-      },
-      "critic": {
-        "title": "Confere o próprio trabalho",
-        "body": "Antes de você ver um clipe, o Fleece assiste ao corte como alguém rolando a tela. Se for fraco, volta para ser cortado de novo ou fica de fora."
+        "body": "Legendas, títulos, fotos e cortes chegam exatamente quando algo é dito."
       }
-    },
-    "checks": {
-      "hook": "Começa com um gancho",
-      "story": "Faz sentido sozinho",
-      "frame": "Mostra o que importa",
-      "ending": "Termina no ponto certo"
     },
     "try": {
       "title": "Agora dê um vídeo a ele",
