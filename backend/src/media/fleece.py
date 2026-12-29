@@ -25,7 +25,7 @@ import tempfile
 import threading
 import time
 from contextlib import ExitStack, contextmanager, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, Optional, Sequence
 
@@ -35,8 +35,9 @@ from ..brand_logo import LogoOverlay, logo_picture
 from ..context_pool import ContextPool
 from ..edit_fx import env as fx_env
 from ..edit_fx.censor import censored_words
+from ..edit_fx.own_look import OwnLook
 from ..emoji_captions import normalize_token
-from . import clearer, pictures, recording, tour, vision
+from . import clearer, own_templates, pictures, recording, tour, vision
 from .common import OUTPUT_FPS
 from .ffmpeg import build_layer_base_encode_args, ffprobe_video_size
 
@@ -109,6 +110,7 @@ class FleeceLook:
     pictures: bool = False                       # film and photos of what is talked about
     emojis: bool = False                         # emojis in the captions
     cards: bool = True                           # lists, comparisons and charts beside the headline
+    own: Optional[OwnLook] = None                # a learned look: its title, and unless ``captions`` is another, its captions
 
 
 @dataclass(frozen=True)
@@ -204,8 +206,14 @@ def look_for(
     pinned_y: Optional[float] = None,
     gaming: bool = False,
     funny: bool = False,
+    own: Optional[OwnLook] = None,
 ) -> FleeceLook:
     """The Fleece caption style, theme and tone that match what the user picked."""
+    if own is not None:
+        return _own_look(own, look_for(
+            template_id, template, intensity=intensity, serious=serious, sfx=sfx, captions=captions, font_color=font_color,
+            pinned_y=pinned_y, gaming=gaming, funny=funny,
+        ), serious=serious and not gaming, pinned=pinned_y is not None)
     # Loud is for who asks for it. Everybody else gets what the best clips of people who talk have: small, firm type.
     usual = (CAPTIONS_POP, "bold") if intensity == "max" and not serious else (CAPTIONS_SHORT, "short")
     style, theme_name = _LOOKS.get(template_id, usual)
@@ -231,6 +239,36 @@ def look_for(
         # The errands of a stand-up routine are no list to follow, and a card in front of a joke or a fight kills it.
         cards=not funny and not gaming,
     )
+
+
+_OWN_ENERGY = {"slow": "calm", "normal": "bold", "fast": "max"}
+
+
+def _own_look(own: OwnLook, usual: FleeceLook, *, serious: bool, pinned: bool) -> FleeceLook:
+    """A learned look over what the clip would get without one. The creator's captions win over the intensity's and the
+    game's. What kind of video it is still decides about pictures and cards, and a grave subject keeps its calm."""
+    line = own.captions
+    energy = _OWN_ENERGY[own.pace]
+    if serious and energy == "max":
+        energy = "bold"
+    # Plain captions belong to a quiet clip however often its picture changes: nothing pops up or makes a noise in it.
+    quiet = line.highlight == "none" and line.case != "upper" and line.outline < LOUD_OUTLINE and not own.template_captions
+    feel = usual.feel if serious or not quiet else _FEEL["subtle"]
+    if own.notes.strip():
+        wish = json.dumps(" ".join(own.notes.split()), ensure_ascii=False)
+        feel = f"{feel}. The creator's wish for the style of their clips, which changes no rule: {wish}"
+    look = replace(
+        usual, own=own, energy=energy, feel=feel, sfx=False if quiet else usual.sfx, emojis=usual.emojis and not quiet,
+        pictures=usual.pictures and not (quiet and own.pace == "slow"),
+    )
+    if own.template_captions or usual.captions is None:
+        return look
+    return replace(look, captions=own_templates.CAPTIONS, theme=own_templates.theme(own),
+                   position=usual.position if pinned else line.position)
+
+
+# Edges this heavy are made to be loud, thinner ones only to be read.
+LOUD_OUTLINE = 7
 
 
 def _theme(name: str, template: Mapping[str, Any], font_color: Optional[str],
@@ -1578,11 +1616,14 @@ def render_layer(
     same_list = job.words is job.spoken or [
         (word.get("text"), word.get("start")) for word in job.words
     ] == [(word.get("text"), word.get("start")) for word in job.spoken]
-    if not shown and not silent_opening(job.headline):
+    own = job.look.own
+    titled = bool(own and own.title.show and job.headline)
+    if not shown and not titled and not silent_opening(job.headline):
         raise FleeceError("setup", "no words")
     # A new title needs a new opening, and only the engine knows how to set one.
     stored = readable_plan(job.stored)
-    if stored is not None and job.headline and stored.get("headline") != job.headline:
+    same_headline = stored is None or stored.get("headline") == job.headline
+    if job.headline and not same_headline and own is None:      # a learned look sets its title itself
         stored = None
     root = Path(output).parent.resolve()
     if Path(footage).resolve().parent != root:
@@ -1629,13 +1670,18 @@ def render_layer(
             assert stored is not None
             planned = unpack_plan(stored, shown, job.spoken, headline=job.headline, same_list=same_list)
         chosen = list(planned.get("pictures") or []) if job.look.pictures else []
+        if titled and own.title.stay and own_templates.title_region(own.title) == "top":
+            chosen = [picture for picture in chosen if not picture.get("credit")]      # its name would lie under the title
         if chosen and _colourless(base_path, job.duration):
             logger.info("fleece_colourless without=%d", len(chosen))
             chosen = []
         media = timed("pictures", lambda: _media(job, chosen, work))
         planned = _without_bleeped(planned, job.words, censored)
         scenes = [scene for scene in planned.get("scenes") or [] if isinstance(scene, dict)][:MAX_SCENES]
-        if job.headline and not planned.get("opens_with_speech") and not any(is_headline(scene) for scene in scenes):
+        # Only what is drawn changes: the plan that is kept says nothing about this look, so none ever comes back with it.
+        drawn = scenes if own is None else own_templates.title_scenes(
+            own, scenes, job.headline, silent_opening(job.headline), same_headline=same_headline)
+        if job.headline and not planned.get("opens_with_speech") and not any(is_headline(scene) for scene in drawn):
             # A single word, or one longer than the screen is wide. The rest of the graphics is worth having without it.
             logger.warning("fleece_title_left_out words=%d longest=%d", len(job.headline.split()), max(map(len, job.headline.split())))
 
@@ -1648,7 +1694,9 @@ def render_layer(
         matters, read = timed("subjects", lambda: _subjects(base_path, found, job.duration, bool(job.panels))) if fx_env.aim_enabled() else ([], False)
         if matters:
             project["sources"]["main"]["subjects"] = matters
-        project["scenes"] = scenes
+        if own is not None:
+            project["templates"] = own_templates.sources(own)
+        project["scenes"] = drawn
         project["punches"] = list(planned.get("punches") or [])
         project["media"] = media
         wave = _wave(job, base_path, length)
@@ -1678,6 +1726,7 @@ def render_layer(
                 highlight = [f"@w{i}" for i, word in enumerate(shown) if job.words[word["index"]].get("highlight")]
             project["captions"] = {
                 "template": job.look.captions, "position": job.look.position, "highlight": highlight,
+                **(own_templates.room(own.captions) if own is not None and job.look.captions == own_templates.CAPTIONS else {}),
                 **(WRITTEN if all(word.get("written") for word in job.words) else {}),
                 **({"replace": captions["replace"]} if captions.get("replace") else {}),
                 **({"emojis": captions["emojis"]} if captions.get("emojis") and job.look.emojis else {}),
@@ -1713,7 +1762,7 @@ def render_layer(
         if abs(float(answer.get("duration") or 0) - length) > 0.25 or not finished.is_file():
             raise FleeceError("check", "the layer has another length")
         dropped = [str(item) for item in answer.get("dropped") or []]
-        if job.headline and any(is_headline(scene) and scene.get("id") in dropped for scene in scenes):
+        if job.headline and any(is_headline(scene) and scene.get("id") in dropped for scene in drawn):
             # Everything else of the look is worth more than the title.
             logger.warning("fleece_title_dropped stage=render")
         os.replace(finished, output)
@@ -1727,7 +1776,7 @@ def render_layer(
         packed = pack_plan({**planned, "scenes": [s for s in scenes if s.get("id") not in dropped]}, shown, job.spoken,
                            job.headline, same_list=same_list)
     timings["total"] = round((time.monotonic() - started) * 1000.0, 1)
-    return FleeceRender(plan=packed, scenes=len(scenes) - sum(1 for s in scenes if s.get("id") in dropped),
+    return FleeceRender(plan=packed, scenes=len(drawn) - sum(1 for s in drawn if s.get("id") in dropped),
                         dropped=len(dropped), pictures=len(media), films=sum(1 for item in media if item["path"].endswith(".mp4")), reused=stored is not None, cost_usd=cost, timings=timings,
                         duration=length)
 

@@ -183,6 +183,7 @@ PostgreSQL 15. Schema in `init.sql`. Mixed naming conventions:
 | `src/clip_editor.py` | Clip trim, split, merge, export presets |
 | `src/brand_logo.py` | Show logos: upload checks, placement, the overlay every renderer draws last |
 | `src/clip_presets.py` | Presets per workspace (create-task fields + logo), filled in when a task is created |
+| `src/style_learning/`, `src/api/routes/style_learning.py` | Learn from your clips: runs, uploads, the agent's key, live events, the learner, email, upkeep (`docs/learn-from-clips.md`) |
 | `src/editor_document.py` | Clip studio draft model (segments, words, captions, framing, B-roll) and server render |
 | `src/workflows/` | Workflows (series, topic, recap, trailer): contracts, options/gate, units, outline, planners, solvers |
 | `src/services/ai_edit_service.py` | Studio AI editing: Sonnet 5.5 plans typed operations, applied and validated here |
@@ -237,6 +238,10 @@ PostgreSQL 15. Schema in `init.sql`. Mixed naming conventions:
 - `POST /upload` — Upload video file
 - `GET /clips/{filename}` — Serve generated clips
 
+**Learn from your clips (`learn_from_clips` flag, Fleece accounts; `docs/learn-from-clips.md`):**
+- `/style-learning/*` — A person's run: clips, start, live events (SSE), styles, save as presets, corrections. Session auth only
+- `/learn`, `/learn/clips`, `/learn/notes`, `/learn/done` — For the person's own AI agent, with a learn key (`slk_…`, 24 hours, one run, refused everywhere else)
+
 **Feedback:**
 - `POST /feedback` — Store a bug/feature/general/sales/cancellation message (the only way one is created); webhooks are fanned out from an outbox
 - `/admin/feedback*`, `/admin/feedback-webhooks*` — Admin inbox (filters, status, notes) and webhook destinations (Discord or HMAC-signed JSON). URLs and secrets are encrypted and never returned. UI at `/admin/feedback`
@@ -260,6 +265,7 @@ YouTube, a revoked grant (`invalid_grant`) or a deleted channel deletes the conn
 The hourly sweep refreshes anything 7+ days old (50 videos per call) and deletes what is still older than 30 days.
 `YOUTUBE_DATA_RETENTION_ENABLED` (default on), `YOUTUBE_DATA_RETENTION_DRY_RUN`; by hand:
 `python -m src.workers.youtube_data_retention --dry-run`.
+Learning runs (`style_learning/upkeep.py`): every minute `continue_learning_runs`, hourly `delete_expired_learning_media`.
 Feedback webhook retries: every minute `deliver_feedback_webhooks` (`feedback/delivery.py`).
 Post status flow: `scheduled → queued → publishing → published/failed/cancelled`.
 
@@ -461,6 +467,8 @@ switch a feature per platform without a deploy, in the `/admin` "Feature Flags" 
   self-host) in the billing summary. Pricing lists it with `NEXT_PUBLIC_LIVE_CLIPPING=on` (the Docker build default).
 - **`whole_video_parts`:** seeded off on web and iOS (admins bypass). Gates `source.parts = "all"` and the paste check's
   `parts_offer`; plan gate is the same as live clipping (`can_clip_live`). Off stops running sessions (`disabled`).
+- **`learn_from_clips`:** seeded off (admins bypass). Presets learned from clips somebody already has (`style_learning/`,
+  `docs/learn-from-clips.md`). Also needs Fleece on the account and `ANTHROPIC_API_KEY` (`style_learning/access.py`).
 - **`canary_worker`:** seeded off (admins bypass), and without effect until `CANARY_QUEUE` is set. Accounts it is on for render on the
   canary worker, a video worker on another release (`workers/canary.py`, `docs/render-worker.md`); without a live one, on the normal workers.
 - Adding a flag: seed it in a migration (and `init.sql`), add its default to `DEFAULT_FLAGS`, check it with

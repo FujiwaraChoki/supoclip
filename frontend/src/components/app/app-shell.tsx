@@ -32,9 +32,13 @@ import { cn } from "@/lib/utils";
 import { usePebbleFlow } from "@/components/onboarding/pebble-flow";
 import { pebbleDockActive } from "@/components/onboarding/pebble-dock";
 import { useOnboardingStatus } from "@/hooks/use-onboarding-status";
+import { LearningActivity } from "@/components/style-learning/learning-activity";
+import { useShellBlended } from "@/components/app/shell-mode";
+import { shownOn, useActivities } from "@/lib/activities";
 
 const FeatureTourHost = dynamic(() => import("@/components/feature-tour").then((m) => m.FeatureTourHost), { ssr: false });
 const ChatMoved = dynamic(() => import("@/components/agent/chat-moved").then((m) => m.ChatMoved), { ssr: false });
+const ActivityCards = dynamic(() => import("@/components/app/activity-cards").then((m) => m.ActivityCards), { ssr: false });
 const PebbleGuide = dynamic(() => import("@/components/onboarding/pebble-guide").then((m) => m.PebbleGuide), { ssr: false });
 
 // Agent's onboarding covers what the welcome tour shows.
@@ -89,6 +93,12 @@ export function AppShell({ children, tour }: { children: React.ReactNode; /** Se
   // chrome there. Elements stay in place (hidden) so children keep their position.
   const immersive = /^\/tasks\/[^/]+\/edit/.test(pathname);
   const compact = immersive;
+  const blended = useShellBlended();
+  const activities = useActivities();
+  // Once there was one, the cards stay loaded, so the last one can leave as gently as it came.
+  const [hadActivities, setHadActivities] = useState(false);
+  if (activities.length > 0 && !hadActivities) setHadActivities(true);
+  const activityBar = !immersive && activities.some((activity) => shownOn(activity, pathname) === "card");
   const navigate = useCallback((path: string) => router.push(path), [router]);
   const onboarding = useOnboardingStatus(Boolean(session?.user));
   const [pebbleFlow] = usePebbleFlow(session?.user?.id);
@@ -156,10 +166,12 @@ export function AppShell({ children, tour }: { children: React.ReactNode; /** Se
   );
 
   return (
-    <div data-app-shell={user ? "" : undefined} data-tour="app" className={cn(user && "flex min-h-dvh bg-canvas")}>
+    <div data-app-shell={user ? "" : undefined} data-tour="app" className={cn(user && "flex min-h-dvh transition-[background-color] duration-700", user && (blended ? "bg-sidebar" : "bg-canvas"))}>
       {user ? <aside
         className={cn(
-          "sticky top-0 hidden h-dvh shrink-0 flex-col border-r border-sidebar-border bg-sidebar",
+          // The divider is drawn, not a border, so it can draw itself away when the shell blends into the page.
+          "sticky top-0 z-[5] hidden h-dvh shrink-0 flex-col transition-[background-color] duration-700 after:absolute after:inset-y-0 after:right-0 after:w-px after:origin-top after:bg-sidebar-border after:transition-transform after:duration-[900ms] after:ease-[cubic-bezier(.7,0,.2,1)]",
+          blended ? "bg-transparent after:scale-y-0" : "bg-sidebar",
           !immersive && "md:flex",
           compact ? "w-14 items-center" : "w-60",
         )}
@@ -199,13 +211,16 @@ export function AppShell({ children, tour }: { children: React.ReactNode; /** Se
           {!compact && !listsGenerations && <RecentGenerations generations={recent} pathname={pathname} />}
         </nav>
 
+        {hadActivities && !compact && <ActivityCards activities={activities} pathname={pathname} className="w-full shrink-0 px-2" />}
         <div className="w-full shrink-0 p-2">
           <AccountMenu user={user} billing={billing} compact={compact} />
         </div>
       </aside> : null}
 
-      <div className={cn(user && "flex min-w-0 flex-1 flex-col", user && !immersive && "pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0")}>
-        {user && !immersive ? <header className="sticky top-0 z-30 flex h-14 items-center justify-between bg-background/90 px-4 backdrop-blur max-[360px]:px-2 md:hidden">
+      {/* On a phone, whatever a page keeps at the bottom stands above the tabs and this much higher, above the activity bar. */}
+      <div style={{ "--activity-bar": activityBar ? "5.5rem" : "0rem" } as React.CSSProperties}
+        className={cn(user && "flex min-w-0 flex-1 flex-col", user && !immersive && "pb-[calc(4rem+var(--activity-bar)+env(safe-area-inset-bottom))] md:pb-0")}>
+        {user && !immersive ? <header className={cn("sticky top-0 z-30 flex h-14 items-center justify-between px-4 backdrop-blur transition-[background-color] duration-700 max-[360px]:px-2 md:hidden", blended ? "bg-sidebar/90" : "bg-background/90")}>
           <Link href="/" className="flex shrink-0 items-center gap-1.5 rounded-lg font-display text-xl font-[650] tracking-[-0.045em] max-[360px]:text-lg">
             <Image src="/logo.png" alt="" width={22} height={22} className="size-[22px] dark:invert" />SupoClip
           </Link>
@@ -228,7 +243,11 @@ export function AppShell({ children, tour }: { children: React.ReactNode; /** Se
         {children}
       </div>
 
-      {user && !immersive ? <nav aria-label={t("search.mobileNav")} style={{ gridTemplateColumns: `repeat(${mobileNav.length}, minmax(0, 1fr))` }} className="fixed inset-x-0 bottom-0 z-40 grid border-t bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden">
+      {user && !immersive && hadActivities ? (
+        // Beside the feedback button, above the tabs.
+        <ActivityCards bar activities={activities} pathname={pathname} className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-3 right-[4.75rem] z-40 md:hidden" />
+      ) : null}
+      {user && !immersive ? <nav aria-label={t("search.mobileNav")} style={{ gridTemplateColumns: `repeat(${mobileNav.length}, minmax(0, 1fr))` }} className={cn("fixed inset-x-0 bottom-0 z-40 grid border-t pb-[env(safe-area-inset-bottom)] backdrop-blur-md transition-[background-color,border-color] duration-700 md:hidden", blended ? "border-transparent bg-sidebar/95" : "bg-background/95")}>
         {mobileNav.map((item) => {
           const active = item.match(pathname);
           return (
@@ -240,6 +259,7 @@ export function AppShell({ children, tour }: { children: React.ReactNode; /** Se
         })}
       </nav> : null}
 
+      {user ? <LearningActivity /> : null}
       {user ? <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} chat={chat} /> : null}
       {guided && !onboarding?.completed ? (
         <PebbleGuide pathname={pathname} navigate={navigate} immersive={immersive} />

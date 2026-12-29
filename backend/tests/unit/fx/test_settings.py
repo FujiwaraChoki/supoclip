@@ -84,10 +84,10 @@ def test_read_never_raises_on_hostile_input():
     assert read_edit_style(Weird(intensity="bold")) == EditStyle()
 
 
-def test_schema_lists_every_setting_but_intensity():
+def test_schema_lists_every_setting_somebody_picks():
     schema = edit_style_schema()
     keys = [entry["key"] for entry in schema]
-    assert keys == [k for k in EditStyle.model_fields if k != "intensity"]
+    assert keys == [k for k in EditStyle.model_fields if k not in ("intensity", "look")]
     assert schema[0] == {"key": "sfx", "type": "bool", "default": True}
     by_key = {entry["key"]: entry for entry in schema}
     assert by_key["censor"] == {"key": "censor", "type": "enum", "default": "bleep_bar",

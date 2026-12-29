@@ -1,0 +1,64 @@
+{
+  "title": "Mempelajari gayamu",
+  "start": "Coba kulihat dulu.",
+  "welcome": "Selamat datang kembali.",
+  "again": "Kucoba sekali lagi.",
+  "looking": "Melihat klip {clip} dari {total}.",
+  "comparing": "Sekarang kubandingkan semuanya.",
+  "last": "Itu semuanya.",
+  "found": "{count, plural, =0 {Selesai.} other {Sudah ketemu # gayamu.}}",
+  "seeStyles": "{count, plural, =0 {Lihat hasilnya} other {Lihat # gayamu}}",
+  "yourStyles": "Gayamu",
+  "stay": "Kamu tidak perlu menunggu di sini. Proses tetap berjalan walau browser ditutup, dan kami akan mengirim email kalau sudah selesai.",
+  "leave": "Biarkan berjalan",
+  "sample": {
+    "title": "Judulmu di sini",
+    "captions": "kata-katamu|*persis*|seperti|yang|kamu|ucapkan"
+  },
+  "failed": {
+    "no_styles": {
+      "title": "Aku tidak menemukan gaya.",
+      "text": "Satu gaya butuh minimal 3 klip yang mirip. Tambahkan lebih banyak klip yang dibuat dengan cara yang sama."
+    },
+    "clips_unreadable": {
+      "title": "Aku tidak bisa membuka klip ini.",
+      "text": "File mungkin rusak atau formatnya tidak bisa kami baca. MP4 paling aman."
+    },
+    "learner_unavailable": {
+      "title": "Aku belum bisa melihat klip sekarang.",
+      "text": "Ada yang tidak merespons di pihak kami. Klipmu masih ada. Coba lagi beberapa menit lagi."
+    },
+    "internal": {
+      "title": "Ada yang salah.",
+      "text": "Ini kesalahan kami, bukan klipmu. Klipmu masih ada, jadi kamu bisa mencoba lagi."
+    },
+    "again": "Coba lagi",
+    "otherClips": "Pakai klip lain",
+    "dailyLimit": "Kamu sudah mencapai batas hari ini. Coba lagi besok.",
+    "tryLater": "Belum berhasil. Periksa koneksimu lalu coba lagi."
+  },
+  "activity": {
+    "adding": {
+      "title": "Belajar dari klipmu",
+      "clips": "{count, plural, other {# klip ditambahkan}}",
+      "byAgent": "Agenmu sedang menambahkan klip, sejauh ini {count}"
+    },
+    "learning": {
+      "title": "Mempelajari gayamu",
+      "clips": "{learned} dari {total} klip",
+      "almost": "Hampir selesai"
+    },
+    "ready": {
+      "title": "{count, plural, =0 {Klipmu sudah selesai} other {# gayamu sudah siap}}",
+      "detail": "Pilih yang ingin disimpan"
+    },
+    "failed": {
+      "title": "Proses belajar terhenti",
+      "detail": "Buka untuk melihat alasannya"
+    }
+  },
+  "activities": {
+    "continue": "Lanjutkan",
+    "label": "Sedang berjalan"
+  }
+}

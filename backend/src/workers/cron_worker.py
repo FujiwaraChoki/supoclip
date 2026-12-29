@@ -28,6 +28,7 @@ from ..config import Config  # noqa: E402
 from ..observability import configure_logging  # noqa: E402
 from ..cancellation_reviews.runner import process_cancellation_reviews  # noqa: E402
 from ..feedback.delivery import deliver_feedback_webhooks  # noqa: E402
+from ..style_learning.upkeep import continue_learning_runs, delete_expired_learning_media  # noqa: E402
 from .media_cleanup import cleanup_media, copy_pending_uploads, sweep_orphaned_media  # noqa: E402
 from .redis_settings import arq_redis_settings, on_arq_startup  # noqa: E402
 from .media_replication import check_media_storage, replicate_pending_media  # noqa: E402
@@ -86,4 +87,7 @@ class CronWorkerSettings:
         scheduled(process_cancellation_reviews, second=30, timeout=1800),
         # Retries feedback webhook deliveries the API's first attempt didn't send.
         scheduled(deliver_feedback_webhooks, second=50, timeout=600),
+        # Learn from your clips: runs whose worker went away, and clips whose time is up.
+        scheduled(continue_learning_runs, second=15, timeout=300),
+        scheduled(delete_expired_learning_media, minute=47, second=0, timeout=600),
     ]

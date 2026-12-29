@@ -558,6 +558,15 @@ VALUES (
     false,
     true
 );
+-- Presets made from clips somebody already has: off until rollout, and only for accounts that also have Fleece. Admins bypass.
+INSERT INTO feature_flags (key, description, web_enabled, ios_enabled, admins_bypass)
+VALUES (
+    'learn_from_clips',
+    'Learn from your clips: presets made from clips somebody already has. Only for accounts that also have Fleece.',
+    false,
+    false,
+    true
+);
 -- Whose render jobs go to the canary worker (docs/render-worker.md). Does nothing until CANARY_QUEUE is set.
 INSERT INTO feature_flags (key, description, web_enabled, ios_enabled, admins_bypass)
 VALUES (

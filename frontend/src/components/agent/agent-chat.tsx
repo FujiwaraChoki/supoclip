@@ -500,7 +500,7 @@ export function AgentChat({ conversationId, freshlyStarted }: { conversationId: 
         )}
         <div ref={bottomRef} />
       </div>
-      <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-20 bg-gradient-to-t from-canvas from-70% to-transparent px-4 pb-3 pt-8 sm:px-6 md:bottom-0">
+      <div className="sticky bottom-[calc(4rem+var(--activity-bar,0rem)+env(safe-area-inset-bottom))] z-20 bg-gradient-to-t from-canvas from-70% to-transparent px-4 pb-3 pt-8 sm:px-6 md:bottom-0">
         <div className="mx-auto max-w-3xl">
           <AgentComposer
             onSend={send}

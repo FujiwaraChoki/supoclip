@@ -18,6 +18,8 @@ import {
   type Mood,
 } from "@/lib/fx/core/types";
 
+import { parseOwnLook } from "@/lib/own-look";
+
 export const MOODS: readonly Mood[] = ["hype", "chill", "dramatic", "funny", "inspiring", "dark", "aggressive"];
 export const GRADES: readonly GradeId[] = ["none", "punchy", "warm", "teal_orange", "noir", "vhs", "dream"];
 export const CENSORS: readonly Censor[] = ["off", "bleep", "bleep_bar", "bleep_pixelate"];
@@ -117,6 +119,8 @@ function parseEditStyleFields(value: unknown): Partial<EditStyle> {
   if (value.music_mood === "auto" || (MOODS as readonly unknown[]).includes(value.music_mood)) out.music_mood = value.music_mood as EditStyle["music_mood"];
   if (value.grade === "auto" || (GRADES as readonly unknown[]).includes(value.grade)) out.grade = value.grade as EditStyle["grade"];
   if ((CENSORS as readonly unknown[]).includes(value.censor)) out.censor = value.censor as Censor;
+  const look = parseOwnLook(value.look);
+  if (look) out.look = look;
   return out;
 }
 
@@ -154,6 +158,11 @@ export function parseEditStylePreference(value: unknown): Partial<EditStyle> | u
   const fields = parseEditStyleFields(value);
   const compact = editStylePreference({ ...DEFAULT_EDIT_STYLE, ...fields }, fields.intensity !== undefined);
   return Object.keys(compact).length ? compact : undefined;
+}
+
+/** Picking a caption style, font, size or colour by hand puts away the captions of a learned look: people get the ones they see. */
+export function withPickedCaptions(style: EditStyle): EditStyle {
+  return style.look && !style.look.template_captions ? { ...style, look: { ...style.look, template_captions: true } } : style;
 }
 
 export function isEditStyleActive(style: EditStyle): boolean {

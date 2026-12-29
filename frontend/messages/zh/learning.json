@@ -1,0 +1,64 @@
+{
+  "title": "正在学习你的风格",
+  "start": "让我看一看。",
+  "welcome": "欢迎回来。",
+  "again": "我再试一次。",
+  "looking": "正在看第 {clip} 个片段，共 {total} 个。",
+  "comparing": "现在把它们放在一起比较。",
+  "last": "全部看完了。",
+  "found": "{count, plural, =0 {完成了。} other {找到了你的 # 种风格。}}",
+  "seeStyles": "{count, plural, =0 {查看结果} other {查看你的 # 种风格}}",
+  "yourStyles": "你的风格",
+  "stay": "你不用一直等着。关掉浏览器也会继续，完成后我们会发邮件通知你。",
+  "leave": "让它继续运行",
+  "sample": {
+    "title": "你的标题在这里",
+    "captions": "你说的|每一句|*都会*|原样|显示"
+  },
+  "failed": {
+    "no_styles": {
+      "title": "我没有找到风格。",
+      "text": "一种风格至少需要 3 个相似的片段。请再添加一些用同样方式制作的片段。"
+    },
+    "clips_unreadable": {
+      "title": "我打不开这些片段。",
+      "text": "文件可能已损坏，或者格式无法读取。MP4 文件效果最好。"
+    },
+    "learner_unavailable": {
+      "title": "我现在没法看片段。",
+      "text": "我们这边有服务没有响应。你的片段都还在，请过几分钟再试。"
+    },
+    "internal": {
+      "title": "出了点问题。",
+      "text": "这是我们的问题，和你的片段无关。片段都还在，你可以再试一次。"
+    },
+    "again": "再试一次",
+    "otherClips": "换别的片段",
+    "dailyLimit": "今天的次数已用完，请明天再试。",
+    "tryLater": "没有成功。请检查网络连接后再试。"
+  },
+  "activity": {
+    "adding": {
+      "title": "从你的片段中学习",
+      "clips": "已添加 {count} 个片段",
+      "byAgent": "你的智能体正在添加片段，目前 {count} 个"
+    },
+    "learning": {
+      "title": "正在学习你的风格",
+      "clips": "已看 {learned} 个，共 {total} 个",
+      "almost": "就快好了"
+    },
+    "ready": {
+      "title": "{count, plural, =0 {你的片段已处理完} other {你的 # 种风格已准备好}}",
+      "detail": "选择要保留的风格"
+    },
+    "failed": {
+      "title": "学习已停止",
+      "detail": "打开查看原因"
+    }
+  },
+  "activities": {
+    "continue": "继续",
+    "label": "进行中"
+  }
+}

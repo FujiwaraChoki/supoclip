@@ -239,5 +239,19 @@
       "title": "Sekarang beri ia video",
       "body": "Tidak ada yang perlu diaktifkan: mulai sekarang klipmu dibuat dengan Fleece. Tempel tautan dan tekan panah. Prosesnya bisa sedikit lebih lama dari biasanya, karena Fleece memeriksa hasil kerjanya."
     }
+  },
+  "learn-from-clips": {
+    "intro": {
+      "title": "SupoClip bisa mempelajari gayamu",
+      "body": "Tunjukkan klip yang sudah kamu buat. SupoClip melihat teks, judul, bingkai, dan potongannya, lalu mengubah tiap gaya yang ditemukan menjadi preset untuk video baru."
+    },
+    "add": {
+      "title": "Mulai di sini",
+      "body": "Letakkan 10 sampai 20 klip jadi, atau biarkan agen AI-mu mencari dan mengunggahnya. Prosesnya beberapa menit, dan kamu boleh pergi selagi berjalan."
+    },
+    "use": {
+      "title": "Lalu pakai untuk setiap video",
+      "body": "Kamu melihat tiap gaya di samping salah satu klipmu, dan bisa mengganti namanya atau bilang apa yang diubah. Yang kamu simpan ada di menu ini: pilih satu, dan klip berikutnya akan bergaya seperti milikmu."
+    }
   }
 }

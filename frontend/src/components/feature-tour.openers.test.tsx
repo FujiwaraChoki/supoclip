@@ -225,6 +225,15 @@ describe("FeatureTourHost: a feature an admin gave this account", () => {
     expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
   });
 
+  it("shows what learning does over the opening card", async () => {
+    tours.list = [tour({ id: "learn-from-clips", audience: "granted", requiresFlag: "fleece", stage: "learning", steps: [{ target: "app", message: "intro", intro: true }] })];
+    render(<Library />);
+    expect(await screen.findByText("SupoClip can learn your style", undefined, { timeout: 2500 })).toBeInTheDocument();
+    // No WebGL here: the three finished presets instead of the moving clips.
+    await waitFor(() => expect(document.querySelector('[data-learning-stage="calm"]')).toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Show me 👀" })).toHaveFocus();
+  });
+
   it("goes to the create screen to show where it is", async () => {
     const navigate = vi.fn();
     render(<Library navigate={navigate} />);

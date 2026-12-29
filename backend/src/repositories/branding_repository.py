@@ -72,6 +72,7 @@ _UNUSED_LOGOS = """
     DELETE FROM brand_logos logo
     WHERE {where} AND logo.created_at < NOW() - INTERVAL '1 day'
       AND NOT EXISTS (SELECT 1 FROM clip_presets p WHERE p.logo->>'id' = logo.id)
+      AND NOT EXISTS (SELECT 1 FROM learned_styles s WHERE s.logo->>'id' = logo.id)
       AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.source_metadata->'logo'->>'id' = logo.id)
       AND NOT EXISTS (SELECT 1 FROM generated_clips c WHERE c.logo->>'id' = logo.id)
       AND NOT EXISTS (SELECT 1 FROM live_sessions l WHERE l.options->'logo'->>'id' = logo.id)

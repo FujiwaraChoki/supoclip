@@ -721,7 +721,7 @@ def test_legacy_video_names_remain_uploadable(storage, filename):
 
 
 # The same grace period applies to current downloads and old staging folders.
-@pytest.mark.parametrize("prefix", ["proxy-", "apify-", "rapidapi-", "ytdl-"])
+@pytest.mark.parametrize("prefix", ["proxy-", "apify-", "rapidapi-", "ytdl-", "learn-"])
 def test_orphan_scan_reclaims_staged_downloads_after_grace(storage, tmp_path, prefix):
     from src.workers.media_cleanup import orphan_candidates
 

@@ -46,6 +46,29 @@ export const TRANSITION_HALF: Record<TransitionStyle, number> = {
 /** Transition styles the resolver places on its own; the rest only by hand in the studio. */
 export const AUTO_TRANSITION_STYLES: readonly TransitionStyle[] = ["flash", "light_leak"];
 
+/** A learned look: mirror of backend/src/edit_fx/own_look.py. Defaults and checks are in lib/own-look.ts. */
+export type OwnFont = "Anton" | "Archivo Black" | "Poppins" | "Inter" | "Montserrat" | "Instrument Serif" | "Rubik";
+export type Letters = "as_spoken" | "upper" | "lower";
+export type Pace = "slow" | "normal" | "fast";
+
+export type OwnCaptions = {
+  font: OwnFont; case: Letters; size: number; color: string;
+  highlight: "none" | "spoken" | "key"; highlight_style: "color" | "box"; highlight_color: string;
+  background: string | null; background_opacity: number;
+  outline: number; outline_color: string; shadow: boolean;
+  position: "auto" | number; max_words: number;
+};
+export type OwnTitle = {
+  show: boolean; style: "plain" | "outline" | "card"; font: OwnFont; case: Letters; size: number;
+  color: string; background: string; accent: string | null; position: number; stay: boolean;
+};
+// Types, not interfaces: a look is stored as JSON.
+export type OwnLook = {
+  captions: OwnCaptions; title: OwnTitle; pace: Pace; notes: string;
+  /** Another caption style was picked by hand afterwards: the captions are that template's, the title and pace stay. */
+  template_captions?: true;
+};
+
 export interface EditStyle {
   intensity: Intensity; sfx: boolean; music: boolean; music_mood: "auto" | Mood; zooms: boolean; shake: boolean;
   transitions: boolean; speed: boolean; censor: Censor; grade: "auto" | GradeId; grain: boolean;
@@ -55,6 +78,8 @@ export interface EditStyle {
    * and studio drafts carry the whole default style.
    */
   graphics?: boolean;
+  /** The creator's own captions and title, learned from their clips. Only Fleece draws it; nothing in here does. */
+  look?: OwnLook;
 }
 export const DEFAULT_EDIT_STYLE: EditStyle = {
   intensity: "off", sfx: true, music: true, music_mood: "auto", zooms: true, shake: true, transitions: true,
@@ -68,7 +93,7 @@ export function editStyleToJson(style: EditStyle): Partial<EditStyle> {
   const defaults = DEFAULT_EDIT_STYLE as unknown as Record<string, unknown>;
   const values = style as unknown as Record<string, unknown>;
   // Same order as Python's sorted(dumped): code-point order of the keys, only the declared fields.
-  const keys = [...Object.keys(DEFAULT_EDIT_STYLE), "graphics"].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const keys = [...Object.keys(DEFAULT_EDIT_STYLE), "graphics", "look"].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   for (const key of keys) {
     if (key === "intensity" || (values[key] !== undefined && values[key] !== (defaults[key] ?? false))) out[key] = values[key];
   }

@@ -163,6 +163,7 @@ async def test_evaluated_flags_looks_up_the_user_once():
         "dynamic_edits": True,
         "fleece": True,
         "instagram_publishing": True,
+        "learn_from_clips": True,
         "live_clipping": True,
         "other": True,
         "pebble_onboarding": True,

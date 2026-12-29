@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .brand_logo import LogoError, LogoPlacement, parse_placement
 from .clip_duration import validate_clip_length
-from .edit_fx.settings import EditStyleError, parse_edit_style
+from .edit_fx.settings import EditStyleError, keep_look, parse_edit_style, read_edit_style
 from .media.common import VALID_OUTPUT_FORMATS
 from .repositories.branding_repository import BrandingRepository, Workspace
 
@@ -130,6 +130,16 @@ async def owned_logo(db: AsyncSession, workspace: Workspace, raw: Any) -> Option
     return placement
 
 
+def _with_look(settings: dict[str, Any], data: dict[str, Any], filled: dict[str, Any]) -> Any:
+    """The body's edit style with the preset's look, unless the body has one, drops it or turns edits off."""
+    try:
+        asked = parse_edit_style(filled["edit_style"])
+    except EditStyleError:
+        return filled["edit_style"]         # the create route refuses it
+    picked = any(data.get(key) is not None and filled[key] != settings.get(key) for key in ("caption_template", "font_options"))
+    return keep_look(asked, read_edit_style(settings["edit_style"]), data.get("edit_style"), captions_picked=picked).to_json()
+
+
 async def apply_preset(db: AsyncSession, workspace: Workspace, data: dict[str, Any]) -> dict[str, Any]:
     """A create-task body with its preset filled in: whatever the body says itself wins.
 
@@ -151,6 +161,8 @@ async def apply_preset(db: AsyncSession, workspace: Workspace, data: dict[str, A
         filled = {**settings, "logo": preset["logo"], **filled}
         if isinstance(data.get("font_options"), dict) and settings.get("font_options"):
             filled["font_options"] = {**settings["font_options"], **data["font_options"]}
+        if settings.get("edit_style", {}).get("look"):
+            filled["edit_style"] = _with_look(settings, data, filled)
     placement = await owned_logo(db, workspace, filled.pop("logo", None))
     if placement is not None and placement.enabled:
         filled["logo"] = placement.model_dump()

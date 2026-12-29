@@ -1,0 +1,310 @@
+{
+  "loading": "正在加载…",
+  "cancel": "取消",
+  "close": "关闭",
+  "create": "创建",
+  "openFailed": "无法打开此页面，请重试。",
+  "discardFailed": "无法放弃，请重试。",
+  "menu": {
+    "learn": "从你的片段中学习",
+    "learnHint": "添加你已做好的片段，获得与之相配的预设。",
+    "run": {
+      "adding": "继续添加你的片段。",
+      "learning": "SupoClip 正在查看你的片段。",
+      "ready": "你的风格已准备好，选择要保留的。",
+      "failed": "没有成功，看看可以怎么做。",
+      "saved": "添加你已做好的片段，获得与之相配的预设。",
+      "cancelled": "添加你已做好的片段，获得与之相配的预设。"
+    },
+    "edit": "编辑{name}",
+    "editShort": "编辑",
+    "delete": "删除{name}",
+    "deleteShort": "删除"
+  },
+  "delete": {
+    "title": "删除“{name}”？",
+    "body": "删除后将无法用于新视频。已用它制作的片段保持不变。",
+    "confirm": "删除预设",
+    "done": "已删除“{name}”",
+    "failed": "无法删除，请重试。"
+  },
+  "sample": {
+    "title": "我每周一都更新",
+    "line": "我们 每个 *周一* 都会 发布 一期 节目 大家 开始 *期待* 它",
+    "alt": "此风格的示例视频"
+  },
+  "edit": {
+    "title": "编辑预设",
+    "preview": "示例视频预览",
+    "name": "名称",
+    "tellAi": "告诉 AI 要改什么",
+    "color": "文字颜色",
+    "spokenWord": "正在说的词",
+    "keyWord": "关键词",
+    "size": "大小",
+    "sizes": {
+      "small": "小",
+      "medium": "中",
+      "large": "大"
+    },
+    "position": "位置",
+    "places": {
+      "auto": "自动",
+      "top": "上",
+      "middle": "中",
+      "bottom": "下"
+    },
+    "capitals": "全部大写",
+    "video": "视频",
+    "fill": "铺满屏幕",
+    "whole": "完整画面",
+    "cuts": "剪辑节奏",
+    "paces": {
+      "slow": "慢",
+      "normal": "正常",
+      "fast": "快"
+    },
+    "pauses": "停顿",
+    "pauseOptions": {
+      "keep": "保留",
+      "cut": "剪掉长的",
+      "tight": "大多剪掉"
+    },
+    "lengths": {
+      "auto": "自动",
+      "short": "15–30 秒",
+      "medium": "30–60 秒",
+      "long": "1–2 分钟"
+    },
+    "delete": "删除",
+    "keepsClips": "已制作的片段不会改变。",
+    "unsaved": "你有未保存的更改。",
+    "discard": "放弃",
+    "save": "保存"
+  },
+  "correct": {
+    "open": "用 AI 修正",
+    "label": "要改什么？",
+    "placeholder": "要改什么？例如：字幕小一点",
+    "send": "修正预设",
+    "busy": "正在修正：“{wish}”",
+    "undo": "撤销",
+    "limit": "今天的修正次数已用完，明天可以继续。",
+    "unavailable": "暂时无法连接 AI，没有任何更改。请几分钟后重试。",
+    "notPossible": "预设做不到这一点，没有任何更改。",
+    "failed": "没有成功，也没有任何更改，请重试。"
+  },
+  "ideas": {
+    "recolor": "把{other}换成{color}",
+    "highlight": "给正在说的词上色",
+    "smaller": "字幕小一点",
+    "bigger": "字幕大一点",
+    "noTitle": "不要标题",
+    "addTitle": "加上标题",
+    "addCaptions": "加上字幕",
+    "fill": "铺满屏幕",
+    "whole": "显示完整画面",
+    "faster": "剪得快一点",
+    "shorter": "片段短一点"
+  },
+  "colors": {
+    "white": "白色",
+    "black": "黑色",
+    "gray": "灰色",
+    "red": "红色",
+    "orange": "橙色",
+    "yellow": "黄色",
+    "green": "绿色",
+    "turquoise": "青色",
+    "blue": "蓝色",
+    "purple": "紫色",
+    "pink": "粉色"
+  },
+  "rows": {
+    "captions": "字幕",
+    "title": "标题",
+    "framing": "构图",
+    "pace": "节奏",
+    "length": "时长"
+  },
+  "describe": {
+    "noCaptions": "无字幕",
+    "standardCaptions": "标准字幕",
+    "standardTitle": "开头显示标准标题",
+    "noTitle": "无标题",
+    "letters": "{size, select, small {小号} large {大号} other {中号}}{letters, select, upper {大写字母} lower {小写字母} other {文字}}（{font}）",
+    "text": "<c>{color}</c>",
+    "outline": "<c>{color}</c>描边",
+    "box": "<c>{color}</c>底框",
+    "card": "<c>{color}</c>卡片",
+    "spoken": {
+      "color": "正在说的词为<c>{color}</c>",
+      "box": "正在说的词带<c>{color}</c>底框"
+    },
+    "key": {
+      "color": "关键词为<c>{color}</c>",
+      "box": "关键词带<c>{color}</c>底框"
+    },
+    "words": "{count, plural, one {每次一个词} other {每次最多 # 个词}}",
+    "place": {
+      "top": "靠上",
+      "middle": "居中",
+      "bottom": "靠下"
+    },
+    "stays": "一直显示",
+    "starts": "显示前几秒",
+    "framing": {
+      "vertical": "铺满屏幕，跟随说话的人",
+      "vertical_fit": "完整画面，边缘模糊",
+      "vertical_pan": "镜头移向说话的人",
+      "vertical_split": "两位说话的人上下排列",
+      "original": "保持原视频比例"
+    },
+    "pace": {
+      "slow": "剪辑较少",
+      "normal": "节奏平稳",
+      "fast": "剪辑较快"
+    },
+    "pauses": {
+      "keep": "保留自然停顿",
+      "cut": "剪掉长停顿",
+      "tight": "剪掉大部分停顿"
+    },
+    "length": {
+      "auto": "15 到 60 秒，视内容而定",
+      "short": "15 到 30 秒",
+      "medium": "30 到 60 秒",
+      "long": "1 到 2 分钟"
+    }
+  },
+  "add": {
+    "title": "从你的片段中学习",
+    "body": "添加你喜欢的成品片段。SupoClip 会找出你常用的风格，并为每种风格生成一个预设。"
+  },
+  "agent": {
+    "title": "让你的智能体来做",
+    "body": "它会找到你的片段，问你想改什么，然后上传。",
+    "prompt": {
+      "help": "帮我把我的剪辑风格教给 SupoClip。它会查看我已经做好的片段，把每种风格变成一个预设。",
+      "guide": "先阅读 {url}。里面说明了如何上传片段。",
+      "clips": "问我成品片段放在哪里，或者提出帮我找。只在我同意的地方查找。",
+      "pick": "选出 10 到 20 个片段，把清单给我看，等我确认后再上传。不要修改或删除我的任何文件。",
+      "changes": "问我以后有没有想改的地方，比如字幕更大或不要标题，并把它转达过去。",
+      "only": "不要问我别的。SupoClip 会自己找出各种风格。",
+      "finish": "完成后，告诉我去 SupoClip 点击“开始学习”。",
+      "key": "密钥："
+    },
+    "copy": "复制提示词",
+    "copied": "已复制",
+    "show": "显示密钥",
+    "hide": "隐藏密钥",
+    "keyHidden": "已隐藏",
+    "keyFailed": "无法生成密钥，请重试。",
+    "note": "适用于能打开你电脑上文件的智能体，例如 Claude Code、Codex 或 Cursor。密钥只能在这里添加片段，24 小时后失效。",
+    "status": {
+      "waiting": "正在等待你的智能体",
+      "adding": "你的智能体正在添加片段",
+      "done": "你的智能体已完成"
+    },
+    "told": "你想改的地方："
+  },
+  "drop": {
+    "title": "把片段拖到这里",
+    "over": "松开即可添加",
+    "body": "可以是文件或整个文件夹，10 到 20 个片段效果最好。",
+    "files": "选择文件",
+    "folder": "选择文件夹",
+    "limits": "每个 3 秒到 5 分钟，不超过 300 MB",
+    "nothing": "里面没有视频。"
+  },
+  "clips": {
+    "title": "你的片段",
+    "count": "你的片段（{count}/{max}）",
+    "empty": "你或智能体添加的片段会在到达时显示在这里。",
+    "remove": "移除 {name}",
+    "uploading": "正在上传 {name}",
+    "retry": "重试",
+    "removeFailed": "无法移除 {name}，请重试。"
+  },
+  "problems": {
+    "notVideo": "不是视频。",
+    "tooBig": "超过 300 MB。",
+    "length": "时长须在 3 秒到 5 分钟之间。",
+    "duplicate": "已经在这里了。",
+    "full": "放不下了：最多 20 个片段。",
+    "closed": "现在无法添加。",
+    "failed": "没有上传成功。",
+    "more": "{count, plural, one {还有 # 个} other {还有 # 个}}",
+    "clear": "全部清除",
+    "left": "{count, plural, one {# 个片段未添加} other {# 个片段未添加}}：最多 {max} 个。移除一些即可添加其他片段。",
+    "tomorrow": "今天无法再添加：已经上传很多片段了。"
+  },
+  "start": {
+    "button": "开始学习",
+    "first": "至少添加 {count} 个片段即可开始。",
+    "more": "{count, plural, one {再添加 # 个片段即可开始。} other {再添加 # 个片段即可开始。}}",
+    "uploading": "{count, plural, one {还有 # 个片段正在上传。} other {还有 # 个片段正在上传。}}",
+    "ready": "现在就可以开始。多加几个片段会更贴近你的风格。",
+    "plenty": "{count} 个片段足够学习了。",
+    "limit": "今天的次数已用完，你的片段会保留到明天。",
+    "notEnough": "请先至少添加 {count} 个片段。",
+    "failed": "无法开始。你的片段还在，请重试。"
+  },
+  "logo": {
+    "add": "添加标志",
+    "change": "更换标志",
+    "title": "“{name}”的标志",
+    "body": "用这个预设制作的每个片段都会带上它。把它拖到你想要的位置。"
+  },
+  "results": {
+    "title": "{count, plural, one {找到 # 种风格} other {找到 # 种风格}}",
+    "body": "名称只是建议，你可以随意更改。如果某个风格不太对，说出问题，它就会被修正。",
+    "yours": "你的片段",
+    "preview": "新视频，使用此预设",
+    "play": "播放 {name}",
+    "pause": "暂停 {name}",
+    "show": "显示 {name}",
+    "name": "预设名称",
+    "rename": "重命名{name}",
+    "from": "{count, plural, one {学自 # 个片段} other {学自 # 个片段}}",
+    "limits": "预设暂时做不到：{limits}",
+    "noLimits": "这些片段中的所有特点都能还原。",
+    "remove": "移除",
+    "removeStyle": "移除{name}",
+    "removed": "已移除“{name}”",
+    "putBack": "放回",
+    "odd": "{count, plural, one {有 # 个片段与其他片段不一致。} other {有 # 个片段与其他片段不一致。}}",
+    "oddBody": "每种风格至少需要 {count} 个片段才能学会。",
+    "unread": "{count, plural, one {有 # 个片段无法读取。} other {有 # 个片段无法读取。}}",
+    "unreadBody": "上面的风格没有用到它。",
+    "cleanup": "保存 7 天后，你的片段会被删除。",
+    "nothingKept": "放回一种风格即可保存。",
+    "save": "{count, plural, one {保存 # 个预设} other {保存 # 个预设}}",
+    "saved": "{count, plural, one {已保存 # 个预设} other {已保存 # 个预设}}",
+    "discard": "全部放弃并离开",
+    "editFailed": "无法保存，已恢复原样。",
+    "saveFailed": "无法保存预设。内容没有丢失，请重试。",
+    "limit": "预设太多了。请先在“创建”页删除一些，再保存这些。"
+  },
+  "failed": {
+    "no_styles": {
+      "title": "没有找到风格",
+      "body": "一种风格至少需要 3 个相似的片段，而这些片段各不相同。请用同一节目的多个片段重新开始。"
+    },
+    "clips_unreadable": {
+      "title": "无法读取你的片段",
+      "body": "太多文件已损坏或格式无法识别。请重新导出为 MP4 后再开始。"
+    },
+    "learner_unavailable": {
+      "title": "暂时无法完成",
+      "body": "暂时无法连接查看片段的 AI。你的片段还在，请几分钟后重试。"
+    },
+    "internal": {
+      "title": "出了点问题",
+      "body": "不是片段的问题，它们也还在。请重试。"
+    },
+    "retry": "重试",
+    "startOver": "用其他片段重新开始",
+    "startOverHint": "重新开始会删除你在这里添加的片段。"
+  }
+}

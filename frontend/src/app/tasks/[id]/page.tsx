@@ -45,7 +45,7 @@ import { useSession } from "@/lib/auth-client";
 import { Switch } from "@/components/ui/switch";
 import { useEditStylesInfo } from "@/components/edit-intensity";
 import { DEFAULT_EDIT_STYLE, editStyleToJson, INTENSITIES, isFxTemplate, type EditStyle, type Intensity } from "@/lib/fx/core/types";
-import { offeredFxTemplates, readEditStyle } from "@/lib/fx/edit-style-request";
+import { offeredFxTemplates, readEditStyle, withPickedCaptions } from "@/lib/fx/edit-style-request";
 import { ApiRequestError, formatSupportMessage, parseApiError } from "@/lib/api-error";
 import { useCopyText } from "@/lib/copy-text";
 import { billingSummaryKey, useBillingSummary } from "@/hooks/use-billing-summary";
@@ -399,6 +399,8 @@ export default function TaskPage() {
   // Dynamic edits: what the task has stored, and the sheet's working copy.
   const [storedEditStyle, setStoredEditStyle] = useState<EditStyle>(DEFAULT_EDIT_STYLE);
   const [projectEditStyle, setProjectEditStyle] = useState<EditStyle>(DEFAULT_EDIT_STYLE);
+  // Captions somebody picks in the sheet win over the ones of a learned look.
+  const byHand = <T,>(set: (value: T) => void) => (value: T) => { set(value); setProjectEditStyle(withPickedCaptions); };
   const [clipJob, setClipJob] = useState<ClipJob | null>(null);
   const [projectFilteredWords, setProjectFilteredWords] = useState("");
   const [isApplyingSettings, setIsApplyingSettings] = useState(false);
@@ -1452,7 +1454,7 @@ export default function TaskPage() {
                 <Select
                   value={projectFontFamily ?? FONT_TEMPLATE_DEFAULT_VALUE}
                   onValueChange={(value) =>
-                    setProjectFontFamily(value === FONT_TEMPLATE_DEFAULT_VALUE ? null : value)
+                    byHand(setProjectFontFamily)(value === FONT_TEMPLATE_DEFAULT_VALUE ? null : value)
                   }
                 >
                   <SelectTrigger>
@@ -1472,7 +1474,7 @@ export default function TaskPage() {
                 </Select>
               </div>
 
-              <CaptionSizeControl value={projectFontSize} onChange={setProjectFontSize} disabled={isApplyingSettings} />
+              <CaptionSizeControl value={projectFontSize} onChange={byHand(setProjectFontSize)} disabled={isApplyingSettings} />
 
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
@@ -1481,7 +1483,7 @@ export default function TaskPage() {
                     <input
                       type="checkbox"
                       checked={projectFontColor === null}
-                      onChange={(e) => setProjectFontColor(e.target.checked ? null : "#FFFFFF")}
+                      onChange={(e) => byHand(setProjectFontColor)(e.target.checked ? null : "#FFFFFF")}
                       className="rounded"
                     />
                     {t("templateDefault")}
@@ -1491,13 +1493,13 @@ export default function TaskPage() {
                   <input
                     type="color"
                     value={projectFontColor ?? "#FFFFFF"}
-                    onChange={(e) => setProjectFontColor(e.target.value)}
+                    onChange={(e) => byHand(setProjectFontColor)(e.target.value)}
                     disabled={projectFontColor === null}
                     className="h-9 w-9 rounded border border-input cursor-pointer disabled:cursor-not-allowed"
                   />
                   <Input
                     value={projectFontColor ?? ""}
-                    onChange={(e) => setProjectFontColor(e.target.value)}
+                    onChange={(e) => byHand(setProjectFontColor)(e.target.value)}
                     disabled={projectFontColor === null}
                     placeholder={t("templateDefault")}
                   />
@@ -1506,7 +1508,7 @@ export default function TaskPage() {
 
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-muted-foreground">{t("captionTemplate")}</label>
-                <Select value={projectCaptionTemplate} onValueChange={setProjectCaptionTemplate}>
+                <Select value={projectCaptionTemplate} onValueChange={byHand(setProjectCaptionTemplate)}>
                   <SelectTrigger>
                     <SelectValue>
                       {templateName(projectCaptionTemplate) || t("selectStyle")}
