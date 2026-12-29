@@ -26,8 +26,8 @@ export type CreateSettings = {
   editStyle?: Partial<EditStyle>;
   /** The show's logo on new clips. */
   logo?: LogoPlacement;
-  /** The saved preset these settings came from, and the version (`updated_at`) that was applied. */
-  preset?: { id: string; version: string };
+  /** The saved preset these settings came from, the version (`updated_at`) that was applied, and the exact size and color. */
+  preset?: { id: string; version: string; font?: { fontSize: number | null; fontColor: string | null } };
 };
 
 const MAX_ADVANCED_SETTINGS = 40;
@@ -36,6 +36,10 @@ const SETTING_KEY = /^[a-z][a-z0-9_]{0,63}$/;
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+
+const isPresetFont = (value: unknown): value is { fontSize: number | null; fontColor: string | null } => isRecord(value)
+  && (value.fontSize === null || (typeof value.fontSize === "number" && Number.isInteger(value.fontSize) && value.fontSize >= 12 && value.fontSize <= 72))
+  && (value.fontColor === null || (typeof value.fontColor === "string" && /^#[0-9A-Fa-f]{6}$/.test(value.fontColor)));
 
 /** Keeps only what is well formed: stored data can be older than this code, and the body of a request can be anything. */
 export function parseCreateSettings(value: unknown): CreateSettings {
@@ -76,8 +80,10 @@ export function parseCreateSettings(value: unknown): CreateSettings {
   const logo = parseLogo(value.logo);
   if (logo) parsed.logo = logo;
   if (isRecord(value.preset)) {
-    const { id, version } = value.preset;
-    if (typeof id === "string" && id && id.length <= 36 && typeof version === "string" && version.length <= 64) parsed.preset = { id, version };
+    const { id, version, font } = value.preset;
+    if (typeof id === "string" && id && id.length <= 36 && typeof version === "string" && version.length <= 64) {
+      parsed.preset = { id, version, ...(isPresetFont(font) ? { font: { fontSize: font.fontSize, fontColor: font.fontColor } } : {}) };
+    }
   }
   return parsed;
 }
