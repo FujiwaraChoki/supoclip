@@ -46,7 +46,7 @@ pub fn page(s: Store, id: String) -> El {
         Loaded::Failed(e) => Now::Failed(e),
         _ => Now::Waiting,
     });
-    // A free preview can be looked at and saved. To change it takes a plan.
+    // A free preview can be looked at, saved and posted. To change it takes a plan.
     let locked = memo(move || it.with(|p| p.as_ref().is_some_and(|p| p.locked_preview())) && !paid(s));
     let root = col();
     let size = root.measured();
@@ -201,7 +201,7 @@ fn unlock(s: Store, it: Signal<Option<Rc<Detail>>>) -> El {
     col().pad_each(20.0, 4.0, 20.0, 12.0).child(card([row().align(Align::Center).gap(12.0).children([
         col().grow().shrink(1.0).gap(2.0).children([
             body(move || more().map_or("This is your free preview".into(), |n| format!("This is your free preview. {} found in this video.", if n == 1 { "1 more clip was".into() } else { format!("{n} more clips were") }))),
-            note(move || if paid(s) { "Unlock the project to get all of its clips." } else { "A plan unlocks all clips of this video, and editing, sharing and posting." }.to_string()),
+            note(move || if paid(s) { "Unlock the project to get all of its clips." } else { "A plan unlocks all clips of this video, and editing and sharing them." }.to_string()),
         ]),
         button(move || if paid(s) { "Unlock clips" } else { "See plans" }.to_string(), ask).primary().disabled(move || s.billing.with(|b| b.is_none()) || s.editing.with(|e| e.is_some())),
     ])])).visible(on)
@@ -285,7 +285,7 @@ fn exports(s: Store, project: &str, c: &Clip) -> Vec<AppMenuItem> {
 fn clip_menu(s: Store, project: &str, c: Clip, clips: Signal<Rc<Vec<Clip>>>, locked: Signal<bool>) -> Vec<AppMenuItem> {
     let own = || (project.to_string(), c.clone());
     let ((a, w), (b, x), (d, y), (e, z)) = (own(), own(), own(), own());
-    let mut all = vec![item("Save", move || s.save(&a, vec![w.clone()])), submenu("Export for", exports(s, project, &c)), item("Post or schedule…", move || post(s, &b, &x)).disabled(locked.peek()), separator()];
+    let mut all = vec![item("Save", move || s.save(&a, vec![w.clone()])), submenu("Export for", exports(s, project, &c)), item("Post or schedule…", move || post(s, &b, &x)).disabled(edit::changing(s, project)), separator()];
     all.extend(edit::items(s, project, &c, clips, locked));
     all.extend([item("Edit on the web", move || edit(s, &d, &y)), separator()]);
     let title = name(&c);
@@ -365,9 +365,10 @@ fn inspector(s: Store, project: &str, c: Clip, clips: Signal<Rc<Vec<Clip>>>, sho
         ]));
     }
     // At the top, as messages come up over the bottom of the window.
+    let changes = project.to_string();
     let bar = row().gap(8.0).pad_each(16.0, 0.0, 16.0, 12.0).children([
         button("Save", move || s.save(&d, vec![x.clone()])).primary().grow().w(0.0).tooltip("Saves the video to your computer"),
-        button("Post", move || post(s, &e, &y)).grow().w(0.0).tooltip("Post it now or pick a time").disabled(locked),
+        button("Post", move || post(s, &e, &y)).grow().w(0.0).tooltip("Post it now or pick a time").disabled(move || edit::changing(s, &changes)),
         menu_button("Export for", move || exports(s, &f, &z)),
     ]);
     let (save, own) = (project.to_string(), c);

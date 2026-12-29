@@ -14,6 +14,10 @@ type Clips = Signal<Rc<Vec<Clip>>>;
 pub fn busy(s: Store) -> bool {
     s.editing.with(|e| e.is_some())
 }
+/// A clip of this project may be replaced or gone in a moment, so it is not posted now.
+pub fn changing(s: Store, project: &str) -> bool {
+    s.editing.with(|e| e.as_deref() == Some(project))
+}
 /// With tenths, as people cut by them.
 fn exact(seconds: f64) -> String {
     let tenths = (seconds.max(0.0) * 10.0).round() as u64;

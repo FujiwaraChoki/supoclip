@@ -615,6 +615,13 @@ fn preview_unlock_requires_payment_and_confirmation() {
     t.s.place.set(Place::Project("p1".into()));
     t.wait_for("3 more clips were found");
     assert!(t.app.semantics(t.app.get_role(Role::Button, "Trim")).disabled);
+    // The server lets the preview's own clip be posted without a plan, but no clip while it is being replaced.
+    assert!(!t.app.semantics(t.app.get_role(Role::Button, "Post")).disabled);
+    t.s.editing.set(Some("p1".into()));
+    t.app.settle();
+    assert!(t.app.semantics(t.app.get_role(Role::Button, "Post")).disabled);
+    t.s.editing.set(None);
+    t.app.settle();
     t.press("See plans");
     assert_eq!(t.s.place.peek(), Place::Plan);
     t.wait_for("Choose Creator");

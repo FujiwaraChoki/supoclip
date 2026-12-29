@@ -8,6 +8,7 @@ use crate::{
 };
 use hayai::{Signal, background, effect, signal};
 use std::{
+    ffi::{OsStr, OsString},
     fs::{self, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
@@ -223,12 +224,32 @@ fn configure(folder: &Path, model: &str) -> Result<()> {
         open.mode(0o600);
     }
     let mut file = open.open(folder.join(".env")).map_err(|e| match e.kind() {
-        std::io::ErrorKind::AlreadyExists => Error::Here("This folder already has a .env. Your settings are safe. Start that server normally, then check for it here.".into()),
+        std::io::ErrorKind::AlreadyExists => Error::Here("This folder already has a .env. Your settings are safe. Run docker compose up -d --build there, then go back and choose Look again.".into()),
         _ => Error::Here("Couldn’t create .env. Choose a writable SupoClip folder.".into()),
     })?;
     file.write_all(config.as_bytes())?;
     file.sync_all()?;
     Ok(())
+}
+
+/// What Docker and its plugins need to run. Windows spells these names in any case ("Path"), and finds Compose
+/// through ProgramFiles and ProgramData.
+fn passes_to_docker(name: &str) -> bool {
+    ["PATH", "PATHEXT", "HOME", "USERPROFILE", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PROGRAMFILES", "PROGRAMDATA",
+        "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR", "XDG_RUNTIME_DIR", "DOCKER_CONFIG", "LANG"]
+        .iter().any(|kept| name.eq_ignore_ascii_case(kept))
+}
+
+/// An app opened from the Finder gets a PATH without the folders that Docker and its credential helpers are installed to.
+fn mac_path(known: &OsStr, home: Option<&Path>) -> OsString {
+    let extra = ["/usr/local/bin", "/opt/homebrew/bin", "/Applications/Docker.app/Contents/Resources/bin"].map(PathBuf::from);
+    let mut all: Vec<PathBuf> = std::env::split_paths(known).collect();
+    for folder in extra.into_iter().chain(home.map(|h| h.join(".docker/bin"))) {
+        if !all.contains(&folder) {
+            all.push(folder);
+        }
+    }
+    std::env::join_paths(all).unwrap_or_else(|_| known.to_owned())
 }
 
 fn local_docker() -> Command {
@@ -238,10 +259,19 @@ fn local_docker() -> Command {
     docker.args(["--context", "default"])
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     for (key, _) in std::env::vars_os() {
-        let name = key.to_string_lossy();
-        if !matches!(name.as_ref(), "PATH" | "HOME" | "USERPROFILE" | "SYSTEMROOT" | "SystemRoot" | "APPDATA" | "LOCALAPPDATA" | "TEMP" | "TMP" | "TMPDIR" | "XDG_RUNTIME_DIR" | "DOCKER_CONFIG" | "LANG") {
+        if !passes_to_docker(&key.to_string_lossy()) {
             docker.env_remove(key);
         }
+    }
+    if cfg!(target_os = "macos") {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        docker.env("PATH", mac_path(&std::env::var_os("PATH").unwrap_or_default(), home.as_deref()));
+    }
+    #[cfg(windows)]
+    {
+        // CREATE_NO_WINDOW: the app has no console, so each command would open one.
+        use std::os::windows::process::CommandExt;
+        docker.creation_flags(0x0800_0000);
     }
     docker
 }
@@ -293,5 +323,22 @@ mod tests {
         assert!(installed(&tags, model_name(" ollama:demo:small ").unwrap()));
         assert!(!installed(&tags, "demo:large"));
         assert!(model_name("--help").is_err());
+    }
+
+    #[test]
+    fn docker_keeps_what_it_needs_on_every_system() {
+        for name in ["PATH", "Path", "HOME", "SystemRoot", "ProgramFiles", "ProgramData", "windir"] {
+            assert!(passes_to_docker(name), "{name}");
+        }
+        for name in ["DOCKER_HOST", "DOCKER_CONTEXT", "COMPOSE_FILE", "COMPOSE_PROJECT_NAME", "LLM", "BACKEND_AUTH_SECRET"] {
+            assert!(!passes_to_docker(name), "{name}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn docker_is_found_from_the_finder() {
+        let path = mac_path(OsStr::new("/usr/bin:/usr/local/bin"), Some(Path::new("/home/demo")));
+        assert_eq!(path, "/usr/bin:/usr/local/bin:/opt/homebrew/bin:/Applications/Docker.app/Contents/Resources/bin:/home/demo/.docker/bin");
     }
 }
