@@ -251,30 +251,23 @@ def test_stream_caption_strips_cleans_up_child_on_startup_error(monkeypatch: pyt
         spawned.append(proc)
         return proc
 
+    sleeper = [sys.executable, "-c", "import time; time.sleep(10)"]
+
+    # 1) PollSelector init failure kills and reaps the child.
     monkeypatch.setattr(paint.subprocess, "Popen", track_popen)
     monkeypatch.setattr(paint.selectors, "PollSelector", lambda: (_ for _ in ()).throw(RuntimeError("poll init failed")))
-
-    sleeper = [sys.executable, "-c", "import time; time.sleep(10)"]
     with pytest.raises(RuntimeError, match="poll init failed"):
         paint._stream_caption_strips(sleeper, strip_h, lambda _s: [], dedup_thumb, same_picture, timeout=5.0)
-
     assert len(spawned) == 1
     assert spawned[0].poll() is not None
 
+    # 2) Thread.start failure preserves the real exception and closes stderr + kills/reaps child.
+    monkeypatch.undo()
+    monkeypatch.setattr(paint.subprocess, "Popen", track_popen)
+    monkeypatch.setattr(paint.threading.Thread, "start", lambda self: (_ for _ in ()).throw(RuntimeError("thread start failed")))
+    with pytest.raises(RuntimeError, match="thread start failed"):
+        paint._stream_caption_strips(sleeper, strip_h, lambda _s: [], dedup_thumb, same_picture, timeout=5.0)
+    assert len(spawned) == 2
+    assert spawned[1].poll() is not None
+    assert spawned[1].stderr is not None and spawned[1].stderr.closed
 
-def test_stream_caption_strips_falls_back_when_poll_selector_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
-    strip_h = 32
-    frame_size = paint.TRACK_WIDTH * strip_h * 3
-    payload = bytes([30]) * frame_size + bytes([30]) * frame_size + bytes([200]) * frame_size
-    monkeypatch.delattr(paint.selectors, "PollSelector", raising=False)
-    monkeypatch.setattr(
-        paint.subprocess,
-        "run",
-        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout=payload, stderr=b""),
-    )
-
-    first_of, found = paint._stream_caption_strips(
-        ["ffmpeg"], strip_h, lambda s: [(0.1, 0.2, 0.3, float(s[0, 0, 0]) / 255.0)], dedup_thumb, same_picture
-    )
-    assert first_of == [0, 0, 2]
-    assert sorted(found) == [0, 2]

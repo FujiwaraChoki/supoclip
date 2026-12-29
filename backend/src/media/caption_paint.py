@@ -287,26 +287,6 @@ def _stream_caption_strips(
     """
     size = TRACK_WIDTH * strip_h * 3
     workers = min(4, max(1, (os.cpu_count() or 2) // 2))
-    if not hasattr(selectors, "PollSelector"):
-        result = subprocess.run(command, capture_output=True, timeout=timeout)
-        count = len(result.stdout) // size
-        if result.returncode != 0 or not count:
-            reason = result.stderr.decode("utf-8", "replace").strip()[-300:]
-            raise RuntimeError(f"the caption rows could not be decoded: {reason or 'no frames'}")
-        strips = np.frombuffer(result.stdout[:count * size], dtype=np.uint8).reshape(count, strip_h, TRACK_WIDTH, 3)
-        first_of: List[int] = []
-        previous: Optional[np.ndarray] = None
-        for index, strip in enumerate(strips):
-            thumb = dedup_thumb(strip)
-            if same_picture(thumb, previous):
-                first_of.append(first_of[-1])
-            else:
-                first_of.append(index)
-                previous = thumb
-        todo = sorted(set(first_of))
-        with ContextPool(max_workers=workers) as pool:
-            return first_of, dict(zip(todo, pool.map(lambda index: list(detect(strips[index])), todo)))
-
     free_bufs: "queue.Queue[Tuple[memoryview, np.ndarray]]" = queue.Queue()
     for _ in range(workers + 1):
         raw = bytearray(size)
@@ -317,10 +297,10 @@ def _stream_caption_strips(
     proc: Optional[subprocess.Popen] = None
     err_thread: Optional[threading.Thread] = None
     stderr_tail = bytearray()
-    first_of = []
+    first_of: List[int] = []
     futures: List[Tuple[int, Any]] = []
     failed = threading.Event()
-    previous = None
+    previous: Optional[np.ndarray] = None
     remaining = float(timeout)
 
     def _drain_stderr(stream: Any) -> None:
@@ -351,8 +331,9 @@ def _stream_caption_strips(
     try:
         proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
         assert proc.stdout is not None and proc.stderr is not None
-        err_thread = threading.Thread(target=_drain_stderr, args=(proc.stderr,), daemon=True)
-        err_thread.start()
+        thread = threading.Thread(target=_drain_stderr, args=(proc.stderr,), daemon=True)
+        thread.start()
+        err_thread = thread
 
         with ContextPool(max_workers=workers) as pool:
             slot = free_bufs.get()
