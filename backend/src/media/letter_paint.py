@@ -110,11 +110,16 @@ class _FillScratch:
         self._ensure(height * width)
         return self._f3[slot][: height * width * 3].reshape(height, width, 3)
 
+    def clear(self) -> None:
+        self._cap = 0
+        self._f1 = ()
+        self._f3 = ()
+
 
 def _filled_roi(
     area: np.ndarray, mask: np.ndarray, line: float, scratch: _FillScratch
 ) -> Tuple[Tuple[int, int, int, int], np.ndarray, np.ndarray]:
-    """Filled patch and alpha strictly on the active (``laid > 0``) bounding box, bit-exact on all laid pixels."""
+    """Filled patch and alpha strictly on the active (``laid > 0``) bounding box, matching the full-area fill within 1/255 on all laid pixels."""
     height, width = mask.shape
     m_rows, m_cols = np.nonzero(mask.any(axis=1))[0], np.nonzero(mask.any(axis=0))[0]
     if m_rows.size == 0 or m_cols.size == 0:
@@ -247,7 +252,7 @@ def paint_letters(video_path: Path, boxes: Sequence[PaintBox], width: int, heigh
     # Brightness and colours as they are in the file: no matrix, no range, nothing that could shift them.
     reader = subprocess.Popen([
         "ffmpeg", "-v", "error", "-nostdin", "-threads", _DECODE_THREADS, "-i", str(video_path),
-        "-an", "-sn", "-dn", "-map", "0:v:0", "-filter_threads", _FILTER_THREADS,
+        "-map", "0:v:0", "-filter_threads", _FILTER_THREADS,
         "-vf", f"crop={wide}:{tall}:{left}:{top}",
         "-pix_fmt", "yuv444p", "-fps_mode", "passthrough", "-f", "rawvideo", "-",
     ], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -342,7 +347,15 @@ def paint_letters(video_path: Path, boxes: Sequence[PaintBox], width: int, heigh
                 before = mask
             if frame is None and not waiting:
                 break
+        if stopped_early:
+            # One trailing blank frame keeps the last painted patch active when video PTS lands slightly past the nominal frame grid.
+            writer.stdin.write(nothing_view)
         writer.stdin.close()
+        # Release per-frame buffers before waiting on the tail encode so concurrent jobs do not hold them.
+        scratch.clear()
+        nothing_view.release()
+        patch_view.release()
+        del write, patch, nothing, before, waiting
         if stopped_early and reader.poll() is None:
             reader.stdout.close()
             reader.terminate()

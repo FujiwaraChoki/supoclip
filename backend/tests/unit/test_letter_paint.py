@@ -138,12 +138,11 @@ def test_paint_letters_bounds_decoder_and_filter_threads_without_changing_encode
     assert len(seen_cmds) == 2
     reader_cmd, writer_cmd = seen_cmds
 
-    # Reader bounds decoder and filter threads and skips non-video streams.
+    # Reader bounds decoder and filter threads.
     r_in = reader_cmd.index("-i")
     assert reader_cmd[r_in - 2:r_in] == ["-threads", letter_paint._DECODE_THREADS]
     r_ft = reader_cmd.index("-filter_threads")
     assert reader_cmd[r_ft + 1] == letter_paint._FILTER_THREADS
-    assert "-an" in reader_cmd and "-sn" in reader_cmd
 
     # Writer bounds both input decoders and complex filter threads while preserving intermediate x264 args.
     first_i = writer_cmd.index("-i")
@@ -185,8 +184,9 @@ def test_paint_letters_stops_reader_early_after_final_box_and_keeps_tail_and_aud
     assert letter_paint.paint_letters(source, [early_box], W, H, target)
     before, after = _read(source), _read(target)
     assert len(after) == len(before) == 40
-    # Active caption frame has the text painted out while tail frames pass through untouched.
-    assert np.abs(after[6][258:310, 175:310] - clean_frames[6][258:310, 175:310]).max() < 45 < np.abs(before[6][258:310, 175:310] - clean_frames[6][258:310, 175:310]).max()
+    # Active caption frames (including the last captioned frame) have the text painted out while tail frames pass through untouched.
+    for frame_idx in (6, 10):
+        assert np.abs(after[frame_idx][258:310, 175:310] - clean_frames[frame_idx][258:310, 175:310]).max() < 45 < np.abs(before[frame_idx][258:310, 175:310] - clean_frames[frame_idx][258:310, 175:310]).max()
     assert np.abs(after[35] - before[35]).mean() < 2
     # Audio stream is preserved bit-for-bit via stream copy.
     src_audio = subprocess.run(
@@ -198,3 +198,28 @@ def test_paint_letters_stops_reader_early_after_final_box_and_keeps_tail_and_aud
         capture_output=True, text=True, check=True,
     ).stdout.strip()
     assert dst_audio == src_audio
+
+
+def test_paint_letters_keeps_last_captioned_frame_painted_on_off_grid_timestamps(tmp_path):
+    ground = _ground()
+    worded = _worded(ground)
+    source, target = tmp_path / "offgrid.mp4", tmp_path / "offgrid_out.mp4"
+    # Timestamps shifted +2 ms off the nominal 30 fps grid (still accepted by _steady).
+    frames = [worded if 3 <= i <= 20 else ground for i in range(60)]
+    raw = b"".join(frame.tobytes() for frame in frames)
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-y",
+        "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", "30", "-i", "-",
+        "-vf", "settb=1/1000,setpts='if(between(N,1,57),floor(N*1000/30)+2,floor(N*1000/30))'",
+        "-fps_mode", "passthrough", "-enc_time_base", "1/1000", "-video_track_timescale", "1000",
+        "-c:v", "libx264", "-crf", "8", "-pix_fmt", "yuv420p", str(source),
+    ], input=raw, check=True)
+    assert letter_paint._steady(source) == "30/1"
+    box = PaintBox(0.10, 20 / 30.0, 175 / W, 258 / H, 455 / W, 310 / H, 30 / H)
+
+    assert letter_paint.paint_letters(source, [box], W, H, target)
+    before, after = _read(source), _read(target)
+    assert len(after) == len(before) == 60
+    # The final captioned frame (index 20) must still be painted even though its PTS lands past 20/30 s.
+    assert np.abs(after[20][258:310, 175:310] - ground[258:310, 175:310]).max() < 45 < np.abs(before[20][258:310, 175:310] - ground[258:310, 175:310]).max()
+    assert np.abs(after[45] - before[45]).mean() < 2
