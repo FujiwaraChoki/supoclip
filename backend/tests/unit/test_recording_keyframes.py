@@ -2,6 +2,7 @@
 
 import shutil
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 
@@ -13,9 +14,10 @@ def _not_cancelled():
 
 
 @pytest.fixture
-def footage(tmp_path):
+def footage(tmp_path, monkeypatch):
     if not shutil.which("ffprobe") or not shutil.which("ffmpeg"):
         pytest.skip("needs FFmpeg")
+    monkeypatch.setattr(recording, "get_config", lambda: SimpleNamespace(temp_dir=tmp_path))
     path = tmp_path / "a space, a quote ' and 10%.mp4"
     subprocess.run([
         "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=192x108:r=24000/1001:d=30",
@@ -60,7 +62,22 @@ def test_cancel_during_decode_discards_partial_results(footage):
 
     assert recording._key_looks(footage, list(range(1, 21)), 1.0, cancelled) == {}
     assert calls >= 3
-    assert not list(footage.parent.glob("looks-*"))
+    assert not list(footage.parent.glob("videoscale-looks-*"))
+
+
+def test_dense_recording_keeps_independent_seeks(footage, monkeypatch):
+    # A thirty-minute recording with one keyframe a second. The 72 seeks see
+    # only a small fraction of the pictures the sequential decoder would visit.
+    import json
+
+    packets = [{"flags": "K_", "pts": n * 750} for n in range(72)]
+    index = {"format": {"format_name": "mp4", "start_time": "0"},
+             "streams": [{"codec_name": "h264", "time_base": "1/30", "start_time": "0"}], "packets": packets}
+    replies = iter([json.dumps(index).encode(), (b"K_\n" + b"__\n" * 29) * 60])
+    monkeypatch.setattr(recording.subprocess, "run", lambda *a, **kw: SimpleNamespace(stdout=next(replies)))
+    monkeypatch.setattr(recording, "_write_keys", lambda *_: pytest.fail("unexpected sequential scan"))
+    times = [(i + 0.5) * 25 for i in range(72)]
+    assert recording._key_looks(footage, times, 12.5, _not_cancelled) == {}
 
 
 def test_incomplete_packet_index_is_never_paired_with_targets(footage, monkeypatch):

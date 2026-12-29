@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
+from ..config import get_config
 from ..context_pool import ContextPool
 from .capture import key_picture
 
@@ -38,6 +39,7 @@ GRAB_SECONDS = 25.0
 REMEMBERED = 4           # recordings
 GRABBED_BYTES = 48 * 1024 * 1024        # single pictures kept, about 25 kB each
 SCAN_BYTES = 512 * 1024 * 1024          # beyond this, seek directly instead of reading the whole recording
+KEYS_PER_LOOK = 6
 
 
 @dataclass(frozen=True)
@@ -122,6 +124,16 @@ def _seek_keys(path: Path, targets: Sequence[float]) -> Optional[tuple[int, list
     ticks = [int(p["pts"]) for p in packets]
     if num != 1 or rate <= 0 or min(ticks) < 0 or max(ticks) >= 2**31 or ticks != sorted(ticks):
         return None
+    # A full scan of a long recording with frequent keyframes costs more than the
+    # independent seeks. Estimate density from actual packets, not the gaps between
+    # the selected frames (several seeks can land on the same keyframe).
+    probe = subprocess.run([
+        "ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-select_streams", "v:0",
+        "-read_intervals", "0%+60", "-show_entries", "packet=flags", "-of", "csv=p=0", str(path),
+    ], capture_output=True, timeout=6, check=True)
+    keys = sum(line.startswith(b"K") for line in probe.stdout.splitlines())
+    if not keys or keys * max(1.0, targets[-1] / 60) > KEYS_PER_LOOK * len(targets):
+        return None
     return rate, ticks
 
 
@@ -130,12 +142,12 @@ def _write_keys(path: Path, ticks: Sequence[int], folder: Path, cancelled: Calla
     # Group the comparisons to bound the expression depth even on a 140-picture scan.
     terms = [f"eq(pts,{tick})" for tick in sorted(set(ticks))]
     selected = "+".join("(" + "+".join(terms[i:i + 20]) + ")" for i in range(0, len(terms), 20))
-    # Stop early on a recording packed with I-frames. Missing pictures get their own seek.
+    # Keep the same bound if the keyframes become more frequent later in the file.
     command = [
         "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file,pipe", "-filter_threads", "1",
         "-skip_frame", "nokey", "-threads", "1", "-i", str(path), "-map", "0:v:0",
         "-an", "-sn", "-fps_mode", "passthrough", "-enc_time_base", "filter", "-frame_pts", "1",
-        "-vf", f"trim=end_frame={6 * len(ticks)},select='{selected}',scale={SMALL_WIDTH}:-2",
+        "-vf", f"trim=end_frame={KEYS_PER_LOOK * len(ticks)},select='{selected}',scale={SMALL_WIDTH}:-2",
         "-q:v", "4", "-threads", "1", "-f", "image2", "%d.jpg",
     ]
     with subprocess.Popen(command, cwd=folder, stderr=subprocess.DEVNULL) as process:
@@ -164,7 +176,9 @@ def _key_looks(path: Path, times: Sequence[float], reach: float, cancelled: Call
         if index is None or cancelled():
             return {}
         rate, ticks = index
-        with tempfile.TemporaryDirectory(prefix="looks-", dir=path.parent) as folder:
+        # The worker reclaims interrupted videoscale directories in its scratch root.
+        root = Path(get_config().temp_dir)
+        with tempfile.TemporaryDirectory(prefix="videoscale-looks-", dir=root if root.is_dir() else path.parent) as folder:
             if not _write_keys(path.resolve(), ticks, Path(folder), cancelled):
                 return {}
             results: dict[float, Optional[Look]] = {}
