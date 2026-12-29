@@ -101,7 +101,7 @@ end of a run itself.
   remarks and results as plain text and cards. A slow machine first gets fewer pixels.
 - **Live data** (`hooks/use-learning.ts`): `useLiveLearning(onEvent?)` keeps the stored run current. However many
   components use it, a tab holds one stream, only while something can still change. `useLearning().replace(run)` puts
-  an answer of the API in place.
+  an answer of the API in place. While it listens and the tab can be seen, it tells the API so (`watching`), for the email.
 - **Work in the sidebar** (`lib/activities.ts`, `components/app/activity-cards.tsx`) is a general list: anything that runs
   in the background can `put` an activity and gets a card, on phones a bar above the navigation. Learning is one source
   (`learning-activity.tsx`).

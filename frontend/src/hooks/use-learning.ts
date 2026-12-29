@@ -5,8 +5,9 @@ import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-quer
 
 import { useSession } from "@/lib/auth-client";
 import {
-  applyEvent, fetchLearning, learningKeys, NO_LEARNING, type LearningAccess, type LearningEvent, type LearningRun,
+  applyEvent, fetchLearning, learningKeys, NO_LEARNING, sayWatching, type LearningAccess, type LearningEvent, type LearningRun,
 } from "@/lib/style-learning";
+import { createTraceId } from "@/lib/trace-fetch";
 
 const EVENTS = ["run", "clip", "note", "step"] as const;
 type Listener = (event: LearningEvent) => void;
@@ -14,6 +15,10 @@ type Listener = (event: LearningEvent) => void;
 /** The open stream of a run. Everybody on the page shares it: the sidebar, the learning screen, the page itself. */
 type Stream = { listeners: Set<Listener>; recent: { id: string; event: LearningEvent }[]; close: () => void };
 const streams = new Map<string, Stream>();
+/** This tab, for the API. */
+const TAB = createTraceId();
+/** The API forgets a tab after 40 s. */
+const WATCHING_MS = 15_000;
 
 const isAfter = (a: string, b: string) => {
   const [x, y] = [a, b].map((id) => id.split("-").map(Number));
@@ -59,8 +64,15 @@ function openStream(client: QueryClient, user: string | undefined, run: string):
       }, Math.min(60_000, 1000 * 2 ** failures++));
     };
   };
+  // The stream stays open in a hidden tab, so the page says by itself whether somebody can see it.
+  const tell = () => { void sayWatching(run, TAB, document.hidden).catch(() => {}); };
+  const watching = setInterval(() => { if (!document.hidden) tell(); }, WATCHING_MS);
+  document.addEventListener("visibilitychange", tell);
+  if (!document.hidden) tell();
   stream.close = () => {
     clearTimeout(timer);
+    clearInterval(watching);
+    document.removeEventListener("visibilitychange", tell);
     source.close();
     streams.delete(run);
   };
