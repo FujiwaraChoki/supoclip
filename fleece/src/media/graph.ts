@@ -122,48 +122,129 @@ export async function buildGraph(video: ResolvedVideo, overlay: string | undefin
 }
 
 /**
- * Lays the scenes over the footage. Blending is done in RGB, because with halved chroma coloured letters get dull edges.
- * Going there and back costs as much as encoding, so only the rows and frames that have something on them do: the video
- * is cut into those stretches and the ones in between, and joined again.
+ * Lays the scenes over the footage. Normal bands convert each unique overlay picture once before `fps` into
+ * alpha-weighted `yuva420p` (premultiply, 2x2 box-average, unpremultiply) and blend directly onto the `yuv420p`
+ * footage, preserving coloured text edges and keeping untouched footage lossless without per-frame YUV<->RGB
+ * conversions. Bands with continuous per-frame animations (such as `wave@1` or `data-loop`) have no frame reuse,
+ * so they keep the original `scale` `gbrp` path instead.
  */
-function overlayChains({ width, height, fps }: ResolvedVideo, footage: string, input: number, bands: Band[], frames: number): string[] {
-  const parts: { from: number; to: number; band?: Band }[] = [];
+export function overlayChains({ width, height, fps, layers }: ResolvedVideo, footage: string, input: number, bands: Band[], frames: number): string[] {
+  const parts: { from: number; to: number; band?: Band; index?: number }[] = [];
   let done = 0;
-  for (const band of bands) {
+  bands.forEach((band, index) => {
     if (band.from > done) parts.push({ from: done, to: band.from });
-    parts.push({ from: band.from, to: band.to, band });
+    parts.push({ from: band.from, to: band.to, band, index });
     done = band.to;
-  }
+  });
   if (done < frames) parts.push({ from: done, to: frames });
 
   const labels = (name: string, count: number): string => Array.from({ length: count }, (_, i) => `[${name}${i}]`).join("");
-  const chains = [`${footage}format=yuv420p,split=${parts.length}${labels("part", parts.length)}`];
-  // A picture that stays for many frames is decoded once, and repeated here.
+  const rects = bands.map((band) => bandRect(band, height));
+  const dual = bands.some((b) => b.strip) && bands.some((b) => !b.strip);
+  const chains = [
+    parts.length > 1
+      ? `${footage}format=yuv420p,split=${parts.length}${labels("part", parts.length)}`
+      : `${footage}format=yuv420p[part0]`,
+  ];
+
+  // Split each raw overlay track per active band before time-trimming, cropping and converting, so distant bands
+  // never convert their bounding union or pictures outside their time range.
+  const rawInput = new Map<number, string>();
   let track = 0;
   for (const narrow of [false, true]) {
-    const scenes = bands.flatMap(({ strip }, i) => !!strip === narrow ? [`[scene${i}]`] : []);
-    if (!scenes.length) continue;
-    chains.push(`[${input}:v:${track}]fps=${fps}:start_time=0,split=${scenes.length}${scenes.join("")}`);
+    const entries = bands.flatMap((band, index) => !!band.strip === narrow ? [{ index, rect: rects[index]! }] : []);
+    if (!entries.length) continue;
+    const active = entries.filter(({ rect }) => rect.bottom > rect.top);
+    if (active.length === 1) {
+      rawInput.set(active[0]!.index, `[${input}:v:${track}]`);
+    } else if (active.length > 1) {
+      chains.push(`[${input}:v:${track}]split=${active.length}${active.map(({ index }) => `[raw${index}]`).join("")}`);
+      for (const { index } of active) rawInput.set(index, `[raw${index}]`);
+    }
     track++;
   }
-  parts.forEach(({ from, to, band }, i) => {
+
+  parts.forEach(({ from, to, band, index }, i) => {
     const cut = `trim=start_frame=${from}:end_frame=${to},${onFrames(fps)}`;
-    if (!band) return void chains.push(`[part${i}]${cut}[done${i}]`);
-    const rows = (offset = 0) => `crop=${width}:${band.bottom - band.top}:0:${band.top - offset}`;
-    const { strip } = band;
-    // A band can span a scene change. Restore transparent rows only if the shared bounds go outside the strip.
-    const above = strip && (band.top < strip.top || band.bottom > strip.top + strip.height)
-      ? `pad=${width}:${height}:0:${strip.top}:color=black@0,${rows()}` : rows(strip?.top);
+    if (!band || index === undefined) return void chains.push(`[part${i}]${cut}[done${i}]`);
+    const rect = rects[index]!;
+    const bandHeight = rect.bottom - rect.top;
+    if (bandHeight <= 0) return void chains.push(`[part${i}]${cut}[done${i}]`);
+
+    const raw = rawInput.get(index)!;
+    // Dual-track movies cap held runs at 15 frames (mov.ts); keep 15 frames of lead when a band can start mid-hold.
+    const startFrame = dual ? Math.max(0, from - 15) : from;
+    const trimBounds = [
+      ...(startFrame > 0 ? [`start=${((startFrame - 0.5) / fps).toFixed(6)}`] : []),
+      ...(to < frames ? [`end=${((to + 0.5) / fps).toFixed(6)}`] : []),
+    ];
+    const preTrim = trimBounds.length ? `trim=${trimBounds.join(":")},` : "";
+    const padTop = Math.max(0, rect.srcTop - rect.top);
+    const padBottom = Math.max(0, rect.bottom - rect.srcBottom);
+    const cropY = Math.max(0, rect.top - rect.srcTop);
+    const srcHeight = rect.srcBottom - rect.srcTop;
+    const prep = padTop > 0 || padBottom > 0
+      ? `pad=${width}:${srcHeight + padTop + padBottom}:0:${padTop}:color=black@0,crop=${width}:${bandHeight}:0:${cropY},`
+      : cropY > 0 || bandHeight < srcHeight
+        ? `crop=${width}:${bandHeight}:0:${cropY},`
+        : "";
+
+    if (hasContinuousLayer(layers ?? [], from / fps, to / fps)) {
+      const above = `${raw}${preTrim}${prep}format=gbrap,fps=${fps}:start_time=0,${cut}[above${i}]`;
+      const toRgb = "scale=in_color_matrix=bt709:in_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,format=gbrp";
+      const toYuv = "scale=out_color_matrix=bt709:out_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,format=yuv420p";
+      if (rect.top === 0 && rect.bottom === height) {
+        chains.push(
+          `[part${i}]${cut},${toRgb}[below${i}]`,
+          above,
+          `[below${i}][above${i}]overlay=format=gbrp:alpha=straight:eof_action=pass,${toYuv}[done${i}]`,
+        );
+      } else {
+        chains.push(
+          `[part${i}]${cut},split[under${i}][rows${i}]`,
+          `[rows${i}]crop=${width}:${bandHeight}:0:${rect.top},${toRgb}[below${i}]`,
+          above,
+          `[below${i}][above${i}]overlay=format=gbrp:alpha=straight:eof_action=pass,${toYuv}[blended${i}]`,
+          `[under${i}][blended${i}]overlay=0:${rect.top}[done${i}]`,
+        );
+      }
+      return;
+    }
+
     chains.push(
-      `[part${i}]${cut},split[under${i}][rows${i}]`,
-      `[rows${i}]${rows()},scale=in_color_matrix=bt709:in_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,format=gbrp[below${i}]`,
-      `[scene${bands.indexOf(band)}]${cut},${above},format=gbrap[above${i}]`,
-      `[below${i}][above${i}]overlay=format=gbrp:alpha=straight:eof_action=pass,scale=out_color_matrix=bt709:out_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,format=yuv420p[blended${i}]`,
-      `[under${i}][blended${i}]overlay=0:${band.top}[done${i}]`,
+      `${raw}${preTrim}${prep}split[b${index}a][b${index}b]`,
+      `[b${index}a]scale=out_color_matrix=bt709:out_range=tv:flags=neighbor+accurate_rnd,format=yuva420p,extractplanes=y+a[b${index}y][b${index}al]`,
+      `[b${index}b]format=gbrap,premultiply=inplace=1,scale=iw/2:ih/2:flags=area,unpremultiply=inplace=1,scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd,format=yuv444p,extractplanes=u+v[b${index}u][b${index}v]`,
+      `[b${index}y][b${index}u][b${index}v][b${index}al]mergeplanes=map0s=0:map0p=0:map1s=1:map1p=0:map2s=2:map2p=0:map3s=3:map3p=0:format=yuva420p,fps=${fps}:start_time=0,${cut}[above${i}]`,
+      `[part${i}]${cut}[below${i}]`,
+      `[below${i}][above${i}]overlay=0:${rect.top}:format=yuv420:alpha=straight:eof_action=pass[done${i}]`,
     );
   });
   const join = parts.length > 1 ? `concat=n=${parts.length}:v=1:a=0,` : "";
   return [...chains, `${labels("done", parts.length)}${join}${onFrames(fps)},setparams=${BT709}[picture]`];
+}
+
+/** Layers that animate continuously every frame (`wave@1` or `data-loop`), yielding no frame reuse for pre-`fps` conversion. */
+function hasContinuousLayer(layers: ResolvedVideo["layers"], fromSec: number, toSec: number): boolean {
+  return layers.some((layer) =>
+    layer.start < toSec && layer.end > fromSec &&
+    (layer.template.id.startsWith("wave@") || layer.expanded.html.includes("data-loop="))
+  );
+}
+
+/**
+ * Even-aligned output row bounds for a band intersected with its source track (strip or full frame).
+ * Keeping both edges even aligns 2x2 chroma downsampling with the yuv420p chroma grid even when a strip starts on an odd row.
+ */
+function bandRect(band: Band, height: number): { top: number; bottom: number; srcTop: number; srcBottom: number } {
+  const srcTop = band.strip ? band.strip.top : 0;
+  const srcBottom = band.strip ? band.strip.top + band.strip.height : height;
+  const rawTop = Math.max(band.top, srcTop);
+  const rawBottom = Math.min(band.bottom, srcBottom);
+  if (rawBottom <= rawTop) return { top: 0, bottom: 0, srcTop, srcBottom };
+  const top = Math.max(0, rawTop - (rawTop % 2));
+  const bottom = Math.min(height - (height % 2), rawBottom + (rawBottom % 2));
+  return { top, bottom: bottom > top ? bottom : 0, srcTop, srcBottom };
 }
 
 /** Where an item is on the output: its first frame, its length, and the part of it inside the window. */
