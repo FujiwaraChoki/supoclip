@@ -9,10 +9,13 @@ Times here are seconds in the file on this machine. A YouTube job may hold only 
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 import subprocess
+import tempfile
 import threading
+import time
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,6 +37,7 @@ SMALL_WIDTH = 480
 GRAB_SECONDS = 25.0
 REMEMBERED = 4           # recordings
 GRABBED_BYTES = 48 * 1024 * 1024        # single pictures kept, about 25 kB each
+SCAN_BYTES = 512 * 1024 * 1024          # beyond this, seek directly instead of reading the whole recording
 
 
 @dataclass(frozen=True)
@@ -87,8 +91,103 @@ def _moment(path: Path, at: float, reach: float) -> Optional[Look]:
     if found is not None and len(found[1]) > 500:
         # Rounded down: a little earlier is still read as this picture, a little later may be the next one.
         return Look(math.floor(found[0] * 100) / 100, found[1])
+    return _at(path, at)
+
+
+def _at(path: Path, at: float) -> Optional[Look]:
     jpeg = _grab(path, at)
     return Look(round(at, 2), jpeg) if jpeg else None
+
+
+def _seek_keys(path: Path, targets: Sequence[float]) -> Optional[tuple[int, list[int]]]:
+    """The first video packet of each independent seek, in the stream's time base."""
+    # Use the same rounded seek positions as key_picture. DTS can precede PTS
+    # by several frames, so picking the last PTS before a target isn't equivalent.
+    intervals = ",".join(f"{target:.3f}%+#1" for target in targets)
+    probe = subprocess.run([
+        "ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-select_streams", "v",
+        "-read_intervals", intervals, "-show_entries",
+        "packet=pts,flags:stream=codec_name,time_base,start_time:format=start_time,format_name",
+        "-of", "json", str(path),
+    ], capture_output=True, timeout=6, check=True)
+    info = json.loads(probe.stdout)
+    stream, = info["streams"]
+    container, packets = info["format"], info["packets"]
+    # Other demuxers can land on different packets. Some decoders also ignore skip_frame.
+    if ("mp4" not in container["format_name"].split(",") or stream["codec_name"] != "h264"
+            or float(container["start_time"]) != 0 or float(stream["start_time"]) != 0
+            or len(packets) != len(targets) or not all("K" in p["flags"] for p in packets)):
+        return None
+    num, rate = map(int, stream["time_base"].split("/"))
+    ticks = [int(p["pts"]) for p in packets]
+    if num != 1 or rate <= 0 or min(ticks) < 0 or max(ticks) >= 2**31 or ticks != sorted(ticks):
+        return None
+    return rate, ticks
+
+
+def _write_keys(path: Path, ticks: Sequence[int], folder: Path, cancelled: Callable[[], bool]) -> bool:
+    """Decode in presentation order, with the timestamp on the JPEG itself, including for B-frames."""
+    # Group the comparisons to bound the expression depth even on a 140-picture scan.
+    terms = [f"eq(pts,{tick})" for tick in sorted(set(ticks))]
+    selected = "+".join("(" + "+".join(terms[i:i + 20]) + ")" for i in range(0, len(terms), 20))
+    # Stop early on a recording packed with I-frames. Missing pictures get their own seek.
+    command = [
+        "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file,pipe", "-filter_threads", "1",
+        "-skip_frame", "nokey", "-threads", "1", "-i", str(path), "-map", "0:v:0",
+        "-an", "-sn", "-fps_mode", "passthrough", "-enc_time_base", "filter", "-frame_pts", "1",
+        "-vf", f"trim=end_frame={6 * len(ticks)},select='{selected}',scale={SMALL_WIDTH}:-2",
+        "-q:v", "4", "-threads", "1", "-f", "image2", "%d.jpg",
+    ]
+    with subprocess.Popen(command, cwd=folder, stderr=subprocess.DEVNULL) as process:
+        deadline = time.monotonic() + GRAB_SECONDS
+        try:
+            while not cancelled() and time.monotonic() < deadline:
+                try:
+                    return process.wait(timeout=0.1) == 0
+                except subprocess.TimeoutExpired:
+                    continue
+            return False
+        finally:
+            if process.poll() is None:
+                process.kill()
+
+
+def _key_looks(path: Path, times: Sequence[float], reach: float, cancelled: Callable[[], bool]) -> dict[float, Optional[Look]]:
+    """A missing entry needs an independent seek. None means the key frame is out of reach."""
+    if not 12 <= len(times) <= CLOSE_LOOKS or path.suffix.lower() not in {".mp4", ".mov"} or cancelled():
+        return {}
+    try:
+        if path.stat().st_size > SCAN_BYTES:
+            return {}
+        targets = [at + reach for at in times]
+        index = _seek_keys(path.resolve(), targets)
+        if index is None or cancelled():
+            return {}
+        rate, ticks = index
+        with tempfile.TemporaryDirectory(prefix="looks-", dir=path.parent) as folder:
+            if not _write_keys(path.resolve(), ticks, Path(folder), cancelled):
+                return {}
+            results: dict[float, Optional[Look]] = {}
+            for at, target, tick in zip(times, targets, ticks):
+                file = Path(folder) / f"{tick}.jpg"
+                if not file.exists() or file.stat().st_size <= 500:
+                    continue
+                # showinfo measures from -ss in stream ticks. Keep the original seek
+                # unless both supported print precisions agree to the hundredth.
+                seek = (round(float(f"{target:.3f}") * 1000) * rate + 500) // 1000
+                offset = (tick - seek) / rate
+                if "e" in f"{offset:.6g}":
+                    continue
+                seconds = [target + float(format(offset, spec)) for spec in (".6g", ".6f")]
+                if all(abs(second - at) > reach for second in seconds):
+                    results[at] = None
+                elif all(abs(second - at) <= reach for second in seconds):
+                    shown = {math.floor(max(0.0, second) * 100) / 100 for second in seconds}
+                    if len(shown) == 1:
+                        results[at] = Look(shown.pop(), file.read_bytes())
+            return results
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError):
+        return {}
 
 
 def _different(looks: Sequence[Look]) -> list[Look]:
@@ -129,8 +228,18 @@ def looks(path: Path, cancelled: Callable[[], bool] = lambda: False, *, most: in
                 return _seen[key]
         count = min(most, int(duration / apart))
         times = [duration * (i + 0.5) / count for i in range(count)] if count >= FEWEST else []
+        reach = duration / count / 2 if times else 0.0
+        keys = _key_looks(path, times, reach, cancelled)
+
+        def moment(at: float) -> Optional[Look]:
+            if cancelled():
+                return None
+            if at not in keys:
+                return _moment(path, at, reach)
+            return keys[at] or _at(path, at)
+
         with ContextPool(max_workers=3, thread_name_prefix="recording") as pool:
-            grabbed = list(pool.map(lambda at: None if cancelled() else _moment(path, at, duration / count / 2), times))
+            grabbed = list(pool.map(moment, times))
         if cancelled():
             return []
         found = _different([look for look in grabbed if look])
