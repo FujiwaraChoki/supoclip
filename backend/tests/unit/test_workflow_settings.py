@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.media.captions import build_point_label_ass
+from src.edit_fx.contracts import EditStyle
 from src.media.render_ranges import burned_hook_title, point_labels_for
 from src.services.video_service import VideoService
 from src.workflows.assembly import RecapDraftIn, RecapPointIn, coverage_slices, fit_recap, recap_beat_cap
@@ -158,6 +159,14 @@ def test_hook_title_off_keeps_the_name_and_stops_the_burn_in():
     apply_output_settings(_spec("recap", hook_title=False), [segment])
     assert segment["hook_title"] == "Title"
     assert burned_hook_title(segment) is None
+
+
+def test_a_learned_look_without_a_title_has_none_in_any_renderer():
+    segment = {"hook_title": "Title"}
+    untitled = EditStyle(intensity="bold", look={"title": {"show": False}})
+    assert burned_hook_title(segment, untitled) is None
+    assert burned_hook_title(segment, EditStyle(intensity="bold", look={})) == "Title"
+    assert burned_hook_title({**segment, "hide_title": True}) is None, "a batch render whose effects could not be planned"
 
 
 @pytest.mark.asyncio

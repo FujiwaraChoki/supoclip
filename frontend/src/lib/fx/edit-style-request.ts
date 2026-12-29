@@ -160,6 +160,11 @@ export function parseEditStylePreference(value: unknown): Partial<EditStyle> | u
   return Object.keys(compact).length ? compact : undefined;
 }
 
+/** Picking a caption style, font, size or colour by hand puts away the captions of a learned look: people get the ones they see. */
+export function withPickedCaptions(style: EditStyle): EditStyle {
+  return style.look && !style.look.template_captions ? { ...style, look: { ...style.look, template_captions: true } } : style;
+}
+
 export function isEditStyleActive(style: EditStyle): boolean {
   return style.intensity !== "off";
 }

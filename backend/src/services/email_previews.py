@@ -181,6 +181,16 @@ def clip_still(video_path: Path, deadline: _Deadline, *, samples: int = 3) -> Op
     return _encode(center_crop(image, 9 / 16 if height > width else 1.0), CLIP_WIDTH)
 
 
+def poster_preview(jpeg: bytes, title: str) -> Optional[ClipPreview]:
+    """A stored poster at a clip still's size and shape."""
+    image = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+    if image is None:
+        return None
+    height, width = image.shape[:2]
+    still = _encode(center_crop(image, 9 / 16 if height > width else 1.0), CLIP_WIDTH)
+    return ClipPreview(image=still, title=title) if still else None
+
+
 def youtube_thumbnail(video_id: str, deadline: _Deadline) -> Optional[bytes]:
     # maxres is missing on some videos; hq always exists but is letterboxed 4:3.
     for name in ("maxresdefault", "hqdefault"):

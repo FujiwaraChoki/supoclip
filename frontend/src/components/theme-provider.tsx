@@ -7,7 +7,7 @@ import { createContext, useContext, useEffect, useState } from "react";
 // Routes that only exist inside the signed-in app. They use the saved theme
 // from the first paint. Everything else (landing, marketing, auth, share
 // pages) has no dark design and stays light.
-const APP_ROUTE = /^\/(list|tasks|settings|analytics|admin)(\/|$)/;
+const APP_ROUTE = /^\/(list|tasks|learn|settings|analytics|admin)(\/|$)/;
 
 const AppThemeScope = createContext<(active: boolean) => void>(() => {});
 

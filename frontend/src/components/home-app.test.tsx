@@ -3,6 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { invalidateWorkspaces } from "@/hooks/use-workspace";
+import { lookFromPreset, presetFromLook } from "@/lib/clip-presets";
+import { DEFAULT_EDIT_STYLE } from "@/lib/fx/core/types";
+import { DEFAULT_OWN_LOOK } from "@/lib/own-look";
 import { uploadVideoFile } from "@/lib/video-upload";
 import { WORKFLOWS } from "@/lib/workflows";
 import HomeApp from "./home-app";
@@ -1052,6 +1055,23 @@ describe("dynamic edits", () => {
     fireEvent.change(urlInput(), { target: { value: LINK } });
     const body = await submit("Generate clips");
     expect(body.pause_threshold_ms).toBe(800);
+  });
+
+  it("remembers a learned preset exactly, and lets go of its look when no preset is picked", async () => {
+    const font = { fontSize: 72, fontColor: "#FFFFFF" };
+    const settings: Record<string, unknown> = { ...presetFromLook({ ...lookFromPreset({ settings: {}, logo: null }), ...font, editStyle: { ...DEFAULT_EDIT_STYLE, intensity: "bold", look: DEFAULT_OWN_LOOK } }).settings, clip_length: "medium" };
+    const preset = { id: "p1", name: "Loud", settings, logo: null, updated_at: "1" };
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => String(input).includes("/api/presets") ? Response.json({ presets: [preset] }) : answer(input, init));
+    savedCreateSettings = { editStyle: settings.edit_style, preset: { id: "p1", version: "1", font } };
+    await renderWithEdits();
+    const chip = await screen.findByRole("button", { name: "Presets: Loud" });
+    expect(within(chip).queryByText("Edited")).toBeNull();
+    fireEvent.click(chip);
+    fireEvent.click(await screen.findByRole("button", { name: "No preset" }));
+    fireEvent.change(urlInput(), { target: { value: LINK } });
+    const body = await submit("Generate clips");
+    expect(body.edit_style).toEqual({ intensity: "bold" });
   });
 
   it("saves the edit style and brings it back", async () => {

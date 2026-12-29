@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_serializer
 
 # The fonts Fleece ships (fleece/fonts). A learned font is the closest of these.
 OWN_FONTS: tuple[str, ...] = (
@@ -63,3 +63,12 @@ class OwnLook(_Strict):
     title: OwnTitle = OwnTitle()
     pace: Literal["slow", "normal", "fast"] = "normal"   # how often the picture changes
     notes: str = Field(default="", max_length=MAX_NOTES_CHARS)   # one or two sentences for the planner
+    # Another caption style was picked by hand afterwards: the captions are that template's, the title and pace stay.
+    template_captions: bool = False
+
+    @model_serializer(mode="wrap")
+    def _omit_unset(self, handler):
+        data = handler(self)
+        if not data.get("template_captions"):
+            data.pop("template_captions", None)
+        return data

@@ -1922,6 +1922,8 @@ class VideoService:
                 # Rule 1: off + legacy template is checked first, so FX → legacy never resolves.
                 segment.pop("fleece_plan", None)
                 return segment
+            if burned_hook_title(segment, job.style) is None:
+                segment["hide_title"] = True        # the batch render reads the segment, also when its effects fail
             async with gate:
                 try:
                     resolved = await run_in_thread(
@@ -1940,7 +1942,7 @@ class VideoService:
                         template=caption_template,
                         task_id=job.task_id,
                         clip_index=job.clip_index,
-                        hook_title=burned_hook_title(segment),
+                        hook_title=burned_hook_title(segment, job.style),
                         max_clip_seconds=float(segment.get("max_seconds") or max_clip_seconds),
                         # Placements are already planned above; their windows keep cues off the cutaways.
                         broll=_ready(list(segment.get("broll") or [])),
@@ -2065,7 +2067,7 @@ class VideoService:
                             template=caption_template,
                             task_id=fx.task_id,
                             clip_index=fx.clip_index,
-                            hook_title=burned_hook_title(segment),
+                            hook_title=burned_hook_title(segment, fx.style),
                             max_clip_seconds=max_clip_seconds,
                             broll=broll_task,
                             cached_beats=fx.cached_beats,
@@ -2104,7 +2106,7 @@ class VideoService:
                         caption_template,
                         output_format,
                         keep_ranges,
-                        burned_hook_title(segment),
+                        burned_hook_title(segment, fx.style if fx is not None else None),
                         extend_to_sentence=False,
                         layout_report=render_report,
                         broll_overlays=broll_overlays,

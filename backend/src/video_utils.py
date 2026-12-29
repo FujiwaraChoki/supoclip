@@ -1793,7 +1793,7 @@ def _render_fx_ladder(
                         serious=plan.sensitivity == "serious", sfx=plan.style.sfx and not _is_hushed(recording_path, effective_keep_ranges), captions=add_subtitles,
                         font_color=fx_font_color(template, font_color), pinned_y=caption_y if caption_y_pinned else None,
                         gaming=bool(plan_report.get("game")) or plan_report.get("kind") == "gaming" and _shows_a_game(plan_report),
-                        funny=plan.mood == "funny",
+                        funny=plan.mood == "funny", own=plan.style.look,
                     ),
                     bleeps=bleeps,
                     text_band=source_caption_band,

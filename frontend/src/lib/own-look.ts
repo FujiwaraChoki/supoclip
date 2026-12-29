@@ -60,6 +60,7 @@ export function parseOwnLook(value: unknown): OwnLook | undefined {
     title: fields(value.title, DEFAULT_OWN_LOOK.title, TITLE),
     pace: oneOf("slow", "normal", "fast")(value.pace) ? (value.pace as Pace) : "normal",
     notes: typeof value.notes === "string" ? value.notes.slice(0, 300) : "",
+    ...(value.template_captions === true ? { template_captions: true as const } : {}),
   };
 }
 

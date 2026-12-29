@@ -48,6 +48,9 @@ async def reference_index(db, storage):
         "SELECT source_file_path FROM social_posts WHERE status = 'publishing' AND source_file_path IS NOT NULL"
     ))
     clips |= {row.source_file_path for row in rows}
+    # Clips somebody added to learn their style from, until the run lets go of them.
+    rows = await db.execute(text("SELECT reference FROM style_learning_clips WHERE reference IS NOT NULL"))
+    clips |= {row.reference for row in rows}
     rows = await db.execute(text("SELECT DISTINCT s.url, s.type FROM sources s JOIN tasks t ON t.source_id = s.id"))
     rows = list(rows)
     sources = {row.url for row in rows}
@@ -124,6 +127,7 @@ async def referenced(db, reference: str, storage: MediaStorage, *, prefix=False,
         SELECT EXISTS(SELECT 1 FROM generated_clips WHERE file_path = :path)
             OR EXISTS(SELECT 1 FROM sources s JOIN tasks t ON t.source_id = s.id WHERE s.url = :url)
             OR EXISTS(SELECT 1 FROM social_posts WHERE status = 'publishing' AND source_file_path = :path)
+            OR EXISTS(SELECT 1 FROM style_learning_clips WHERE reference = :path)
             OR EXISTS(
                 SELECT 1 FROM media_upload_sessions
                 WHERE state = 'completed' AND (video_path = :url OR storage_reference = ANY(CAST(:candidates AS text[])))
@@ -205,7 +209,7 @@ def local_orphan_candidates(storage: MediaStorage):
     """Old files on this machine's disk. Sidecars follow their video."""
     cutoff = time.time() - storage.config.media_orphan_grace_seconds
     root = Path(storage.config.temp_dir)
-    for folder in ("uploads", "clips", "exports"):
+    for folder in ("uploads", "clips", "exports", "learning"):
         directory = root / folder
         if directory.exists():
             for path in entries(directory):
@@ -217,8 +221,8 @@ def local_orphan_candidates(storage: MediaStorage):
                 continue
             if path.is_file() and re.fullmatch(r"[A-Za-z0-9_-]{11}\.(?:mp4|webm|mkv|m4a|transcription\.mp3|assemblyai\.mp3|part)", path.name):
                 yield str(path), False
-            # Reclaim interrupted staging directories, including legacy providers.
-            elif path.is_dir() and path.name.startswith(("proxy-", "apify-", "rapidapi-", "oxy-", "videoscale-", "ytdl-")):
+            # Reclaim interrupted staging directories, including legacy providers, and clips of a learning that was killed.
+            elif path.is_dir() and path.name.startswith(("proxy-", "apify-", "rapidapi-", "oxy-", "videoscale-", "ytdl-", "learn-")):
                 if max((modified(p) for p in entries(path)), default=0) < cutoff:
                     yield str(path), True
     editor = root / "editor"
@@ -254,6 +258,11 @@ def stored_orphan_candidates(storage: MediaStorage):
                 relative_parts = PurePosixPath(parent).relative_to(PurePosixPath(storage.key(kind))).parts
                 if len(relative_parts) == 2 and not group["has_video"] and group["latest"] < cutoff:
                     yield storage.reference(parent), True
+        # An upload whose process died between storing the clip and writing its row.
+        for page in storage.client.get_paginator("list_objects_v2").paginate(Bucket=storage.bucket, Prefix=storage.key("learning") + "/"):
+            for obj in page.get("Contents", []):
+                if obj["LastModified"].timestamp() < cutoff:
+                    yield storage.reference(obj["Key"]), False
         groups = {}
         prefix = storage.key("editor") + "/"
         for page in storage.client.get_paginator("list_objects_v2").paginate(Bucket=storage.bucket, Prefix=prefix):

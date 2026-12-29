@@ -451,6 +451,25 @@ describe("task page dynamic edits", () => {
     expect(settingsBodies[0]).not.toHaveProperty("edit_style");
   });
 
+  it("keeps captions picked by hand over the learned ones, also after another change", async () => {
+    const look = { captions: { size: 90 }, pace: "fast" };
+    serveFx(task({ edit_style: { intensity: "bold", look }, font_color: "#FF0000" }), [clip(1)]);
+    renderPage();
+    let sheet = await openRestyle();
+    fireEvent.click(within(sheet).getByRole("checkbox", { name: "Template default" }));
+    fireEvent.click(within(sheet).getByRole("button", { name: "Apply to All Clips" }));
+    await waitFor(() => expect(settingsBodies).toHaveLength(1));
+    const picked = { captions: { size: 90 }, pace: "fast", template_captions: true };
+    expect(settingsBodies[0]).toMatchObject({ font_color: null, edit_style: { look: picked } });
+
+    await waitFor(() => expect(screen.queryByText("Rendering edits…")).not.toBeInTheDocument(), { timeout: 5000 });
+    sheet = await openRestyle();
+    fireEvent.click(within(sheet).getByRole("switch", { name: "Music" }));
+    fireEvent.click(within(sheet).getByRole("button", { name: "Apply to All Clips" }));
+    await waitFor(() => expect(settingsBodies).toHaveLength(2));
+    expect(settingsBodies[1]).toMatchObject({ edit_style: { music: false, look: picked } });
+  }, 15000);
+
   it("shows a failed job with a retry that sends the settings again", async () => {
     jobStates = [{ status: "failed", kind: "settings", progress: 0, error: { code: "CLIP_JOB_FAILED", message: "The renderer ran out of time." } }];
     serveFx(task({ edit_style: { intensity: "bold" } }), [clip(1)]);

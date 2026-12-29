@@ -78,7 +78,7 @@ import { useAwaitPlanChange } from "@/lib/queries/settings-preferences";
 import { formatMoney, useProratedUpgradePrice } from "@/lib/queries/upgrade-preview";
 import { FontSelectOption, type FontOption } from "@/components/font-select-option";
 import { DEFAULT_EDIT_STYLE, isFxTemplate, type EditStyle } from "@/lib/fx/core/types";
-import { editStylePreference, fxCreateFields, offeredFxTemplates, sendableCaptionTemplate, withFleeceDefault } from "@/lib/fx/edit-style-request";
+import { editStylePreference, fxCreateFields, offeredFxTemplates, sendableCaptionTemplate, withFleeceDefault, withPickedCaptions } from "@/lib/fx/edit-style-request";
 
 const NO_FONTS: FontOption[] = [];
 const NO_TEMPLATES: CaptionTemplate[] = [];
@@ -213,6 +213,8 @@ export default function HomeApp({ agentMoved = false, preview }: {
   const editStylesInfo = useEditStylesInfo(Boolean(session?.user?.id));
   const fxEnabled = editStylesInfo?.enabled === true;
   const [editStyle, setEditStyle] = useState<EditStyle>(DEFAULT_EDIT_STYLE);
+  /** A caption setting changed by the person themselves: from then on theirs count, not the ones a preset learned. */
+  const byHand = <T,>(set: (value: T) => void) => (value: T) => { set(value); setEditStyle(withPickedCaptions); };
   /** The intensity is a choice (made here, saved, or a preset's), not just where the form starts. */
   const [editsChosen, setEditsChosen] = useState(false);
   const [outputFormat, setOutputFormat] = useState<OutputFormat>("vertical");
@@ -230,6 +232,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
   // The show's logo, and the saved preset the settings came from (with the version applied, so a teammate's change is picked up).
   const [logo, setLogo] = useState<LogoPlacement | null>(null);
   const [presetRef, setPresetRef] = useState<CreateSettings["preset"] | null>(null);
+  const [presetsOpen, setPresetsOpen] = useState(false);
 
   // What to make. Hidden, and always plain highlights, unless the server enables workflows.
   const router = useRouter();
@@ -287,6 +290,14 @@ export default function HomeApp({ agentMoved = false, preview }: {
     setWorkflow(requestedWorkflow);
     router.replace("/", { scroll: false });
   }, [requestedWorkflow, router]);
+
+  // "/?presets=open": back from learning styles, with the new presets in the menu.
+  const showPresets = searchParams.get("presets") === "open";
+  useEffect(() => {
+    if (!showPresets) return;
+    setPresetsOpen(true);
+    router.replace("/", { scroll: false });
+  }, [showPresets, router]);
 
   useEffect(() => {
     try { window.localStorage.setItem(WORKFLOW_STORAGE_KEY, workflow); } catch { /* storage blocked: still works for this visit */ }
@@ -491,11 +502,12 @@ export default function HomeApp({ agentMoved = false, preview }: {
             setClipLength(preferences.clipLength);
           }
           // Caption defaults from Settings; anything picked here meanwhile wins.
-          const captionDefaults = savedCaptionDefaults(preferences);
+          const saved = parseCreateSettings(preferences?.createSettings);
+          const captionDefaults = { ...savedCaptionDefaults(preferences), ...saved.preset?.font };
           setFontFamily((current) => current ?? captionDefaults.fontFamily);
           setFontSize((current) => current ?? captionDefaults.fontSize);
           setFontColor((current) => current ?? captionDefaults.fontColor);
-          if (preferences) applyCreateSettings(parseCreateSettings(preferences.createSettings));
+          if (preferences) applyCreateSettings(saved);
         })
         .catch(() => {})
         .finally(() => { if (!cancelled) setIsClipLengthLoading(false); });
@@ -557,9 +569,11 @@ export default function HomeApp({ agentMoved = false, preview }: {
   const presets = presetsQuery.data;
   const selectedPreset = presets?.find((preset) => preset.id === presetRef?.id) ?? null;
 
-  /** Show a preset in the form. Leaving presets keeps the settings but takes the show's logo off. */
+  /** Show a preset in the form. Leaving presets keeps the settings but takes off what the form doesn't show: the show's logo
+   *  and the captions and title learned from clips. */
   function selectPreset(preset: ClipPreset | null, keepLook = false) {
     setPresetRef(preset ? { id: preset.id, version: preset.updated_at } : null);
+    if (!preset) setEditStyle((style) => ({ ...style, look: undefined }));
     if (keepLook) return;
     if (!preset) { setLogo(null); return; }
     const next = lookFromPreset(preset);
@@ -702,7 +716,13 @@ export default function HomeApp({ agentMoved = false, preview }: {
   // A tour step about something inside the settings menu opens it on that section (idempotent: an open menu stays
   // open). The menu is the composer's own popover, driven through its trigger and tabs.
   const settingsOpenedByTour = useRef(false);
+  const presetsOpenedByTour = useRef(false);
   const openSettingsSection = useCallback((id: string) => {
+    if (id === "presets") {
+      presetsOpenedByTour.current = true;
+      setPresetsOpen(true);
+      return;
+    }
     const trigger = document.querySelector<HTMLElement>('[data-tour="composer-settings"]');
     if (!trigger) return;
     // The popover's rows mount a frame or two after the trigger opens it: keep looking briefly.
@@ -727,6 +747,8 @@ export default function HomeApp({ agentMoved = false, preview }: {
     const trigger = document.querySelector<HTMLElement>('[data-tour="composer-settings"]');
     if (settingsOpenedByTour.current && trigger?.getAttribute("aria-expanded") === "true") trigger.click();
     settingsOpenedByTour.current = false;
+    if (presetsOpenedByTour.current) setPresetsOpen(false);
+    presetsOpenedByTour.current = false;
   }, [endWorkflowPreview]);
 
   const chooseWorkflow = (next: Workflow) => {
@@ -880,7 +902,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
         return;
       }
       const data = await response.json();
-      if (data?.font?.name) setFontFamily(data.font.name);
+      if (data?.font?.name) byHand(setFontFamily)(data.font.name);
       await queryClient.invalidateQueries({ queryKey: createOptionKeys.fonts });
     } catch (uploadError) {
       console.error("Failed to upload font:", uploadError);
@@ -1071,7 +1093,8 @@ export default function HomeApp({ agentMoved = false, preview }: {
       // Kept while the feature is off for this account, so it comes back when the flag does.
       ...(Object.keys(rememberedEdits).length ? { editStyle: rememberedEdits } : {}),
       ...(logo ? { logo } : {}),
-      ...(presetRef ? { preset: presetRef } : {}),
+      // The defaults below can't hold a preset's white or its big letters.
+      ...(presetRef ? { preset: { ...presetRef, font: { fontSize, fontColor } } } : {}),
       ...(Number.isInteger(Number(pauseThresholdMs)) && Number(pauseThresholdMs) >= 250 && Number(pauseThresholdMs) <= 3000 ? { pauseThresholdMs: Number(pauseThresholdMs) } : {}),
     },
     // Back to the template's own look is stored as the stock defaults, which read back as "not customized".
@@ -1643,7 +1666,8 @@ export default function HomeApp({ agentMoved = false, preview }: {
                 </Button>
               )}
 
-              <ComposerPresets presets={presets} failed={presetsQuery.isError} selected={selectedPreset} look={look} disabled={controlsDisabled} onSelect={selectPreset} />
+              <ComposerPresets presets={presets} failed={presetsQuery.isError} selected={selectedPreset} look={look} templates={availableTemplates} disabled={controlsDisabled}
+                open={presetsOpen} onOpenChange={setPresetsOpen} onSelect={selectPreset} />
 
               <ComposerSettings
                 label={t("composerSettings.chip")}
@@ -1717,7 +1741,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
                   ) }] : []),
                   { id: "captions", label: t("captions"), value: captionSummary, action: <Switch id="add-captions" aria-label={t("captions")} checked={addSubtitles} onCheckedChange={setAddSubtitles} disabled={controlsDisabled} />, content: (
                       <div className={cn("space-y-3", !addSubtitles && "pointer-events-none opacity-50")} inert={!addSubtitles}>
-                        <CaptionStyleTiles options={captionOptions} value={shownTemplate} onChange={setCaptionTemplate} disabled={controlsDisabled} />
+                        <CaptionStyleTiles options={captionOptions} value={shownTemplate} onChange={byHand(setCaptionTemplate)} disabled={controlsDisabled} />
                         {captionDescription && <p className="text-xs text-muted-foreground">{captionDescription}</p>}
                         <Disclosure label={t("customize")} count={customCount} open={customizeOpen ?? customized} onOpenChange={setCustomizeOpen} className="pt-1">
                           <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_132px]">
@@ -1738,7 +1762,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
                           {availableFonts.length > FONT_SEARCH_THRESHOLD && (
                             <Input value={fontSearch} onChange={(e) => setFontSearch(e.target.value)} placeholder={t("searchFonts")} className="h-8" />
                           )}
-                          <Select value={fontFamily ?? FONT_TEMPLATE_DEFAULT_VALUE} onValueChange={(value) => setFontFamily(value === FONT_TEMPLATE_DEFAULT_VALUE ? null : value)}>
+                          <Select value={fontFamily ?? FONT_TEMPLATE_DEFAULT_VALUE} onValueChange={(value) => byHand(setFontFamily)(value === FONT_TEMPLATE_DEFAULT_VALUE ? null : value)}>
                             <SelectTrigger className="w-full"><SelectValue placeholder={t("templateDefault")} /></SelectTrigger>
                             <SelectContent>
                               <SelectItem value={FONT_TEMPLATE_DEFAULT_VALUE}>{t("templateDefault")}</SelectItem>
@@ -1750,18 +1774,18 @@ export default function HomeApp({ agentMoved = false, preview }: {
                           </Select>
                           {fontLoadError && <p className="text-xs text-amber-700 dark:text-amber-400">{fontLoadError}</p>}
                         </div>
-                        <CaptionSizeControl value={fontSize} onChange={setFontSize} disabled={controlsDisabled} />
+                        <CaptionSizeControl value={fontSize} onChange={byHand(setFontSize)} disabled={controlsDisabled} />
                         <div className="space-y-2">
                           <p className="text-sm">{t("color")}</p>
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <button type="button" onClick={() => setFontColor(null)} className={cn("h-7 rounded-md px-2.5 text-xs", fontColor === null ? "bg-foreground text-background" : "bg-muted hover:bg-accent")}>{t("template")}</button>
+                            <button type="button" onClick={() => byHand(setFontColor)(null)} className={cn("h-7 rounded-md px-2.5 text-xs", fontColor === null ? "bg-foreground text-background" : "bg-muted hover:bg-accent")}>{t("template")}</button>
                             {COLOR_SWATCHES.map((color) => (
-                              <button key={color} type="button" onClick={() => setFontColor(color)} title={color} aria-label={t("captionColor", { color })}
+                              <button key={color} type="button" onClick={() => byHand(setFontColor)(color)} title={color} aria-label={t("captionColor", { color })}
                                 className={cn("size-7 rounded-full border-2 transition-transform hover:scale-110", fontColor === color ? "border-foreground" : "border-border")}
                                 style={{ backgroundColor: color }} />
                             ))}
                             <label className="relative size-7 cursor-pointer overflow-hidden rounded-full border-2 border-dashed border-border" title={t("customColor")}>
-                              <input type="color" value={fontColor ?? "#FFFFFF"} onChange={(e) => setFontColor(e.target.value)} className="absolute inset-0 cursor-pointer opacity-0" aria-label={t("customCaptionColor")} />
+                              <input type="color" value={fontColor ?? "#FFFFFF"} onChange={(e) => byHand(setFontColor)(e.target.value)} className="absolute inset-0 cursor-pointer opacity-0" aria-label={t("customCaptionColor")} />
                               <span className="absolute inset-1 rounded-full bg-[conic-gradient(red,yellow,lime,cyan,blue,magenta,red)]" />
                             </label>
                           </div>

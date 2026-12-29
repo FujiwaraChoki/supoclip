@@ -41,6 +41,8 @@ CREATE TABLE IF NOT EXISTS learned_styles (
     name VARCHAR(80) NOT NULL,
     -- As clip_presets.settings, with the look in edit_style.look.
     settings JSONB NOT NULL,
+    -- As clip_presets.logo: the show's logo somebody added before saving.
+    logo JSONB,
     -- What these clips do that a preset can't, in the run's language.
     limits JSONB NOT NULL DEFAULT '[]'::jsonb,
     kept BOOLEAN NOT NULL DEFAULT true,

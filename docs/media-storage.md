@@ -126,8 +126,8 @@ of the web and API containers (`docs/observability.md`). A ~2 GB upload that
 has already been accepted by `client_max_body_size` can still fail when
 `proxy_read_timeout` is about 150 seconds, because the proxy is waiting for
 response headers while the body is still moving. On the `www` server, the
-`/api/upload` location (and on the `api` server, `POST /upload`, for clients
-that upload directly) should stream the body and wait long enough to cover a
+`/api/upload` and `/api/style-learning` locations (and on the `api` server, `POST /upload`
+and `/learn/clips`, for clients that upload directly) should stream the body and wait long enough to cover a
 slow connection plus the short local fsync:
 
 ```nginx

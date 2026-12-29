@@ -1,1 +1,310 @@
-{}
+{
+  "loading": "Wird geladen …",
+  "cancel": "Abbrechen",
+  "close": "Schließen",
+  "create": "Erstellen",
+  "openFailed": "Diese Seite konnte nicht geöffnet werden. Versuch es noch einmal.",
+  "discardFailed": "Das konnte nicht verworfen werden. Versuch es noch einmal.",
+  "menu": {
+    "learn": "Von deinen Clips lernen",
+    "learnHint": "Füge fertige Clips hinzu und bekomm Vorlagen, die dazu passen.",
+    "run": {
+      "adding": "Füge weitere Clips hinzu.",
+      "learning": "SupoClip sieht sich deine Clips an.",
+      "ready": "Deine Stile sind fertig. Wähle, welche du behältst.",
+      "failed": "Das hat nicht geklappt. Sieh nach, was hilft.",
+      "saved": "Füge fertige Clips hinzu und bekomm Vorlagen, die dazu passen.",
+      "cancelled": "Füge fertige Clips hinzu und bekomm Vorlagen, die dazu passen."
+    },
+    "edit": "{name} bearbeiten",
+    "editShort": "Bearbeiten",
+    "delete": "{name} löschen",
+    "deleteShort": "Löschen"
+  },
+  "delete": {
+    "title": "„{name}“ löschen?",
+    "body": "Du kannst sie dann nicht mehr für neue Videos verwenden. Clips, die du schon damit gemacht hast, bleiben, wie sie sind.",
+    "confirm": "Vorlage löschen",
+    "done": "„{name}“ gelöscht",
+    "failed": "Das konnte nicht gelöscht werden. Versuch es noch einmal."
+  },
+  "sample": {
+    "title": "Jeden Montag eine Folge",
+    "line": "Wir haben jeden *Montag* eine Folge veröffentlicht, und die Leute haben darauf *gewartet*",
+    "alt": "Ein Beispielvideo in diesem Stil"
+  },
+  "edit": {
+    "title": "Vorlage bearbeiten",
+    "preview": "Vorschau auf einem Beispielvideo",
+    "name": "Name",
+    "tellAi": "Sag der KI, was anders sein soll",
+    "color": "Textfarbe",
+    "spokenWord": "Gesprochenes Wort",
+    "keyWord": "Schlüsselwort",
+    "size": "Größe",
+    "sizes": {
+      "small": "Klein",
+      "medium": "Mittel",
+      "large": "Groß"
+    },
+    "position": "Position",
+    "places": {
+      "auto": "Auto",
+      "top": "Oben",
+      "middle": "Mitte",
+      "bottom": "Unten"
+    },
+    "capitals": "Nur Großbuchstaben",
+    "video": "Video",
+    "fill": "Bild füllen",
+    "whole": "Ganzes Bild",
+    "cuts": "Schnitte",
+    "paces": {
+      "slow": "Ruhig",
+      "normal": "Normal",
+      "fast": "Schnell"
+    },
+    "pauses": "Pausen",
+    "pauseOptions": {
+      "keep": "Behalten",
+      "cut": "Lange kürzen",
+      "tight": "Fast alle kürzen"
+    },
+    "lengths": {
+      "auto": "Auto",
+      "short": "15–30 s",
+      "medium": "30–60 s",
+      "long": "1–2 Min."
+    },
+    "delete": "Löschen",
+    "keepsClips": "Fertige Clips ändern sich nicht.",
+    "unsaved": "Du hast ungespeicherte Änderungen.",
+    "discard": "Verwerfen",
+    "save": "Speichern"
+  },
+  "correct": {
+    "open": "Mit KI korrigieren",
+    "label": "Was soll anders sein?",
+    "placeholder": "Was soll anders sein? Z. B. kleinere Untertitel",
+    "send": "Vorlage korrigieren",
+    "busy": "Wird korrigiert: „{wish}“",
+    "undo": "Rückgängig",
+    "limit": "Du hast alle Korrekturen für heute verbraucht. Morgen geht es weiter.",
+    "unavailable": "Die KI ist gerade nicht erreichbar. Es wurde nichts geändert. Versuch es in ein paar Minuten noch einmal.",
+    "notPossible": "Das kann eine Vorlage nicht. Es wurde nichts geändert.",
+    "failed": "Das hat nicht geklappt. Es wurde nichts geändert. Versuch es noch einmal."
+  },
+  "ideas": {
+    "recolor": "{color} statt {other}",
+    "highlight": "Gesprochenes Wort einfärben",
+    "smaller": "Kleinere Untertitel",
+    "bigger": "Größere Untertitel",
+    "noTitle": "Kein Titel",
+    "addTitle": "Mit Titel",
+    "addCaptions": "Mit Untertiteln",
+    "fill": "Bild füllen",
+    "whole": "Ganzes Bild zeigen",
+    "faster": "Schneller schneiden",
+    "shorter": "Kürzere Clips"
+  },
+  "colors": {
+    "white": "Weiß",
+    "black": "Schwarz",
+    "gray": "Grau",
+    "red": "Rot",
+    "orange": "Orange",
+    "yellow": "Gelb",
+    "green": "Grün",
+    "turquoise": "Türkis",
+    "blue": "Blau",
+    "purple": "Lila",
+    "pink": "Rosa"
+  },
+  "rows": {
+    "captions": "Untertitel",
+    "title": "Titel",
+    "framing": "Bildausschnitt",
+    "pace": "Tempo",
+    "length": "Länge"
+  },
+  "describe": {
+    "noCaptions": "Keine Untertitel",
+    "standardCaptions": "Standard-Untertitel",
+    "standardTitle": "Standardtitel am Anfang",
+    "noTitle": "Kein Titel",
+    "letters": "{letters, select, upper {Großbuchstaben} lower {Kleinbuchstaben} other {Schrift}} in {font}, {size, select, small {klein} large {groß} other {mittelgroß}}",
+    "text": "in <c>{color}</c>",
+    "outline": "Umriss in <c>{color}</c>",
+    "box": "auf einem Kasten in <c>{color}</c>",
+    "card": "auf einer Karte in <c>{color}</c>",
+    "spoken": {
+      "color": "gesprochenes Wort in <c>{color}</c>",
+      "box": "gesprochenes Wort auf <c>{color}</c>"
+    },
+    "key": {
+      "color": "Schlüsselwort in <c>{color}</c>",
+      "box": "Schlüsselwort auf <c>{color}</c>"
+    },
+    "words": "{count, plural, one {Wort für Wort} other {bis zu # Wörter auf einmal}}",
+    "place": {
+      "top": "oben",
+      "middle": "in der Mitte",
+      "bottom": "unten"
+    },
+    "stays": "bleibt stehen",
+    "starts": "in den ersten Sekunden",
+    "framing": {
+      "vertical": "Füllt das Bild und folgt der Person, die spricht",
+      "vertical_fit": "Ganzes Bild mit unscharfen Rändern",
+      "vertical_pan": "Schwenkt zu der Person, die spricht",
+      "vertical_split": "Zwei Personen übereinander",
+      "original": "Das Format des Originalvideos"
+    },
+    "pace": {
+      "slow": "Wenige Schnitte",
+      "normal": "Regelmäßige Schnitte",
+      "fast": "Schnelle Schnitte"
+    },
+    "pauses": {
+      "keep": "natürliche Pausen bleiben",
+      "cut": "lange Pausen gekürzt",
+      "tight": "fast alle Pausen gekürzt"
+    },
+    "length": {
+      "auto": "15 bis 60 Sekunden, je nach Moment",
+      "short": "15 bis 30 Sekunden",
+      "medium": "30 bis 60 Sekunden",
+      "long": "1 bis 2 Minuten"
+    }
+  },
+  "add": {
+    "title": "Von deinen Clips lernen",
+    "body": "Füge fertige Clips hinzu, die dir gefallen. SupoClip erkennt deine Stile und macht aus jedem eine Vorlage."
+  },
+  "agent": {
+    "title": "Lass es deinen Agenten machen",
+    "body": "Er findet deine Clips, fragt, was du ändern möchtest, und lädt sie hoch.",
+    "prompt": {
+      "help": "Hilf mir, SupoClip meinen Schnittstil beizubringen. Es sieht sich Clips an, die ich schon fertig habe, und macht aus jedem Stil eine Vorlage.",
+      "guide": "Lies zuerst {url}. Dort steht, wie du Clips hochlädst.",
+      "clips": "Frag mich, wo meine fertigen Clips liegen, oder biete an, danach zu suchen. Such nur dort, wo ich Ja sage.",
+      "pick": "Such 10 bis 20 Clips aus, zeig mir die Liste und warte auf mein OK, bevor du sie hochlädst. Ändere oder lösche keine meiner Dateien.",
+      "changes": "Frag mich, ob ab jetzt etwas anders sein soll, zum Beispiel größere Untertitel oder kein Titel, und gib das weiter.",
+      "only": "Frag mich sonst nichts. Die Stile findet SupoClip selbst heraus.",
+      "finish": "Wenn du fertig bist, sag mir, dass ich in SupoClip auf „Lernen starten“ drücken soll.",
+      "key": "Schlüssel:"
+    },
+    "copy": "Prompt kopieren",
+    "copied": "Kopiert",
+    "show": "Schlüssel zeigen",
+    "hide": "Schlüssel verbergen",
+    "keyHidden": "verborgen",
+    "keyFailed": "Es konnte kein Schlüssel erstellt werden. Versuch es noch einmal.",
+    "note": "Für Agenten, die Dateien auf deinem Computer öffnen können, zum Beispiel Claude Code, Codex oder Cursor. Der Schlüssel kann nur hier Clips hinzufügen und gilt 24 Stunden.",
+    "status": {
+      "waiting": "Warten auf deinen Agenten",
+      "adding": "Dein Agent fügt Clips hinzu",
+      "done": "Dein Agent ist fertig"
+    },
+    "told": "Was anders werden soll:"
+  },
+  "drop": {
+    "title": "Clips hier ablegen",
+    "over": "Loslassen zum Hinzufügen",
+    "body": "Dateien oder ein ganzer Ordner. Am besten 10 bis 20 Clips.",
+    "files": "Dateien auswählen",
+    "folder": "Ordner auswählen",
+    "limits": "Je 3 Sekunden bis 5 Minuten, bis zu 300 MB",
+    "nothing": "Darin sind keine Videos."
+  },
+  "clips": {
+    "title": "Deine Clips",
+    "count": "Deine Clips ({count} von {max})",
+    "empty": "Hier erscheinen Clips, sobald sie ankommen, von dir oder deinem Agenten.",
+    "remove": "{name} entfernen",
+    "uploading": "{name} wird hochgeladen",
+    "retry": "Noch einmal",
+    "removeFailed": "{name} konnte nicht entfernt werden. Versuch es noch einmal."
+  },
+  "problems": {
+    "notVideo": "ist kein Video.",
+    "tooBig": "ist größer als 300 MB.",
+    "length": "muss zwischen 3 Sekunden und 5 Minuten lang sein.",
+    "duplicate": "ist schon da.",
+    "full": "passt nicht mehr: Es ist Platz für 20 Clips.",
+    "closed": "kann gerade nicht hinzugefügt werden.",
+    "failed": "wurde nicht hochgeladen.",
+    "more": "{count, plural, one {und # weitere} other {und # weitere}}",
+    "clear": "Alle ausblenden",
+    "left": "{count, plural, one {# Clip wurde weggelassen} other {# Clips wurden weggelassen}}: Es ist Platz für {max}. Entferne welche, um andere hinzuzufügen.",
+    "tomorrow": "kann heute nicht mehr hinzugefügt werden: Das waren viele Clips."
+  },
+  "start": {
+    "button": "Lernen starten",
+    "first": "Füge mindestens {count} Clips hinzu.",
+    "more": "{count, plural, one {Noch ein Clip, dann geht es los.} other {Noch # Clips, dann geht es los.}}",
+    "uploading": "{count, plural, one {Ein Clip wird noch hochgeladen.} other {# Clips werden noch hochgeladen.}}",
+    "ready": "Du kannst jetzt starten. Mit ein paar Clips mehr wird es genauer.",
+    "plenty": "{count} Clips sind reichlich.",
+    "limit": "Öfter geht es heute nicht. Deine Clips sind morgen noch da.",
+    "notEnough": "Füge zuerst mindestens {count} Clips hinzu.",
+    "failed": "Das Lernen konnte nicht starten. Deine Clips sind noch da. Versuch es noch einmal."
+  },
+  "logo": {
+    "add": "Logo hinzufügen",
+    "change": "Logo ändern",
+    "title": "Logo für „{name}“",
+    "body": "Es kommt auf jeden Clip, den du mit dieser Vorlage machst. Zieh es an die Stelle, an der du es haben willst."
+  },
+  "results": {
+    "title": "{count, plural, one {Wir haben einen Stil gefunden} other {Wir haben # Stile gefunden}}",
+    "body": "Die Namen sind nur Vorschläge, nenn sie, wie du willst. Wenn ein Stil noch nicht ganz passt, sag, was nicht stimmt, und er wird korrigiert.",
+    "yours": "Dein Clip",
+    "preview": "Neues Video, diese Vorlage",
+    "play": "{name} abspielen",
+    "pause": "{name} anhalten",
+    "show": "{name} zeigen",
+    "name": "Name der Vorlage",
+    "rename": "{name} umbenennen",
+    "from": "{count, plural, one {Aus einem Clip gelernt} other {Aus # Clips gelernt}}",
+    "limits": "Das kann eine Vorlage noch nicht: {limits}",
+    "noLimits": "Alles, was wir in diesen Clips gesehen haben, lässt sich nachmachen.",
+    "remove": "Entfernen",
+    "removeStyle": "{name} entfernen",
+    "removed": "„{name}“ entfernt",
+    "putBack": "Zurückholen",
+    "odd": "{count, plural, one {Ein Clip hat nicht zu den anderen gepasst.} other {# Clips haben nicht zu den anderen gepasst.}}",
+    "oddBody": "Für einen Stil brauchen wir mindestens {count} Clips.",
+    "unread": "{count, plural, one {Ein Clip konnte nicht gelesen werden.} other {# Clips konnten nicht gelesen werden.}}",
+    "unreadBody": "Die Stile oben sind ohne sie entstanden.",
+    "cleanup": "Deine Clips werden 7 Tage nach dem Speichern gelöscht.",
+    "nothingKept": "Hol einen Stil zurück, um ihn zu speichern.",
+    "save": "{count, plural, one {Eine Vorlage speichern} other {# Vorlagen speichern}}",
+    "saved": "{count, plural, one {Eine Vorlage gespeichert} other {# Vorlagen gespeichert}}",
+    "discard": "Alles verwerfen und gehen",
+    "editFailed": "Das konnte nicht gespeichert werden. Es ist wieder wie vorher.",
+    "saveFailed": "Deine Vorlagen konnten nicht gespeichert werden. Es ist nichts verloren. Versuch es noch einmal.",
+    "limit": "Du hast zu viele Vorlagen. Lösche welche unter „Erstellen“ und speichere dann diese."
+  },
+  "failed": {
+    "no_styles": {
+      "title": "Wir haben keinen Stil gefunden",
+      "body": "Ein Stil braucht mindestens 3 ähnliche Clips, und diese sehen alle verschieden aus. Fang mit mehreren Clips derselben Show neu an."
+    },
+    "clips_unreadable": {
+      "title": "Wir konnten deine Clips nicht lesen",
+      "body": "Zu viele Dateien sind beschädigt oder in einem unbekannten Format. Exportiere sie noch einmal als MP4 und fang neu an."
+    },
+    "learner_unavailable": {
+      "title": "Wir konnten gerade nicht fertig werden",
+      "body": "Die KI, die sich deine Clips ansieht, ist nicht erreichbar. Deine Clips sind noch da. Versuch es in ein paar Minuten noch einmal."
+    },
+    "internal": {
+      "title": "Etwas ist schiefgegangen",
+      "body": "Es liegt nicht an deinen Clips, und sie sind noch da. Versuch es noch einmal."
+    },
+    "retry": "Noch einmal versuchen",
+    "startOver": "Mit anderen Clips neu anfangen",
+    "startOverHint": "Beim Neuanfang werden die hier hinzugefügten Clips gelöscht."
+  }
+}

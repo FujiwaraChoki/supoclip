@@ -1,1 +1,64 @@
-{}
+{
+  "title": "Deine Stile werden gelernt",
+  "start": "Ich schau mir das mal an.",
+  "welcome": "Willkommen zurück.",
+  "again": "Ich versuche es noch einmal.",
+  "looking": "Ich sehe mir Clip {clip} von {total} an.",
+  "comparing": "Jetzt vergleiche ich alle.",
+  "last": "Das waren alle.",
+  "found": "{count, plural, =0 {Fertig.} one {Dein Stil ist gefunden.} other {Deine # Stile sind gefunden.}}",
+  "seeStyles": "{count, plural, =0 {Ergebnis ansehen} one {Deinen Stil ansehen} other {Deine # Stile ansehen}}",
+  "yourStyles": "Deine Stile",
+  "stay": "Du musst nicht warten. Es läuft auch bei geschlossenem Browser weiter, und wir schicken dir eine E-Mail, wenn es fertig ist.",
+  "leave": "Weiterlaufen lassen",
+  "sample": {
+    "title": "Hier steht dein Titel",
+    "captions": "deine|Worte|*genau*|so|wie|du|sprichst"
+  },
+  "failed": {
+    "no_styles": {
+      "title": "Ich habe keinen Stil gefunden.",
+      "text": "Ein Stil braucht mindestens 3 Clips, die sich ähneln. Füge mehr Clips hinzu, die gleich gemacht sind."
+    },
+    "clips_unreadable": {
+      "title": "Ich konnte diese Clips nicht öffnen.",
+      "text": "Die Dateien sind vielleicht beschädigt oder in einem Format, das wir nicht lesen können. Am besten klappt MP4."
+    },
+    "learner_unavailable": {
+      "title": "Gerade kann ich keine Clips ansehen.",
+      "text": "Bei uns antwortet gerade etwas nicht. Deine Clips sind noch da. Versuche es in ein paar Minuten noch einmal."
+    },
+    "internal": {
+      "title": "Etwas ist schiefgelaufen.",
+      "text": "Das lag an uns, nicht an deinen Clips. Sie sind noch da, du kannst es noch einmal versuchen."
+    },
+    "again": "Nochmal versuchen",
+    "otherClips": "Andere Clips nehmen",
+    "dailyLimit": "Für heute ist das Limit erreicht. Versuche es morgen noch einmal.",
+    "tryLater": "Das hat nicht geklappt. Prüfe deine Verbindung und versuche es noch einmal."
+  },
+  "activity": {
+    "adding": {
+      "title": "Aus deinen Clips lernen",
+      "clips": "{count, plural, one {# Clip hinzugefügt} other {# Clips hinzugefügt}}",
+      "byAgent": "Dein Agent fügt Clips hinzu, bisher {count}"
+    },
+    "learning": {
+      "title": "Deine Stile werden gelernt",
+      "clips": "{learned} von {total} Clips",
+      "almost": "Fast fertig"
+    },
+    "ready": {
+      "title": "{count, plural, =0 {Deine Clips sind fertig} one {Dein Stil ist fertig} other {Deine # Stile sind fertig}}",
+      "detail": "Wähle aus, welche du behältst"
+    },
+    "failed": {
+      "title": "Das Lernen wurde unterbrochen",
+      "detail": "Öffnen und nachsehen, warum"
+    }
+  },
+  "activities": {
+    "continue": "Weiter",
+    "label": "Läuft gerade"
+  }
+}

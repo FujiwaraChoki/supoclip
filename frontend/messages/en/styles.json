@@ -1,1 +1,310 @@
-{}
+{
+  "loading": "Loading…",
+  "cancel": "Cancel",
+  "close": "Close",
+  "create": "Create",
+  "openFailed": "Couldn't open this page. Try again.",
+  "discardFailed": "Couldn't discard that. Try again.",
+  "menu": {
+    "learn": "Learn from your clips",
+    "learnHint": "Add clips you've already made and get presets that match them.",
+    "run": {
+      "adding": "Go on adding your clips.",
+      "learning": "SupoClip is looking at your clips.",
+      "ready": "Your styles are ready. Pick the ones to keep.",
+      "failed": "That didn't work. See what you can do.",
+      "saved": "Add clips you've already made and get presets that match them.",
+      "cancelled": "Add clips you've already made and get presets that match them."
+    },
+    "edit": "Edit {name}",
+    "editShort": "Edit",
+    "delete": "Delete {name}",
+    "deleteShort": "Delete"
+  },
+  "delete": {
+    "title": "Delete “{name}”?",
+    "body": "You won't be able to use it for new videos. Clips you've already made with it stay as they are.",
+    "confirm": "Delete preset",
+    "done": "Deleted “{name}”",
+    "failed": "Couldn't delete that. Try again."
+  },
+  "sample": {
+    "title": "I published every Monday",
+    "line": "We would publish an episode every *Monday*, and people started to *wait* for it",
+    "alt": "A sample video in this style"
+  },
+  "edit": {
+    "title": "Edit preset",
+    "preview": "Preview on a sample video",
+    "name": "Name",
+    "tellAi": "Tell AI what to change",
+    "color": "Text color",
+    "spokenWord": "Spoken word",
+    "keyWord": "Key word",
+    "size": "Size",
+    "sizes": {
+      "small": "Small",
+      "medium": "Medium",
+      "large": "Large"
+    },
+    "position": "Position",
+    "places": {
+      "auto": "Auto",
+      "top": "Top",
+      "middle": "Middle",
+      "bottom": "Bottom"
+    },
+    "capitals": "All capitals",
+    "video": "Video",
+    "fill": "Fill the screen",
+    "whole": "Whole picture",
+    "cuts": "Cuts",
+    "paces": {
+      "slow": "Slow",
+      "normal": "Normal",
+      "fast": "Fast"
+    },
+    "pauses": "Pauses",
+    "pauseOptions": {
+      "keep": "Keep",
+      "cut": "Cut long ones",
+      "tight": "Cut most"
+    },
+    "lengths": {
+      "auto": "Auto",
+      "short": "15–30 s",
+      "medium": "30–60 s",
+      "long": "1–2 min"
+    },
+    "delete": "Delete",
+    "keepsClips": "Clips you've already made don't change.",
+    "unsaved": "You have unsaved changes.",
+    "discard": "Discard",
+    "save": "Save changes"
+  },
+  "correct": {
+    "open": "Correct with AI",
+    "label": "What should change?",
+    "placeholder": "What should change? e.g. smaller captions",
+    "send": "Correct the preset",
+    "busy": "Correcting: “{wish}”",
+    "undo": "Undo",
+    "limit": "You've used all corrections for today. You can go on tomorrow.",
+    "unavailable": "AI can't be reached right now. Nothing was changed. Try again in a few minutes.",
+    "notPossible": "A preset can't do that. Nothing was changed.",
+    "failed": "That didn't work. Nothing was changed. Try again."
+  },
+  "ideas": {
+    "recolor": "{color} instead of {other}",
+    "highlight": "Color the spoken word",
+    "smaller": "Smaller captions",
+    "bigger": "Bigger captions",
+    "noTitle": "No title",
+    "addTitle": "Add a title",
+    "addCaptions": "Add captions",
+    "fill": "Fill the screen",
+    "whole": "Show the whole picture",
+    "faster": "Cut faster",
+    "shorter": "Shorter clips"
+  },
+  "colors": {
+    "white": "white",
+    "black": "black",
+    "gray": "gray",
+    "red": "red",
+    "orange": "orange",
+    "yellow": "yellow",
+    "green": "green",
+    "turquoise": "turquoise",
+    "blue": "blue",
+    "purple": "purple",
+    "pink": "pink"
+  },
+  "rows": {
+    "captions": "Captions",
+    "title": "Title",
+    "framing": "Framing",
+    "pace": "Pace",
+    "length": "Length"
+  },
+  "describe": {
+    "noCaptions": "No captions",
+    "standardCaptions": "Standard captions",
+    "standardTitle": "Standard title at the start",
+    "noTitle": "No title",
+    "letters": "{size, select, small {Small} large {Large} other {Medium-sized}} {letters, select, upper {capitals} lower {lowercase letters} other {text}} in {font}",
+    "text": "in <c>{color}</c>",
+    "outline": "<c>{color}</c> outline",
+    "box": "on a <c>{color}</c> box",
+    "card": "on a <c>{color}</c> card",
+    "spoken": {
+      "color": "spoken word in <c>{color}</c>",
+      "box": "<c>{color}</c> box on the spoken word"
+    },
+    "key": {
+      "color": "key word in <c>{color}</c>",
+      "box": "<c>{color}</c> box on the key word"
+    },
+    "words": "{count, plural, one {one word at a time} other {up to # words at a time}}",
+    "place": {
+      "top": "near the top",
+      "middle": "in the middle",
+      "bottom": "near the bottom"
+    },
+    "stays": "stays on",
+    "starts": "for the first seconds",
+    "framing": {
+      "vertical": "Fills the screen and follows the speaker",
+      "vertical_fit": "Whole picture with blurred edges",
+      "vertical_pan": "Pans to whoever is talking",
+      "vertical_split": "Two speakers, one above the other",
+      "original": "The shape of the original video"
+    },
+    "pace": {
+      "slow": "Few cuts",
+      "normal": "A steady rhythm of cuts",
+      "fast": "Quick cuts"
+    },
+    "pauses": {
+      "keep": "natural pauses kept",
+      "cut": "long pauses removed",
+      "tight": "most pauses removed"
+    },
+    "length": {
+      "auto": "15 to 60 seconds, as long as the moment needs",
+      "short": "15 to 30 seconds",
+      "medium": "30 to 60 seconds",
+      "long": "1 to 2 minutes"
+    }
+  },
+  "add": {
+    "title": "Learn from your clips",
+    "body": "Add finished clips you like. SupoClip finds the styles you use and makes a preset for each one."
+  },
+  "agent": {
+    "title": "Let your agent do it",
+    "body": "It finds your clips, asks what you'd change and uploads them.",
+    "prompt": {
+      "help": "Help me teach SupoClip my editing style. It looks at clips I've already finished and turns each style into a preset.",
+      "guide": "Read {url} first. It explains how to upload clips.",
+      "clips": "Ask me where my finished clips are, or offer to look for them. Only search where I say yes.",
+      "pick": "Pick 10 to 20 clips, show me the list and wait for my OK before you upload them. Don't change or delete any of my files.",
+      "changes": "Ask me if I'd like anything to be different from now on, like bigger captions or no title, and pass that on.",
+      "only": "Don't ask me anything else. SupoClip works out the styles by itself.",
+      "finish": "When you're done, tell me to press Start learning in SupoClip.",
+      "key": "Key:"
+    },
+    "copy": "Copy prompt",
+    "copied": "Copied",
+    "show": "Show key",
+    "hide": "Hide key",
+    "keyHidden": "hidden",
+    "keyFailed": "Couldn't make a key. Try again.",
+    "note": "For agents that can open files on your computer, like Claude Code, Codex or Cursor. The key can only add clips here, and stops working after 24 hours.",
+    "status": {
+      "waiting": "Waiting for your agent",
+      "adding": "Your agent is adding clips",
+      "done": "Your agent is done"
+    },
+    "told": "What you'd like to be different:"
+  },
+  "drop": {
+    "title": "Drop your clips here",
+    "over": "Let go to add them",
+    "body": "Files or a whole folder. 10 to 20 clips work best.",
+    "files": "Choose files",
+    "folder": "Choose a folder",
+    "limits": "3 seconds to 5 minutes each, up to 300 MB",
+    "nothing": "No videos in there."
+  },
+  "clips": {
+    "title": "Your clips",
+    "count": "Your clips ({count} of {max})",
+    "empty": "Clips show up here as they arrive, from you or your agent.",
+    "remove": "Remove {name}",
+    "uploading": "Uploading {name}",
+    "retry": "Try again",
+    "removeFailed": "Couldn't remove {name}. Try again."
+  },
+  "problems": {
+    "notVideo": "isn't a video.",
+    "tooBig": "is over 300 MB.",
+    "length": "has to be between 3 seconds and 5 minutes long.",
+    "duplicate": "is already here.",
+    "full": "doesn't fit any more: there is room for 20 clips.",
+    "closed": "can't be added right now.",
+    "failed": "didn't upload.",
+    "more": "{count, plural, one {and # more} other {and # more}}",
+    "clear": "Clear all",
+    "left": "{count, plural, one {# clip was left out} other {# clips were left out}}: there is room for {max}. Remove some to add others.",
+    "tomorrow": "can't be added today: that was a lot of clips."
+  },
+  "start": {
+    "button": "Start learning",
+    "first": "Add at least {count} clips to start.",
+    "more": "{count, plural, one {Add one more clip to start.} other {Add # more clips to start.}}",
+    "uploading": "{count, plural, one {One clip is still uploading.} other {# clips are still uploading.}}",
+    "ready": "You can start now. A few more clips give a closer match.",
+    "plenty": "{count} clips is plenty to learn from.",
+    "limit": "You've started this as often as you can today. Your clips stay here until tomorrow.",
+    "notEnough": "Add at least {count} clips first.",
+    "failed": "Couldn't start. Your clips are still here. Try again."
+  },
+  "logo": {
+    "add": "Add logo",
+    "change": "Change logo",
+    "title": "Logo for “{name}”",
+    "body": "It goes on every clip you make with this preset. Drag it to where you want it."
+  },
+  "results": {
+    "title": "{count, plural, one {We found one style} other {We found # styles}}",
+    "body": "Names are only suggestions, so call them what you like. If a style isn't quite right, say what's wrong and it gets corrected.",
+    "yours": "Your clip",
+    "preview": "New video, this preset",
+    "play": "Play {name}",
+    "pause": "Pause {name}",
+    "show": "Show {name}",
+    "name": "Preset name",
+    "rename": "Rename {name}",
+    "from": "{count, plural, one {Learned from one clip} other {Learned from # clips}}",
+    "limits": "A preset can't do this yet: {limits}",
+    "noLimits": "Everything we saw in these clips can be matched.",
+    "remove": "Remove",
+    "removeStyle": "Remove {name}",
+    "removed": "Removed “{name}”",
+    "putBack": "Put back",
+    "odd": "{count, plural, one {One clip didn't match the others.} other {# clips didn't match the others.}}",
+    "oddBody": "We need at least {count} clips in a style to learn it.",
+    "unread": "{count, plural, one {One clip couldn't be read.} other {# clips couldn't be read.}}",
+    "unreadBody": "The styles above were made without it.",
+    "cleanup": "Your clips are deleted 7 days after you save.",
+    "nothingKept": "Put a style back to save it.",
+    "save": "{count, plural, one {Save one preset} other {Save # presets}}",
+    "saved": "{count, plural, one {Saved one preset} other {Saved # presets}}",
+    "discard": "Discard all and leave",
+    "editFailed": "Couldn't save that, so it's back to how it was.",
+    "saveFailed": "Couldn't save your presets. Nothing is lost. Try again.",
+    "limit": "You have too many presets. Delete some under Create, then save these."
+  },
+  "failed": {
+    "no_styles": {
+      "title": "We couldn't find a style",
+      "body": "A style needs at least 3 clips that look alike, and these all look different. Start over with several clips of the same show."
+    },
+    "clips_unreadable": {
+      "title": "We couldn't read your clips",
+      "body": "Too many of the files are damaged or in a format we don’t know. Export them again as MP4 and start over."
+    },
+    "learner_unavailable": {
+      "title": "We couldn't finish just now",
+      "body": "The AI that looks at your clips can’t be reached. Your clips are still here. Try again in a few minutes."
+    },
+    "internal": {
+      "title": "Something went wrong",
+      "body": "It’s not your clips, and they are still here. Try again."
+    },
+    "retry": "Try again",
+    "startOver": "Start over with other clips",
+    "startOverHint": "Starting over deletes the clips you added here."
+  }
+}

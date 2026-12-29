@@ -1,0 +1,266 @@
+{
+ "heavy": {
+  "look": {
+   "captions": {
+    "font": "Anton",
+    "case": "upper",
+    "size": 92,
+    "color": "#FFFFFF",
+    "highlight": "spoken",
+    "highlight_style": "box",
+    "highlight_color": "#22C55E",
+    "background": null,
+    "background_opacity": 1.0,
+    "outline": 5,
+    "outline_color": "#000000",
+    "shadow": true,
+    "position": 0.7,
+    "max_words": 3
+   },
+   "title": {
+    "show": false,
+    "style": "card",
+    "font": "Inter",
+    "case": "as_spoken",
+    "size": 72,
+    "color": "#0B0B10",
+    "background": "#FFFFFF",
+    "accent": null,
+    "position": 0.16,
+    "stay": false
+   },
+   "pace": "fast",
+   "notes": ""
+  },
+  "templates": {
+   "caption-own@1": "<template-info name=\"caption-own\" version=\"1\" kind=\"caption\" min=\"0.05s\" max=\"12s\" regions=\"top center bottom\"\n  use=\"Captions the way one creator makes them.\" avoid=\"Anybody else's clips.\"></template-info>\n\n<prop name=\"words\" type=\"list\" min=\"1\" max=\"24\" required lands>The words of this moment, in spoken order.\n  <prop name=\"text\" type=\"text\" max=\"60\" required>One word as it should be read.</prop>\n  <prop name=\"key\" type=\"boolean\">An important word.</prop>\n  <prop name=\"emoji\" type=\"emoji\">A picture of the word, right behind it.</prop>\n</prop>\n\n<example duration=\"1.2\">{ \"props\": { \"words\": [{ \"text\": \"this\" }, { \"text\": \"is\" }, { \"text\": \"how\", \"key\": true }] }, \"at\": { \"words.0\": 0, \"words.1\": 0.3, \"words.2\": 0.6 } }</example>\n\n<style>\n  .line { width: 100%; word-break: keep-all; text-wrap: balance; font: 800 92px/1.24 var(--font-body); text-transform: uppercase; color: #FFFFFF; -webkit-text-stroke: 0.1087em #000000; paint-order: stroke fill; stroke-linejoin: round; filter: drop-shadow(0 0.03em 0.05em rgb(0 0 0 / 0.6)) drop-shadow(0 0 0.24em rgb(0 0 0 / 0.4)); word-spacing: 0.1em }\n  .word { position: relative; isolation: isolate; display: inline-block }\n  .on { color: #FFFFFF; -webkit-text-stroke: 0 }\n  .on::before { content: \"\"; position: absolute; z-index: -1; inset: 0.04em -0.13em; border-radius: 0.18em; background: #22C55E }\n  .emoji { display: inline-block; font-size: 0.94em; line-height: 0.9; margin-left: 0.16em; -webkit-text-stroke: 0 }\n</style>\n\n<scene>\n  <p class=\"line\" dir=\"auto\" fit=\"1\"><span class=\"word\" each=\"words\" on=\"@item\" off=\"@next\">{{item.text}}<span class=\"emoji\" if=\"item.emoji\"> {{item.emoji}}</span></span></p>\n</scene>\n",
+   "hook@100": "<template-info name=\"hook\" version=\"100\" kind=\"scene\" min=\"1s\" max=\"4s\" verbatim regions=\"top center bottom\"\n  use=\"The title the way one creator makes it.\" avoid=\"Anybody else's clips.\"></template-info>\n\n<prop name=\"before\" type=\"text\" max=\"200\" required fact>The words up to the key, or all of them.</prop>\n<prop name=\"key\" type=\"text\" max=\"60\" fact>The word that counts.</prop>\n<prop name=\"after\" type=\"text\" max=\"200\" fact>The rest.</prop>\n<prop name=\"joined\" type=\"boolean\" default=\"false\">True in a script without spaces between words.</prop>\n\n<example duration=\"2.8\">{ \"props\": { \"before\": \"Nobody warned me about\", \"key\": \"the bill\" } }</example>\n\n<style>\n  .title { position: absolute; left: 50%; top: 107px; width: min(900px, 100%); translate: -50% clamp(-267px, -50%, calc(1573px - 100%)); text-wrap: balance; line-break: strict; text-transform: none; color: #0B0B10; font: 800 72px/1.340 \"Inter\", \"Inter\", var(--font-display) }\n  .strip { display: inline; padding: 0.095em 0.4em; border-radius: 0.26em; background: #FFFFFF; box-decoration-break: clone }\n  .key { color: inherit }\n</style>\n\n<scene>\n  <p class=\"title\" dir=\"auto\" out=\"fade\" fit=\"3\"><span class=\"strip\">{{before}}<span if=\"key\"><span if=\"!joined\"> </span><span class=\"key\">{{key}}</span></span><span if=\"after\"><span if=\"!joined\"> </span>{{after}}</span></span></p>\n</scene>\n"
+  },
+  "theme": {
+   "name": "own",
+   "look": "short",
+   "fonts": {
+    "display": "Inter",
+    "body": "Anton, Inter"
+   },
+   "colors": {
+    "accent": "#22C55E",
+    "accent2": "#FF5A1F",
+    "text": "#FFFFFF",
+    "ink": "#0B0B10",
+    "surface": "#FFFFFF",
+    "good": "#2BE06A",
+    "bad": "#FF3B30"
+   },
+   "radius": 22,
+   "stroke": 0,
+   "uppercase": false,
+   "motion": 1
+  },
+  "layout": {
+   "max_words": 3,
+   "max_chars": 19,
+   "lines": 1,
+   "region": "top",
+   "marker": null
+  }
+ },
+ "quiet": {
+  "look": {
+   "captions": {
+    "font": "Inter",
+    "case": "as_spoken",
+    "size": 44,
+    "color": "#F5F5F5",
+    "highlight": "none",
+    "highlight_style": "color",
+    "highlight_color": "#FFD60A",
+    "background": "#101014",
+    "background_opacity": 0.72,
+    "outline": 0,
+    "outline_color": "#000000",
+    "shadow": false,
+    "position": 0.82,
+    "max_words": 7
+   },
+   "title": {
+    "show": true,
+    "style": "plain",
+    "font": "Instrument Serif",
+    "case": "as_spoken",
+    "size": 84,
+    "color": "#FFFFFF",
+    "background": "#FFFFFF",
+    "accent": null,
+    "position": 0.16,
+    "stay": false
+   },
+   "pace": "slow",
+   "notes": ""
+  },
+  "templates": {
+   "caption-own@1": "<template-info name=\"caption-own\" version=\"1\" kind=\"caption\" min=\"0.05s\" max=\"12s\" regions=\"top center bottom\"\n  use=\"Captions the way one creator makes them.\" avoid=\"Anybody else's clips.\"></template-info>\n\n<prop name=\"words\" type=\"list\" min=\"1\" max=\"24\" required lands>The words of this moment, in spoken order.\n  <prop name=\"text\" type=\"text\" max=\"60\" required>One word as it should be read.</prop>\n  <prop name=\"key\" type=\"boolean\">An important word.</prop>\n  <prop name=\"emoji\" type=\"emoji\">A picture of the word, right behind it.</prop>\n</prop>\n\n<example duration=\"1.2\">{ \"props\": { \"words\": [{ \"text\": \"this\" }, { \"text\": \"is\" }, { \"text\": \"how\", \"key\": true }] }, \"at\": { \"words.0\": 0, \"words.1\": 0.3, \"words.2\": 0.6 } }</example>\n\n<style>\n  .line { width: fit-content; max-width: 100%; word-break: keep-all; text-wrap: balance; font: 800 44px/1.18 var(--font-body); text-transform: none; color: #F5F5F5; padding: 0.16em 0.42em; border-radius: 0.28em; background: rgb(16 16 20 / 0.72) }\n  .word { display: inline-block }\n  \n  .emoji { display: inline-block; font-size: 0.94em; line-height: 0.9; margin-left: 0.16em; -webkit-text-stroke: 0 }\n</style>\n\n<scene>\n  <p class=\"line\" dir=\"auto\" fit=\"2\"><span class=\"word\" each=\"words\">{{item.text}}<span class=\"emoji\" if=\"item.emoji\"> {{item.emoji}}</span></span></p>\n</scene>\n",
+   "hook@100": "<template-info name=\"hook\" version=\"100\" kind=\"scene\" min=\"1s\" max=\"4s\" verbatim regions=\"top center bottom\"\n  use=\"The title the way one creator makes it.\" avoid=\"Anybody else's clips.\"></template-info>\n\n<prop name=\"before\" type=\"text\" max=\"200\" required fact>The words up to the key, or all of them.</prop>\n<prop name=\"key\" type=\"text\" max=\"60\" fact>The word that counts.</prop>\n<prop name=\"after\" type=\"text\" max=\"200\" fact>The rest.</prop>\n<prop name=\"joined\" type=\"boolean\" default=\"false\">True in a script without spaces between words.</prop>\n\n<example duration=\"2.8\">{ \"props\": { \"before\": \"Nobody warned me about\", \"key\": \"the bill\" } }</example>\n\n<style>\n  .title { position: absolute; left: 50%; top: 107px; width: min(900px, 100%); translate: -50% clamp(-267px, -50%, calc(1573px - 100%)); text-wrap: balance; line-break: strict; text-transform: none; color: #FFFFFF; font: 800 84px/1.12 \"Instrument Serif\", \"Inter\", var(--font-display); filter: drop-shadow(0 0.03em 0.05em rgb(0 0 0 / 0.6)) drop-shadow(0 0 0.24em rgb(0 0 0 / 0.4)) }\n  .strip { display: inline }\n  .key { color: inherit }\n</style>\n\n<scene>\n  <p class=\"title\" dir=\"auto\" out=\"fade\" fit=\"3\"><span class=\"strip\">{{before}}<span if=\"key\"><span if=\"!joined\"> </span><span class=\"key\">{{key}}</span></span><span if=\"after\"><span if=\"!joined\"> </span>{{after}}</span></span></p>\n</scene>\n"
+  },
+  "theme": {
+   "name": "own",
+   "look": "short",
+   "fonts": {
+    "display": "Instrument Serif, Inter",
+    "body": "Inter"
+   },
+   "colors": {
+    "accent": "#FFD60A",
+    "accent2": "#FF5A1F",
+    "text": "#F5F5F5",
+    "ink": "#0B0B10",
+    "surface": "#FFFFFF",
+    "good": "#2BE06A",
+    "bad": "#FF3B30"
+   },
+   "radius": 22,
+   "stroke": 0,
+   "uppercase": false,
+   "motion": 1
+  },
+  "layout": {
+   "max_words": 7,
+   "max_chars": 56,
+   "lines": 2,
+   "region": "top",
+   "marker": null
+  }
+ },
+ "card": {
+  "look": {
+   "captions": {
+    "font": "Poppins",
+    "case": "as_spoken",
+    "size": 66,
+    "color": "#FFFFFF",
+    "highlight": "key",
+    "highlight_style": "color",
+    "highlight_color": "#FFD60A",
+    "background": null,
+    "background_opacity": 1.0,
+    "outline": 0,
+    "outline_color": "#000000",
+    "shadow": true,
+    "position": "auto",
+    "max_words": 4
+   },
+   "title": {
+    "show": true,
+    "style": "card",
+    "font": "Montserrat",
+    "case": "as_spoken",
+    "size": 72,
+    "color": "#0B0B10",
+    "background": "#FFFFFF",
+    "accent": "#FFD60A",
+    "position": 0.2,
+    "stay": true
+   },
+   "pace": "normal",
+   "notes": ""
+  },
+  "templates": {
+   "caption-own@1": "<template-info name=\"caption-own\" version=\"1\" kind=\"caption\" min=\"0.05s\" max=\"12s\" regions=\"top center bottom\"\n  use=\"Captions the way one creator makes them.\" avoid=\"Anybody else's clips.\"></template-info>\n\n<prop name=\"words\" type=\"list\" min=\"1\" max=\"24\" required lands>The words of this moment, in spoken order.\n  <prop name=\"text\" type=\"text\" max=\"60\" required>One word as it should be read.</prop>\n  <prop name=\"key\" type=\"boolean\">An important word.</prop>\n  <prop name=\"emoji\" type=\"emoji\">A picture of the word, right behind it.</prop>\n</prop>\n\n<example duration=\"1.2\">{ \"props\": { \"words\": [{ \"text\": \"this\" }, { \"text\": \"is\" }, { \"text\": \"how\", \"key\": true }] }, \"at\": { \"words.0\": 0, \"words.1\": 0.3, \"words.2\": 0.6 } }</example>\n\n<style>\n  .line { width: 100%; word-break: keep-all; text-wrap: balance; font: 800 66px/1.18 var(--font-body); text-transform: none; color: #FFFFFF; filter: drop-shadow(0 0.03em 0.05em rgb(0 0 0 / 0.6)) drop-shadow(0 0 0.24em rgb(0 0 0 / 0.4)) }\n  .word { display: inline-block }\n  .key { color: #FFD60A }\n  .emoji { display: inline-block; font-size: 0.94em; line-height: 0.9; margin-left: 0.16em; -webkit-text-stroke: 0 }\n</style>\n\n<scene>\n  <p class=\"line\" dir=\"auto\" fit=\"2\"><span class=\"word\" each=\"words\" class-key=\"item.key\">{{item.text}}<span class=\"emoji\" if=\"item.emoji\"> {{item.emoji}}</span></span></p>\n</scene>\n",
+   "hook-stays@1": "<template-info name=\"hook-stays\" version=\"1\" kind=\"scene\" min=\"0.5s\" max=\"3600s\" regions=\"top center bottom\"\n  use=\"The title the way one creator makes it.\" avoid=\"Anybody else's clips.\"></template-info>\n\n<prop name=\"before\" type=\"text\" max=\"200\" required fact>The words up to the key, or all of them.</prop>\n<prop name=\"key\" type=\"text\" max=\"60\" fact>The word that counts.</prop>\n<prop name=\"after\" type=\"text\" max=\"200\" fact>The rest.</prop>\n<prop name=\"joined\" type=\"boolean\" default=\"false\">True in a script without spaces between words.</prop>\n\n<example duration=\"2.8\">{ \"props\": { \"before\": \"Nobody warned me about\", \"key\": \"the bill\" } }</example>\n\n<style>\n  .title { position: absolute; left: 50%; top: 184px; width: min(900px, 100%); translate: -50% clamp(-344px, -50%, calc(1496px - 100%)); text-wrap: balance; line-break: strict; text-transform: none; color: #0B0B10; font: 800 72px/1.340 \"Montserrat\", \"Inter\", var(--font-display) }\n  .strip { display: inline; padding: 0.0905em 0.4em; border-radius: 0.26em; background: #FFFFFF; box-decoration-break: clone }\n  .key { color: #0B0B10; background: #FFD60A; border-radius: 0.14em; padding: 0 0.12em; box-decoration-break: clone }\n</style>\n\n<scene>\n  <p class=\"title\" dir=\"auto\" fit=\"3\"><span class=\"strip\">{{before}}<span if=\"key\"><span if=\"!joined\"> </span><span class=\"key\">{{key}}</span></span><span if=\"after\"><span if=\"!joined\"> </span>{{after}}</span></span></p>\n</scene>\n"
+  },
+  "theme": {
+   "name": "own",
+   "look": "short",
+   "fonts": {
+    "display": "Montserrat, Inter",
+    "body": "Poppins, Inter"
+   },
+   "colors": {
+    "accent": "#FFD60A",
+    "accent2": "#FF5A1F",
+    "text": "#FFFFFF",
+    "ink": "#0B0B10",
+    "surface": "#FFFFFF",
+    "good": "#2BE06A",
+    "bad": "#FF3B30"
+   },
+   "radius": 22,
+   "stroke": 0,
+   "uppercase": false,
+   "motion": 1
+  },
+  "layout": {
+   "max_words": 4,
+   "max_chars": 32,
+   "lines": 2,
+   "region": "top",
+   "marker": "#FFD60A"
+  }
+ },
+ "loud": {
+  "look": {
+   "captions": {
+    "font": "Archivo Black",
+    "case": "lower",
+    "size": 160,
+    "color": "#FFFFFF",
+    "highlight": "key",
+    "highlight_style": "box",
+    "highlight_color": "#FFD60A",
+    "background": null,
+    "background_opacity": 1.0,
+    "outline": 16,
+    "outline_color": "#000000",
+    "shadow": true,
+    "position": "auto",
+    "max_words": 1
+   },
+   "title": {
+    "show": true,
+    "style": "outline",
+    "font": "Rubik",
+    "case": "upper",
+    "size": 160,
+    "color": "#101010",
+    "background": "#FFFFFF",
+    "accent": "#FF3B30",
+    "position": 0.9,
+    "stay": false
+   },
+   "pace": "normal",
+   "notes": ""
+  },
+  "templates": {
+   "caption-own@1": "<template-info name=\"caption-own\" version=\"1\" kind=\"caption\" min=\"0.05s\" max=\"12s\" regions=\"top center bottom\"\n  use=\"Captions the way one creator makes them.\" avoid=\"Anybody else's clips.\"></template-info>\n\n<prop name=\"words\" type=\"list\" min=\"1\" max=\"24\" required lands>The words of this moment, in spoken order.\n  <prop name=\"text\" type=\"text\" max=\"60\" required>One word as it should be read.</prop>\n  <prop name=\"key\" type=\"boolean\">An important word.</prop>\n  <prop name=\"emoji\" type=\"emoji\">A picture of the word, right behind it.</prop>\n</prop>\n\n<example duration=\"1.2\">{ \"props\": { \"words\": [{ \"text\": \"this\" }, { \"text\": \"is\" }, { \"text\": \"how\", \"key\": true }] }, \"at\": { \"words.0\": 0, \"words.1\": 0.3, \"words.2\": 0.6 } }</example>\n\n<style>\n  .line { width: 100%; word-break: keep-all; text-wrap: balance; font: 800 160px/1.24 var(--font-body); text-transform: lowercase; color: #FFFFFF; -webkit-text-stroke: 0.2em #000000; paint-order: stroke fill; stroke-linejoin: round; filter: drop-shadow(0 0.03em 0.05em rgb(0 0 0 / 0.6)) drop-shadow(0 0 0.24em rgb(0 0 0 / 0.4)); word-spacing: 0.1em }\n  .word { position: relative; isolation: isolate; display: inline-block }\n  .key { color: #0B0B10; -webkit-text-stroke: 0 }\n  .key::before { content: \"\"; position: absolute; z-index: -1; inset: 0.04em -0.13em; border-radius: 0.18em; background: #FFD60A }\n  .emoji { display: inline-block; font-size: 0.94em; line-height: 0.9; margin-left: 0.16em; -webkit-text-stroke: 0 }\n</style>\n\n<scene>\n  <p class=\"line\" dir=\"auto\" fit=\"1\"><span class=\"word\" each=\"words\" class-key=\"item.key\">{{item.text}}<span class=\"emoji\" if=\"item.emoji\"> {{item.emoji}}</span></span></p>\n</scene>\n",
+   "hook@100": "<template-info name=\"hook\" version=\"100\" kind=\"scene\" min=\"1s\" max=\"4s\" verbatim regions=\"top center bottom\"\n  use=\"The title the way one creator makes it.\" avoid=\"Anybody else's clips.\"></template-info>\n\n<prop name=\"before\" type=\"text\" max=\"200\" required fact>The words up to the key, or all of them.</prop>\n<prop name=\"key\" type=\"text\" max=\"60\" fact>The word that counts.</prop>\n<prop name=\"after\" type=\"text\" max=\"200\" fact>The rest.</prop>\n<prop name=\"joined\" type=\"boolean\" default=\"false\">True in a script without spaces between words.</prop>\n\n<example duration=\"2.8\">{ \"props\": { \"before\": \"Nobody warned me about\", \"key\": \"the bill\" } }</example>\n\n<style>\n  .title { position: absolute; left: 50%; top: 748px; width: min(900px, 100%); translate: -50% clamp(-1688px, -50%, calc(152px - 100%)); text-wrap: balance; line-break: strict; text-transform: uppercase; color: #101010; font: 800 160px/1.12 \"Rubik\", \"Inter\", var(--font-display); -webkit-text-stroke: 0.12em #FFFFFF; paint-order: stroke fill; stroke-linejoin: round; filter: drop-shadow(0 0.03em 0.05em rgb(0 0 0 / 0.6)) drop-shadow(0 0 0.24em rgb(0 0 0 / 0.4)) }\n  .strip { display: inline }\n  .key { color: #FF3B30 }\n</style>\n\n<scene>\n  <p class=\"title\" dir=\"auto\" out=\"fade\" fit=\"3\"><span class=\"strip\">{{before}}<span if=\"key\"><span if=\"!joined\"> </span><span class=\"key\">{{key}}</span></span><span if=\"after\"><span if=\"!joined\"> </span>{{after}}</span></span></p>\n</scene>\n"
+  },
+  "theme": {
+   "name": "own",
+   "look": "short",
+   "fonts": {
+    "display": "Rubik, Inter",
+    "body": "Archivo Black, Inter"
+   },
+   "colors": {
+    "accent": "#FFD60A",
+    "accent2": "#FF5A1F",
+    "text": "#FFFFFF",
+    "ink": "#0B0B10",
+    "surface": "#FFFFFF",
+    "good": "#2BE06A",
+    "bad": "#FF3B30"
+   },
+   "radius": 22,
+   "stroke": 0,
+   "uppercase": true,
+   "motion": 1
+  },
+  "layout": {
+   "max_words": 1,
+   "max_chars": 8,
+   "lines": 1,
+   "region": "bottom",
+   "marker": null
+  }
+ }
+}
