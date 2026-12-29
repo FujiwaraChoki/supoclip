@@ -20,7 +20,11 @@ export type OwnTitle = {
   color: string; background: string; accent: string | null; position: number; stay: boolean;
 };
 // Types, not interfaces: a look is stored as JSON.
-export type OwnLook = { captions: OwnCaptions; title: OwnTitle; pace: Pace; notes: string };
+export type OwnLook = {
+  captions: OwnCaptions; title: OwnTitle; pace: Pace; notes: string;
+  /** Another caption style was picked by hand afterwards: the captions are that template's, the title and pace stay. */
+  template_captions?: true;
+};
 
 export const DEFAULT_OWN_LOOK: OwnLook = {
   captions: {
@@ -75,6 +79,7 @@ export function parseOwnLook(value: unknown): OwnLook | undefined {
     title: fields(value.title, DEFAULT_OWN_LOOK.title, TITLE),
     pace: oneOf("slow", "normal", "fast")(value.pace) ? (value.pace as Pace) : "normal",
     notes: typeof value.notes === "string" ? value.notes.slice(0, 300) : "",
+    ...(value.template_captions === true ? { template_captions: true as const } : {}),
   };
 }
 
