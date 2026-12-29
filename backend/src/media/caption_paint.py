@@ -9,10 +9,9 @@ streaks of an edge interpolation are left, and the patch ends in a soft edge.
 from __future__ import annotations
 
 import hashlib
-import mmap
 import os
+import queue
 import subprocess
-import tempfile
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, replace
@@ -270,121 +269,142 @@ def boxes_from_samples(samples: Sequence[Tuple[float, Sequence[Rect]]], duration
     return boxes
 
 
-class _MappedStrips:
-    """Read-only mmap view over decoded BGR strips, dropping mapped PTEs behind each reader."""
-
-    def __init__(self, raw_file: Any, count: int, strip_h: int, width: int):
-        self._file: Any = None
-        self._mm: Optional[mmap.mmap] = None
-        self._arr: Optional[np.ndarray] = None
-        self._count = count
-        self._size = strip_h * width * 3
-        self._page = mmap.PAGESIZE
-        self._evict = hasattr(mmap.mmap, "madvise") and hasattr(mmap, "MADV_DONTNEED")
-        self._local = threading.local()
-        mm = mmap.mmap(raw_file.fileno(), count * self._size, access=mmap.ACCESS_READ)
-        try:
-            if hasattr(mm, "madvise") and hasattr(mmap, "MADV_SEQUENTIAL"):
-                try:
-                    mm.madvise(mmap.MADV_SEQUENTIAL)
-                except OSError:
-                    pass
-            arr = np.frombuffer(mm, dtype=np.uint8, count=count * self._size).reshape(count, strip_h, width, 3)
-        except Exception:
-            mm.close()
-            raise
-        self._mm = mm
-        self._arr = arr
-        self._file = raw_file
-
-    def _evict_slot(self, slot: int) -> None:
-        if not self._evict or self._mm is None:
-            return
-        start = slot * self._size
-        end = start + self._size
-        # Page-align strictly inside the frame so adjacent frames' shared edge pages stay mapped.
-        p_start = ((start + self._page - 1) // self._page) * self._page
-        p_end = (end // self._page) * self._page
-        if p_end > p_start:
-            try:
-                self._mm.madvise(mmap.MADV_DONTNEED, p_start, p_end - p_start)
-            except OSError:
-                pass
-
-    def __len__(self) -> int:
-        return self._count
-
-    def __getitem__(self, index: int) -> np.ndarray:
-        if index < 0:
-            index += self._count
-        if not 0 <= index < self._count:
-            raise IndexError(index)
-        if self._arr is None:
-            raise ValueError("decoded strip buffer is closed")
-        if self._evict:
-            prev = getattr(self._local, "prev_slot", None)
-            if prev is not None and prev != index:
-                self._evict_slot(prev)
-            self._local.prev_slot = index
-        return self._arr[index]
-
-    def close(self) -> None:
-        self._arr = None
-        if self._mm is not None:
-            try:
-                self._mm.close()
-            except BufferError:
-                pass
-            self._mm = None
-        if self._file is not None:
-            self._file.close()
-            self._file = None
-
-    def __del__(self) -> None:
-        self.close()
+def _strip_threads_flag(args: Sequence[str]) -> List[str]:
+    out: List[str] = []
+    skip = False
+    for token in args:
+        if skip:
+            skip = False
+            continue
+        if token == "-threads":
+            skip = True
+            continue
+        out.append(token)
+    return out
 
 
-def _decode_caption_strips(command: List[str], strip_h: int) -> Any:
-    """Decode raw BGR strips through an unlinked temp file + mmap, avoiding capture_output pipe copies."""
+def _stream_caption_strips(
+    command: List[str],
+    strip_h: int,
+    detect: Callable[[np.ndarray], Sequence[Rect]],
+    dedup_thumb: Callable[[np.ndarray], Optional[np.ndarray]],
+    same_picture: Callable[[Optional[np.ndarray], Optional[np.ndarray]], bool],
+    *,
+    timeout: float = 300.0,
+) -> Tuple[List[int], Dict[int, List[Rect]]]:
+    """Stream raw BGR strips from ffmpeg into bounded reusable buffers and ``ContextPool``."""
     size = TRACK_WIDTH * strip_h * 3
-    try:
-        raw_file = tempfile.TemporaryFile(prefix="caption_track_")
-    except OSError:
-        result = subprocess.run(command, capture_output=True, timeout=300)
-        stdout = getattr(result, "stdout", None) or b""
-        count = len(stdout) // size
-        if result.returncode != 0 or not count:
-            reason = (getattr(result, "stderr", None) or b"").decode("utf-8", "replace").strip()[-300:]
-            raise RuntimeError(f"the caption rows could not be decoded: {reason or 'no frames'}")
-        return np.frombuffer(stdout[:count * size], dtype=np.uint8).reshape(count, strip_h, TRACK_WIDTH, 3)
+    workers = min(4, max(1, (os.cpu_count() or 2) // 2))
+    free_bufs: "queue.Queue[Tuple[bytearray, memoryview, np.ndarray]]" = queue.Queue()
+    for _ in range(workers + 1):
+        raw = bytearray(size)
+        view = memoryview(raw)
+        arr = np.frombuffer(raw, dtype=np.uint8).reshape(strip_h, TRACK_WIDTH, 3)
+        arr.flags.writeable = False
+        free_bufs.put((raw, view, arr))
+
+    proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+    assert proc.stdout is not None and proc.stderr is not None
+    stderr_tail = bytearray()
+
+    def _drain_stderr() -> None:
+        try:
+            while True:
+                chunk = proc.stderr.read(8192)
+                if not chunk:
+                    break
+                stderr_tail.extend(chunk)
+                if len(stderr_tail) > 4096:
+                    del stderr_tail[:-4096]
+        finally:
+            proc.stderr.close()
+
+    err_thread = threading.Thread(target=_drain_stderr, daemon=True)
+    err_thread.start()
+
+    timed_out = False
+
+    def _on_timeout() -> None:
+        nonlocal timed_out
+        timed_out = True
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+    timer = threading.Timer(timeout, _on_timeout)
+    timer.start()
+
+    first_of: List[int] = []
+    futures: List[Tuple[int, Any]] = []
+    failed = threading.Event()
+    previous: Optional[np.ndarray] = None
+    count = 0
+    rc = -1
+
+    def _run_detect(slot: Tuple[bytearray, memoryview, np.ndarray]) -> List[Rect]:
+        try:
+            return list(detect(slot[2]))
+        except BaseException:
+            failed.set()
+            raise
+        finally:
+            free_bufs.put(slot)
 
     try:
-        result = subprocess.run(command, stdout=raw_file, stderr=subprocess.PIPE, timeout=300)
-        file_bytes = os.fstat(raw_file.fileno()).st_size
-        if not file_bytes and getattr(result, "stdout", None):
-            stdout = result.stdout
-            count = len(stdout) // size
-            if result.returncode != 0 or not count:
-                reason = (getattr(result, "stderr", None) or b"").decode("utf-8", "replace").strip()[-300:]
+        with ContextPool(max_workers=workers) as pool:
+            slot = free_bufs.get()
+            aborted = True
+            try:
+                while not failed.is_set():
+                    view = slot[1]
+                    got = 0
+                    while got < size:
+                        n = proc.stdout.readinto(view[got:])
+                        if not n:
+                            break
+                        got += n
+                    if got < size:
+                        break
+                    thumb = dedup_thumb(slot[2])
+                    if same_picture(thumb, previous):
+                        first_of.append(first_of[-1])
+                    else:
+                        first_of.append(count)
+                        previous = thumb
+                        futures.append((count, pool.submit(_run_detect, slot)))
+                        slot = free_bufs.get()
+                    count += 1
+                aborted = False
+            finally:
+                free_bufs.put(slot)
+                proc.stdout.close()
+                if aborted or failed.is_set():
+                    for _, fut in futures:
+                        fut.cancel()
+                    if proc.poll() is None:
+                        proc.kill()
+                rc = proc.wait()
+                timer.cancel()
+                err_thread.join(timeout=5.0)
+            if failed.is_set():
+                for _, fut in futures:
+                    if not fut.cancelled():
+                        fut.result()
+            if timed_out:
+                raise subprocess.TimeoutExpired(command, timeout, stderr=bytes(stderr_tail))
+            if rc != 0 or not count:
+                reason = bytes(stderr_tail).decode("utf-8", "replace").strip()[-300:]
                 raise RuntimeError(f"the caption rows could not be decoded: {reason or 'no frames'}")
-            return np.frombuffer(stdout[:count * size], dtype=np.uint8).reshape(count, strip_h, TRACK_WIDTH, 3)
-        count = file_bytes // size
-        if result.returncode != 0 or not count:
-            reason = (getattr(result, "stderr", None) or b"").decode("utf-8", "replace").strip()[-300:]
-            raise RuntimeError(f"the caption rows could not be decoded: {reason or 'no frames'}")
-        try:
-            strips = _MappedStrips(raw_file, count, strip_h, TRACK_WIDTH)
-            raw_file = None  # owned by strips
-            return strips
-        except (OSError, ValueError):
-            raw_file.seek(0)
-            data = raw_file.read(count * size)
-            if len(data) < count * size:
-                raise RuntimeError("the caption rows could not be decoded: truncated frame buffer")
-            return np.frombuffer(data, dtype=np.uint8).reshape(count, strip_h, TRACK_WIDTH, 3)
+            found = {index: fut.result() for index, fut in futures}
     finally:
-        if raw_file is not None:
-            raw_file.close()
+        timer.cancel()
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        err_thread.join(timeout=5.0)
+
+    return first_of, found
 
 
 def track_caption_boxes(
@@ -397,7 +417,6 @@ def track_caption_boxes(
 
     Raises RuntimeError when the picture could not be read: that is not the same as a clip without captions."""
     from .ffmpeg import build_analysis_range_args
-    from .frame_pack import fast_decode_input_args
     from .screen_text import dedup_thumb, same_picture
 
     top = int(max(0.0, band[0] - TRACK_REACH) * height)
@@ -409,31 +428,19 @@ def track_caption_boxes(
           f"scale={TRACK_WIDTH}:{strip_h}:flags=area,format=bgr24")
     if keep_ranges and len(keep_ranges) >= 2:
         in_args, flt_args = build_analysis_range_args(video_path, keep_ranges, vf, output_offsets)
+        in_args = _strip_threads_flag(in_args)
         filter_thread_args = ["-filter_complex_threads", "1"]
     else:
         seek = ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}"] if clip_duration is not None else []
         in_args, flt_args = [*seek, "-i", str(video_path)], ["-vf", vf]
         filter_thread_args = ["-filter_threads", "1"]
-    strips = _decode_caption_strips(
-        ["ffmpeg", "-v", "error", "-nostdin", *filter_thread_args, *fast_decode_input_args(), *in_args,
-         "-an", "-sn", *flt_args, "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
-        strip_h,
+    # A held picture is looked at once; stream frames into bounded reusable buffers so long clips stay O(1) RAM.
+    first_of, found = _stream_caption_strips(
+        ["ffmpeg", "-v", "error", "-nostdin", *filter_thread_args,
+         "-threads", "1", "-flags2", "fast", "-skip_loop_filter", "all", *in_args,
+         "-an", "-sn", *flt_args, "-threads", "1", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
+        strip_h, detect, dedup_thumb, same_picture,
     )
-    # A held picture is looked at once.
-    first_of: List[int] = []
-    previous: Optional[np.ndarray] = None
-    for index in range(len(strips)):
-        thumb = dedup_thumb(strips[index])
-        if same_picture(thumb, previous):
-            first_of.append(first_of[-1])
-        else:
-            first_of.append(index)
-            previous = thumb
-    todo = sorted(set(first_of))
-    with ContextPool(max_workers=min(4, max(1, (os.cpu_count() or 2) // 2))) as pool:
-        found = dict(zip(todo, pool.map(lambda index: list(detect(strips[index])), todo)))
-    if hasattr(strips, "close"):
-        strips.close()
     aspect = width / height
     span = (bottom - top) / height
     lines = {

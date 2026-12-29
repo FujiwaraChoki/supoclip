@@ -45,9 +45,17 @@ def test_other_jobs_do_not_reuse_fleece_text_results(portrait, monkeypatch):
 @pytest.mark.parametrize("width,height,rows", [(1080, 1920, 1280), (1920, 1080, 416)])
 @pytest.mark.parametrize("enabled", [True, False])
 def test_caption_tracking_preserves_job_context(tmp_path, monkeypatch, width, height, rows, enabled):
+    import io
+
     frame = np.zeros((rows, paint.TRACK_WIDTH, 3), np.uint8)
-    result = SimpleNamespace(returncode=0, stdout=frame.tobytes())
-    monkeypatch.setattr(paint.subprocess, "run", lambda *args, **kwargs: result)
+    proc = SimpleNamespace(
+        stdout=io.BytesIO(frame.tobytes()),
+        stderr=io.BytesIO(b""),
+        poll=lambda: 0,
+        wait=lambda: 0,
+        kill=lambda: None,
+    )
+    monkeypatch.setattr(paint.subprocess, "Popen", lambda *args, **kwargs: proc)
     observed = []
 
     def detect(strip):

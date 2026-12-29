@@ -1,12 +1,15 @@
-"""Tests for track_caption_boxes() raw-frame transport, mmap cleanup, and fallbacks."""
+"""Tests for track_caption_boxes() streaming transport, bounded buffers, and failure handling."""
 
 from __future__ import annotations
 
 import hashlib
+import io
 import subprocess
-import tempfile
+import sys
 import threading
+import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import List
 
 import cv2
@@ -14,9 +17,17 @@ import numpy as np
 import pytest
 
 from src.media import caption_paint as paint
+from src.media.screen_text import dedup_thumb, same_picture
 
 
-def _write_synthetic_video(path: Path, colors: List[tuple[int, int, int]], *, fps: int = 12, size: tuple[int, int] = (360, 640), frames_per_color: int = 6) -> None:
+def _write_synthetic_video(
+    path: Path,
+    colors: List[tuple[int, int, int]],
+    *,
+    fps: int = 12,
+    size: tuple[int, int] = (360, 640),
+    frames_per_color: int = 6,
+) -> None:
     """Create a synthetic portrait MP4 with distinct solid/banded scenes."""
     width, height = size
     writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, size)
@@ -32,9 +43,19 @@ def _write_synthetic_video(path: Path, colors: List[tuple[int, int, int]], *, fp
         writer.release()
 
 
-def test_track_caption_boxes_transport_matches_reference_frames_and_order(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _fake_popen(stdout_bytes: bytes, stderr_bytes: bytes = b"", returncode: int = 0) -> SimpleNamespace:
+    state = {"rc": returncode, "killed": False}
+    return SimpleNamespace(
+        stdout=io.BytesIO(stdout_bytes),
+        stderr=io.BytesIO(stderr_bytes),
+        poll=lambda: state["rc"],
+        wait=lambda: state["rc"],
+        kill=lambda: state.__setitem__("killed", True),
+        state=state,
+    )
+
+
+def test_track_caption_boxes_stream_matches_reference_rawvideo_and_dedup(tmp_path: Path) -> None:
     video = tmp_path / "synthetic.mp4"
     # Second color repeats so deduplication skips redundant detector calls.
     _write_synthetic_video(video, [(30, 40, 200), (30, 40, 200), (200, 180, 40)], fps=12, frames_per_color=6)
@@ -42,168 +63,151 @@ def test_track_caption_boxes_transport_matches_reference_frames_and_order(
     columns = (0.10, 0.90)
     width, height = 360, 640
 
-    def run_once():
-        lock = threading.Lock()
-        digests: List[str] = []
-        shapes: List[tuple[int, ...]] = []
+    top = int(max(0.0, band[0] - paint.TRACK_REACH) * height)
+    bottom = int(min(1.0, band[1] + paint.TRACK_REACH) * height)
+    strip_h = max(32, int(round((bottom - top) * paint.TRACK_WIDTH / width / 32)) * 32)
+    vf = f"fps={paint.TRACK_FPS},crop={width}:{bottom - top}:0:{top},scale={paint.TRACK_WIDTH}:{strip_h}:flags=area,format=bgr24"
+    ref = subprocess.run(
+        ["ffmpeg", "-v", "error", "-nostdin", "-threads", "2", "-flags2", "fast", "-skip_loop_filter", "all",
+         "-i", str(video), "-an", "-sn", "-vf", vf, "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
+        capture_output=True, check=True,
+    )
+    frame_size = paint.TRACK_WIDTH * strip_h * 3
+    ref_count = len(ref.stdout) // frame_size
+    ref_strips = np.frombuffer(ref.stdout[: ref_count * frame_size], dtype=np.uint8).reshape(ref_count, strip_h, paint.TRACK_WIDTH, 3)
+    ref_unique_digests: List[str] = []
+    prev = None
+    for idx in range(ref_count):
+        thumb = dedup_thumb(ref_strips[idx])
+        if not same_picture(thumb, prev):
+            ref_unique_digests.append(hashlib.blake2b(ref_strips[idx], digest_size=16).hexdigest())
+            prev = thumb
 
-        def spy_detect(strip: np.ndarray):
-            assert strip.dtype == np.uint8
-            assert strip.flags["C_CONTIGUOUS"]
-            assert not strip.flags["WRITEABLE"]
-            h = hashlib.blake2b(strip, digest_size=16).hexdigest()
-            with lock:
-                digests.append(h)
-                shapes.append(strip.shape)
-            return [(0.2, 0.4, 0.8, 0.6)]
+    lock = threading.Lock()
+    stream_digests: List[str] = []
+    stream_shapes: List[tuple[int, ...]] = []
 
-        boxes = paint.track_caption_boxes(video, band, columns, width, height, 1.5, detect=spy_detect)
-        return boxes, sorted(digests), shapes
+    def spy_detect(strip: np.ndarray):
+        assert strip.dtype == np.uint8
+        assert strip.flags["C_CONTIGUOUS"]
+        assert not strip.flags["WRITEABLE"]
+        digest = hashlib.blake2b(strip, digest_size=16).hexdigest()
+        with lock:
+            stream_digests.append(digest)
+            stream_shapes.append(strip.shape)
+        return [(0.2, 0.4, 0.8, 0.6)]
 
-    mapped_boxes, mapped_digests, mapped_shapes = run_once()
-    # Force capture_output fallback and verify bit-identical decoded frames and PaintBox output.
-    monkeypatch.setattr(paint.tempfile, "TemporaryFile", lambda **_kw: (_ for _ in ()).throw(OSError("no tmp")))
-    fallback_boxes, fallback_digests, fallback_shapes = run_once()
-
-    assert mapped_boxes == fallback_boxes
-    assert mapped_digests == fallback_digests
-    assert mapped_shapes == fallback_shapes
-    assert len(mapped_boxes) == 1
-    assert 2 <= len(mapped_digests) <= 4
-    assert all(shape[1] == paint.TRACK_WIDTH and shape[2] == 3 for shape in mapped_shapes)
+    boxes = paint.track_caption_boxes(video, band, columns, width, height, 1.5, detect=spy_detect)
+    assert len(boxes) == 1
+    assert sorted(stream_digests) == sorted(ref_unique_digests)
+    assert all(shape == (strip_h, paint.TRACK_WIDTH, 3) for shape in stream_shapes)
 
 
-def test_track_caption_boxes_sets_single_filter_thread_for_single_and_multi_range(
+def test_track_caption_boxes_sets_single_thread_flags_for_single_and_multi_range(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     video = tmp_path / "ranges.mp4"
     _write_synthetic_video(video, [(40, 120, 40), (180, 50, 50), (50, 50, 190)], fps=12, frames_per_color=12)
 
     recorded_cmds: List[List[str]] = []
-    real_decode = paint._decode_caption_strips
+    real_stream = paint._stream_caption_strips
 
-    def record_decode(command: List[str], strip_h: int):
+    def record_stream(command: List[str], *args, **kwargs):
         recorded_cmds.append(list(command))
-        return real_decode(command, strip_h)
+        return real_stream(command, *args, **kwargs)
 
-    monkeypatch.setattr(paint, "_decode_caption_strips", record_decode)
+    monkeypatch.setattr(paint, "_stream_caption_strips", record_stream)
     stub_detect = lambda _strip: [(0.2, 0.4, 0.8, 0.6)]
 
-    single = paint.track_caption_boxes(video, (0.7, 0.9), (0.1, 0.9), 360, 640, 1.5, detect=stub_detect, clip_start=0.0, clip_duration=1.5)
+    single = paint.track_caption_boxes(
+        video, (0.7, 0.9), (0.1, 0.9), 360, 640, 1.5, detect=stub_detect, clip_start=0.0, clip_duration=1.5
+    )
     multi = paint.track_caption_boxes(
         video, (0.7, 0.9), (0.1, 0.9), 360, 640, 2.0, detect=stub_detect, keep_ranges=[(0.0, 1.0), (2.0, 3.0)]
     )
 
     assert single and multi
     assert len(recorded_cmds) == 2
-    assert "-filter_threads" in recorded_cmds[0]
     assert recorded_cmds[0][recorded_cmds[0].index("-filter_threads") + 1] == "1"
-    assert "-filter_complex_threads" in recorded_cmds[1]
     assert recorded_cmds[1][recorded_cmds[1].index("-filter_complex_threads") + 1] == "1"
+    # Multi-range strips build_analysis_range_args's "-threads 2" so decode stays single-threaded.
+    for cmd in recorded_cmds:
+        thread_vals = [cmd[i + 1] for i, tok in enumerate(cmd[:-1]) if tok == "-threads"]
+        assert thread_vals == ["1", "1"]
 
 
-def test_mapped_strips_closes_cleanly_and_tolerates_retained_view() -> None:
-    strip_h, width = 32, paint.TRACK_WIDTH
-    raw = tempfile.TemporaryFile(prefix="test_mapped_")
-    frame0 = np.full((strip_h, width, 3), 17, dtype=np.uint8)
-    frame1 = np.full((strip_h, width, 3), 99, dtype=np.uint8)
-    raw.write(frame0.tobytes())
-    raw.write(frame1.tobytes())
-    raw.flush()
-
-    strips = paint._MappedStrips(raw, 2, strip_h, width)
-    assert len(strips) == 2
-    assert np.array_equal(strips[0], frame0)
-    assert np.array_equal(strips[-1], frame1)
-    with pytest.raises(IndexError):
-        _ = strips[2]
-
-    retained = strips[1]
-    strips.close()
-    # Close is idempotent, closes underlying fd, and doesn't crash when a caller kept a view.
-    assert raw.closed
-    assert int(retained[0, 0, 0]) == 99
-    with pytest.raises(ValueError):
-        _ = strips[0]
-    del retained
-    strips.close()
-
-
-def test_decode_caption_strips_falls_back_when_temp_file_or_mmap_unavailable(
+def test_stream_caption_strips_reuses_bounded_buffers_and_ignores_trailing_bytes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     strip_h = 32
     frame_size = paint.TRACK_WIDTH * strip_h * 3
-    payload = bytes([42]) * frame_size + bytes([84]) * frame_size + b"tail"
+    # 16 distinct frames + 1 duplicate + partial trailing bytes.
+    shades = [idx * 15 for idx in range(16)] + [15 * 15]
+    payload = b"".join(bytes([shade]) * frame_size for shade in shades) + b"partial"
+    monkeypatch.setattr(paint.subprocess, "Popen", lambda *a, **k: _fake_popen(payload))
 
-    def fake_run(command, **kwargs):
-        if kwargs.get("capture_output"):
-            return subprocess.CompletedProcess(command, 0, stdout=payload, stderr=b"")
-        out_file = kwargs["stdout"]
-        out_file.write(payload)
-        out_file.flush()
-        return subprocess.CompletedProcess(command, 0, stdout=None, stderr=b"")
+    lock = threading.Lock()
+    buffer_ptrs: set[int] = set()
+    seen_values: List[int] = []
 
-    monkeypatch.setattr(paint.subprocess, "run", fake_run)
+    def detect(strip: np.ndarray):
+        with lock:
+            buffer_ptrs.add(strip.ctypes.data)
+            seen_values.append(int(strip[0, 0, 0]))
+        return [(0.1, 0.2, 0.3, 0.4)]
 
-    # 1) TemporaryFile unavailable -> falls back to capture_output=True.
-    monkeypatch.setattr(paint.tempfile, "TemporaryFile", lambda **_kw: (_ for _ in ()).throw(OSError("ro fs")))
-    fallback_pipe = paint._decode_caption_strips(["ffmpeg"], strip_h)
-    assert fallback_pipe.shape == (2, strip_h, paint.TRACK_WIDTH, 3)
-    assert int(fallback_pipe[0, 0, 0, 0]) == 42
-    assert int(fallback_pipe[1, 0, 0, 0]) == 84
-
-    # 2) mmap unavailable -> falls back to reading from the temp file and closes it.
-    monkeypatch.undo()
-    monkeypatch.setattr(paint.subprocess, "run", fake_run)
-    opened: List[object] = []
-    real_tmp = tempfile.TemporaryFile
-
-    def track_tmp(**kw):
-        f = real_tmp(**kw)
-        opened.append(f)
-        return f
-
-    monkeypatch.setattr(paint.tempfile, "TemporaryFile", track_tmp)
-    monkeypatch.setattr(paint.mmap, "mmap", lambda *_a, **_k: (_ for _ in ()).throw(OSError("no mmap")))
-    fallback_read = paint._decode_caption_strips(["ffmpeg"], strip_h)
-    assert fallback_read.shape == (2, strip_h, paint.TRACK_WIDTH, 3)
-    assert int(fallback_read[0, 0, 0, 0]) == 42
-    assert int(fallback_read[1, 0, 0, 0]) == 84
-    assert len(opened) == 1 and opened[0].closed
+    first_of, found = paint._stream_caption_strips(["ffmpeg"], strip_h, detect, dedup_thumb, same_picture)
+    assert len(first_of) == 17
+    assert first_of[-1] == first_of[-2] == 15
+    assert sorted(seen_values) == [idx * 15 for idx in range(16)]
+    assert len(found) == 16
+    # At most max_workers + 1 backing buffers ever allocated (capped at 5).
+    assert len(buffer_ptrs) <= 5
 
 
-def test_decode_caption_strips_raises_and_closes_on_error_or_empty(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_stream_caption_strips_raises_on_ffmpeg_error_or_empty(monkeypatch: pytest.MonkeyPatch) -> None:
     strip_h = 32
-    opened: List[object] = []
-    real_tmp = tempfile.TemporaryFile
+    frame_size = paint.TRACK_WIDTH * strip_h * 3
+    one_frame = bytes([20]) * frame_size
 
-    def track_tmp(**kw):
-        f = real_tmp(**kw)
-        opened.append(f)
-        return f
-
-    monkeypatch.setattr(paint.tempfile, "TemporaryFile", track_tmp)
-
-    # Non-zero exit code raises RuntimeError with stderr text.
+    # Non-zero exit code after emitting a frame still raises RuntimeError with stderr text.
     monkeypatch.setattr(
-        paint.subprocess,
-        "run",
-        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, stdout=None, stderr=b"invalid input stream"),
+        paint.subprocess, "Popen", lambda *a, **k: _fake_popen(one_frame, b"corrupt stream", returncode=1)
     )
-    with pytest.raises(RuntimeError, match="invalid input stream"):
-        paint._decode_caption_strips(["ffmpeg"], strip_h)
-    assert opened[-1].closed
+    with pytest.raises(RuntimeError, match="corrupt stream"):
+        paint._stream_caption_strips(["ffmpeg"], strip_h, lambda _s: [], dedup_thumb, same_picture)
 
     # Zero complete frames raises RuntimeError("...no frames").
-    def write_partial(cmd, **kw):
-        kw["stdout"].write(b"12345")
-        kw["stdout"].flush()
-        return subprocess.CompletedProcess(cmd, 0, stdout=None, stderr=b"")
-
-    monkeypatch.setattr(paint.subprocess, "run", write_partial)
+    monkeypatch.setattr(paint.subprocess, "Popen", lambda *a, **k: _fake_popen(b"short", b"", returncode=0))
     with pytest.raises(RuntimeError, match="no frames"):
-        paint._decode_caption_strips(["ffmpeg"], strip_h)
-    assert opened[-1].closed
+        paint._stream_caption_strips(["ffmpeg"], strip_h, lambda _s: [], dedup_thumb, same_picture)
+
+
+def test_stream_caption_strips_propagates_detector_error_and_stops_child() -> None:
+    strip_h = 32
+    frame_size = paint.TRACK_WIDTH * strip_h * 3
+    # Real child emitting frames slowly so we verify child termination and clean exception propagation.
+    emitter = [
+        sys.executable,
+        "-c",
+        f"import sys, time\nfor i in range(40):\n sys.stdout.buffer.write(bytes([i * 5 % 256]) * {frame_size})\n sys.stdout.buffer.flush()\n time.sleep(0.05)\n",
+    ]
+
+    def boom(_strip: np.ndarray):
+        raise ValueError("detector crashed")
+
+    t0 = time.monotonic()
+    with pytest.raises(ValueError, match="detector crashed"):
+        paint._stream_caption_strips(emitter, strip_h, boom, dedup_thumb, same_picture, timeout=10.0)
+    # Must stop promptly instead of waiting for all 40 frames (2s).
+    assert time.monotonic() - t0 < 1.5
+
+
+def test_stream_caption_strips_enforces_timeout() -> None:
+    strip_h = 32
+    sleeper = [sys.executable, "-c", "import sys, time; sys.stderr.write('stalled'); sys.stderr.flush(); time.sleep(10)"]
+    t0 = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired) as exc_info:
+        paint._stream_caption_strips(sleeper, strip_h, lambda _s: [], dedup_thumb, same_picture, timeout=0.15)
+    assert time.monotonic() - t0 < 2.0
+    assert b"stalled" in (exc_info.value.stderr or b"")
