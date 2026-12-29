@@ -1,94 +1,45 @@
-/** Reusable DP rows and char-frequency scratch buffers for synchronous inner loops. */
+/** Reusable DP rows for synchronous `boundedDistance` calls. */
 let buf0 = new Int32Array(256);
 let buf1 = new Int32Array(256);
 let buf2 = new Int32Array(256);
-const stamp = new Int32Array(128);
-const rem = new Int32Array(128);
-let gen = 0;
 
-interface PreparedCandidate {
-  raw: string;
-  lower: string;
-  first: number;
-}
+interface Candidate { raw: string; lower: string }
 
 /** Precomputes lowercase forms for repeated `nearest` lookups against the same candidates. */
 export function prepareNearest(names: Iterable<string>): (name: string) => string | undefined {
-  const list: PreparedCandidate[] = [];
-  for (const raw of names) {
-    const lower = raw.toLowerCase();
-    list.push({ raw, lower, first: lower.length > 0 ? lower.charCodeAt(0) : -1 });
-  }
-  return (name: string): string | undefined => nearestPrepared(name, list);
+  const prepared: Candidate[] = [];
+  for (const raw of names) prepared.push({ raw, lower: raw.toLowerCase() });
+  return (name: string): string | undefined => findNearest(name, prepared);
 }
 
 /** The name that was probably meant, or undefined when nothing is close enough to be a typing mistake. */
 export function nearest(name: string, names: Iterable<string>): string | undefined {
-  if (name.length > 60) return undefined;
-  const wanted = name.toLowerCase();
-  const wantedLen = wanted.length;
-  const wantedFirst = wantedLen > 0 ? wanted.charCodeAt(0) : -1;
-  const minPossible = wantedLen > 2 ? 1 : 0;
-  const { counts, nonAscii } = countChars(wanted);
-
-  let best: string | undefined;
-  let bestDistance = Infinity;
-  for (const candidate of names) {
-    const other = candidate.toLowerCase();
-    const otherLen = other.length;
-    if (wantedLen > 2 && otherLen > 2 && other.charCodeAt(0) === wantedFirst) {
-      if (otherLen >= wantedLen ? other.startsWith(wanted) : wanted.startsWith(other)) return candidate;
-    }
-    const maxLen = wantedLen >= otherLen ? wantedLen : otherLen;
-    const allowed = Math.floor(Math.max(1, maxLen * 0.4));
-    const limit = bestDistance <= allowed ? bestDistance - 1 : allowed;
-    const diff = wantedLen >= otherLen ? wantedLen - otherLen : otherLen - wantedLen;
-    if (diff > limit) continue;
-    if (limit === 0) {
-      if (wanted === other) return candidate;
-      continue;
-    }
-    if (!passesCharBound(other, otherLen, maxLen, limit, counts, nonAscii)) continue;
-    const far = boundedDistance(wanted, other, limit);
-    if (far <= limit) {
-      best = candidate;
-      bestDistance = far;
-      if (bestDistance === minPossible) return best;
-    }
-  }
-  return best;
+  return findNearest(name, names);
 }
 
-function nearestPrepared(name: string, candidates: PreparedCandidate[]): string | undefined {
+function findNearest(name: string, names: Iterable<string | Candidate>): string | undefined {
   if (name.length > 60) return undefined;
   const wanted = name.toLowerCase();
   const wantedLen = wanted.length;
-  const wantedFirst = wantedLen > 0 ? wanted.charCodeAt(0) : -1;
   const minPossible = wantedLen > 2 ? 1 : 0;
-  const { counts, nonAscii } = countChars(wanted);
 
   let best: string | undefined;
   let bestDistance = Infinity;
-  for (let i = 0; i < candidates.length; i++) {
-    const entry = candidates[i]!;
-    const other = entry.lower;
+  for (const entry of names) {
+    const raw = typeof entry === "string" ? entry : entry.raw;
+    const other = typeof entry === "string" ? entry.toLowerCase() : entry.lower;
     const otherLen = other.length;
-    if (wantedLen > 2 && otherLen > 2 && entry.first === wantedFirst) {
-      if (otherLen >= wantedLen ? other.startsWith(wanted) : wanted.startsWith(other)) return entry.raw;
-    }
-    const maxLen = wantedLen >= otherLen ? wantedLen : otherLen;
-    const allowed = Math.floor(Math.max(1, maxLen * 0.4));
+    if (wantedLen > 2 && otherLen > 2 && (otherLen >= wantedLen ? other.startsWith(wanted) : wanted.startsWith(other))) return raw;
+    const allowed = Math.floor(Math.max(1, Math.max(wantedLen, otherLen) * 0.4));
     const limit = bestDistance <= allowed ? bestDistance - 1 : allowed;
-    const diff = wantedLen >= otherLen ? wantedLen - otherLen : otherLen - wantedLen;
-    if (diff > limit) continue;
+    if (Math.abs(wantedLen - otherLen) > limit) continue;
     if (limit === 0) {
-      if (wanted === other) return entry.raw;
+      if (wanted === other) return raw;
       continue;
     }
-    if (!passesCharBound(other, otherLen, maxLen, limit, counts, nonAscii)) continue;
     const far = boundedDistance(wanted, other, limit);
     if (far <= limit) {
-      best = entry.raw;
+      best = raw;
       bestDistance = far;
       if (bestDistance === minPossible) return best;
     }
@@ -102,43 +53,6 @@ export function suggest(name: string, candidates: Iterable<string>, what = "one 
   const match = nearest(name, list);
   if (match !== undefined) return `Use "${match}".`;
   return list.length ? `Use ${what}: ${list.join(", ")}.` : "Remove it.";
-}
-
-function countChars(text: string): { counts: Uint16Array; nonAscii: number } {
-  const counts = new Uint16Array(128);
-  let nonAscii = 0;
-  for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i);
-    if (c < 128) counts[c]!++;
-    else nonAscii++;
-  }
-  return { counts, nonAscii };
-}
-
-/** Exact multiset lower bound: max(|a|, |b|) - sum_c min(cnt_a(c), cnt_b(c)) <= OSA distance(a, b). */
-function passesCharBound(other: string, otherLen: number, maxLen: number, limit: number, counts: Uint16Array, nonAsciiWanted: number): boolean {
-  if (++gen === 0x7fffffff) {
-    stamp.fill(0);
-    gen = 1;
-  }
-  let missBudget = limit - (maxLen - otherLen);
-  let nonAsciiRem = nonAsciiWanted;
-  for (let j = 0; j < otherLen; j++) {
-    const c = other.charCodeAt(j);
-    if (c < 128) {
-      if (stamp[c] !== gen) {
-        stamp[c] = gen;
-        rem[c] = counts[c]!;
-      }
-      if (rem[c]! > 0) rem[c]!--;
-      else if (--missBudget < 0) return false;
-    } else if (nonAsciiRem > 0) {
-      nonAsciiRem--;
-    } else if (--missBudget < 0) {
-      return false;
-    }
-  }
-  return true;
 }
 
 /** Letters to add, drop, change or swap with their neighbour, bounded by `limit`. Returns > limit when farther. */
@@ -173,7 +87,7 @@ function boundedDistance(a: string, b: string, limit: number): number {
   const right = (limit + diff) >> 1;
   const inf = limit + 1;
 
-  const initHi = right < n ? right : n;
+  const initHi = Math.min(n, right);
   for (let j = 0; j <= initHi; j++) row[j] = j;
   if (initHi < n) row[initHi + 1] = inf;
 
@@ -181,22 +95,15 @@ function boundedDistance(a: string, b: string, limit: number): number {
   for (let i = 1; i <= m; i++) {
     const ai = a.charCodeAt(start + i - 1);
     const jLo = i > left ? i - left : 1;
-    const jHi = i + right < n ? i + right : n;
+    const jHi = Math.min(n, i + right);
     next[jLo - 1] = i <= left ? i : inf;
     let rowMin = i <= left ? i : inf;
 
     let prevB = jLo > 1 ? b.charCodeAt(start + jLo - 2) : 0;
     for (let j = jLo; j <= jHi; j++) {
       const bj = b.charCodeAt(start + j - 1);
-      let v = row[j]! + 1;
-      const ins = next[j - 1]! + 1;
-      if (ins < v) v = ins;
-      const sub = row[j - 1]! + (ai === bj ? 0 : 1);
-      if (sub < v) v = sub;
-      if (i > 1 && j > 1 && ai === prevB && prevA === bj) {
-        const swap = before[j - 2]! + 1;
-        if (swap < v) v = swap;
-      }
+      let v = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (ai === bj ? 0 : 1));
+      if (i > 1 && j > 1 && ai === prevB && prevA === bj && before[j - 2]! + 1 < v) v = before[j - 2]! + 1;
       next[j] = v;
       if (v < rowMin) rowMin = v;
       prevB = bj;
