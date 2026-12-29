@@ -29,6 +29,41 @@ function png(rows: [filter: number, value: number][], width = 20): Buffer {
   return Buffer.concat([blankPng(width, rows.length).subarray(0, 33), chunk("IDAT", packed.subarray(0, 7)), chunk("IDAT", packed.subarray(7)), chunk("IEND", Buffer.alloc(0))]);
 }
 
+/** Encodes raw RGBA pixels into a valid PNG using the chosen filter for each row. */
+function encodeFilteredPng(rgba: Buffer, width: number, height: number, filterForRow: (y: number) => number, splitIdat = false): Buffer {
+  const stride = width * 4;
+  const raw = Buffer.alloc(height * (stride + 1));
+  const paeth = (a: number, b: number, c: number): number => {
+    const p = a + b - c;
+    const pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+    return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+  };
+  for (let y = 0; y < height; y++) {
+    const f = filterForRow(y);
+    const outOff = y * (stride + 1);
+    raw[outOff] = f;
+    for (let i = 0; i < stride; i++) {
+      const cur = rgba[y * stride + i]!;
+      const a = i >= 4 ? rgba[y * stride + i - 4]! : 0;
+      const b = y > 0 ? rgba[(y - 1) * stride + i]! : 0;
+      const c = y > 0 && i >= 4 ? rgba[(y - 1) * stride + i - 4]! : 0;
+      const pred = f === 0 ? 0 : f === 1 ? a : f === 2 ? b : f === 3 ? (a + b) >>> 1 : paeth(a, b, c);
+      raw[outOff + 1 + i] = (cur - pred) & 0xff;
+    }
+  }
+  const chunk = (type: string, data: Buffer): Buffer => {
+    const out = Buffer.concat([Buffer.alloc(4), Buffer.from(type, "latin1"), data, Buffer.alloc(4)]);
+    out.writeUInt32BE(data.length, 0);
+    out.writeUInt32BE(crc32(out.subarray(4, -4)), out.length - 4);
+    return out;
+  };
+  const packed = deflateSync(raw);
+  const idats = splitIdat && packed.length > 16
+    ? [chunk("IDAT", packed.subarray(0, 11)), chunk("IDAT", packed.subarray(11))]
+    : [chunk("IDAT", packed)];
+  return Buffer.concat([blankPng(width, height).subarray(0, 33), ...idats, chunk("IEND", Buffer.alloc(0))]);
+}
+
 test("the used rows of a picture are found without missing any", async () => {
   const used = async (...rows: [number, number][]): Promise<number[]> => { const { top, bottom } = await usedRows(png(rows)); return [top, bottom]; };
   assert.deepEqual(await used([0, 0], [2, 0], [0, 0]), [3, 0], "blank");
@@ -36,7 +71,33 @@ test("the used rows of a picture are found without missing any", async () => {
   assert.deepEqual(await used([2, 0], [2, 200], [2, 0], [2, 56], [2, 0]), [1, 3], "as differences: 200 stays for a row, and 56 more make 256, which is 0");
   assert.deepEqual(await used([0, 0], [2, 1], [2, 0], [2, 0]), [1, 4], "a card that reaches the lower edge");
   assert.deepEqual(await used([1, 0], [2, 1], [2, 255], [4, 0]), [1, 2], "a filter that changes nothing");
-  assert.deepEqual(await used([0, 0], [0, 0], [4, 1], [2, 0]), [2, 4], "a filter that is not read counts to the end");
+  assert.deepEqual(await used([0, 0], [0, 0], [4, 1], [0, 0]), [2, 3], "Paeth rows are decoded accurately");
+  assert.deepEqual(await used([0, 0], [0, 0], [4, 1], [2, 0]), [2, 4], "Paeth followed by an Up copy keeps its pixels");
+  assert.deepEqual(await used([0, 0], [0, 0], [9, 1], [0, 0]), [2, 4], "an unknown filter counts to the end");
+});
+
+test("usedRows handles all five PNG filters, 32-row blank runs, single and multi-IDAT chunks, and edge widths", async () => {
+  for (const width of [1, 17, 128]) {
+    const height = 80;
+    const rgba = Buffer.alloc(width * height * 4);
+    // Leave rows 0..34 and 38..79 blank (>32 consecutive blank rows on both ends).
+    for (let x = 0; x < width; x++) {
+      const o35 = (35 * width + x) * 4;
+      rgba[o35] = (x * 29 + 7) & 0xff; rgba[o35 + 1] = 120; rgba[o35 + 2] = 200; rgba[o35 + 3] = 255;
+      rgba.copy(rgba, 36 * width * 4, 35 * width * 4, 36 * width * 4);
+      const o37 = (37 * width + x) * 4;
+      rgba[o37] = 10; rgba[o37 + 1] = 20; rgba[o37 + 2] = 30; rgba[o37 + 3] = 128;
+    }
+    for (const filter of [0, 1, 2, 3, 4]) {
+      for (const splitIdat of [false, true]) {
+        const encoded = encodeFilteredPng(rgba, width, height, (y) => (y < 35 || y >= 38 ? 2 : filter), splitIdat);
+        assert.deepEqual(await usedRows(encoded), { top: 35, bottom: 38 }, `width=${width} filter=${filter} split=${splitIdat}`);
+      }
+    }
+    // Completely blank image across >32 rows
+    const blankImg = encodeFilteredPng(Buffer.alloc(width * height * 4), width, height, () => 2, true);
+    assert.deepEqual(await usedRows(blankImg), { top: height, bottom: 0 }, `blank width=${width}`);
+  }
 });
 
 test("the movie's table finds every picture, whatever order they were stored in", async (t) => {
