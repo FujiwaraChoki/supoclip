@@ -230,5 +230,19 @@
       "title": "Jetzt gib ihm ein Video",
       "body": "Du musst nichts einschalten: Deine Clips entstehen ab jetzt mit Fleece. Füge einen Link ein und drück auf den Pfeil. Es kann etwas länger dauern als bisher, weil Fleece seine Arbeit prüft."
     }
+  },
+  "learn-from-clips": {
+    "intro": {
+      "title": "SupoClip kann deinen Stil lernen",
+      "body": "Zeig ihm Clips, die du schon gemacht hast. Es sieht sich Untertitel, Titel, Bildausschnitt und Schnitte an und macht aus jedem Stil eine Vorlage für neue Videos."
+    },
+    "add": {
+      "title": "Hier geht es los",
+      "body": "Leg 10 bis 20 fertige Clips ab oder lass deinen eigenen KI-Agenten sie suchen und hochladen. Das Lernen dauert ein paar Minuten, und du musst nicht dabeibleiben."
+    },
+    "use": {
+      "title": "Dann für jedes Video verwenden",
+      "body": "Du siehst jeden Stil neben einem deiner Clips und kannst ihn umbenennen oder sagen, was anders sein soll. Was du behältst, steht in diesem Menü: Wähl eine Vorlage, und deine nächsten Clips sehen aus wie von dir."
+    }
   }
 }

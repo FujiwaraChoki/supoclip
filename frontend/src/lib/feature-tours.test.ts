@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { FLEECE_CHAPTERS } from "./fleece-showcase";
 import { dueTours, FEATURE_TOURS, MAX_ONBOARDING_STEPS, MAX_TOUR_STEPS, maxSteps } from "./feature-tours";
 
-/** Tours for what an admin gives an account: due at any age, held back by their flag. */
+/** Tours for what only some accounts have: due at any age, held back by their flag. */
 const GRANTED = FEATURE_TOURS.filter((tour) => tour.audience === "granted").map((tour) => tour.id);
 const BEFORE = "2026-01-01T00:00:00Z";
 const AFTER = "2030-01-01T00:00:00Z";
@@ -110,6 +110,7 @@ describe("feature tours", () => {
       "edit-intensity": { opener: "settingsSection", value: "edits" },
       "edit-options": { opener: "settingsSection", value: "edits" },
       "caption-styles": { opener: "settingsSection", value: "captions" },
+      "learn-from-clips": { opener: "settingsSection", value: "presets" },
       "studio-edits-tab": { opener: "inspectorTab", value: "edits" },
     };
     const hosts = {
@@ -130,7 +131,7 @@ describe("feature tours", () => {
 
   it("introduces Fleece to whoever gets it, however old the account, and to nobody else", () => {
     const fleece = FEATURE_TOURS.find((tour) => tour.id === "fleece")!;
-    expect(GRANTED).toEqual(["fleece"]);
+    expect(GRANTED).toEqual(["fleece", "learn-from-clips"]);
     expect(fleece.requiresFlag).toBe("fleece");
     for (const created of [BEFORE, AFTER]) expect(dueTours(created, [])).toContain(fleece);
     expect(dueTours(BEFORE, ["fleece"])).not.toContain(fleece);
@@ -145,6 +146,13 @@ describe("feature tours", () => {
       expect(size, file).toBeGreaterThan(0);
       expect(size, file).toBeLessThan(2 * 1024 * 1024);
     }
+  });
+
+  it("shows learning from clips to whoever has it", () => {
+    const tour = FEATURE_TOURS.find((entry) => entry.id === "learn-from-clips")!;
+    expect(tour.requiresFlag).toBe("learn_from_clips");
+    // Its first target is only on the page for people who have it, so it can't open for anybody else.
+    expect(tour.steps[0].target).toBe("learn-presets");
   });
 
   it("is for accounts older than the feature, once each", () => {
