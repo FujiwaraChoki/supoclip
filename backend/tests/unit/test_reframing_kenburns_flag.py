@@ -17,6 +17,23 @@ from src.media.fx_chain import FxRequest, FxResult
 from src.edit_fx.contracts import EditStyle, FxPlan
 
 
+@pytest.mark.parametrize("width,height,ratio", [(1080, 1920, 9 / 16), (720, 1280, 9 / 16), (640, 640, 1.0)])
+def test_full_frame_crop_needs_no_faces(monkeypatch, width, height, ratio):
+    monkeypatch.setattr(reframing, "ffprobe_video_size", lambda _: (width, height))
+    monkeypatch.setattr(reframing, "detect_faces_in_clip", lambda *_: pytest.fail("crop cannot move"))
+    assert reframing.detect_optimal_crop_region(Path("clip.mp4"), 2, 14, ratio) == (0, 0, width, height)
+
+
+@pytest.mark.parametrize("size,expected", [
+    ((1080, 2340), (0, 420, 1080, 1920)),
+    ((608, 1080), (2, 0, 606, 1080)),
+])
+def test_crop_still_follows_a_face_with_room_on_one_axis(monkeypatch, size, expected):
+    monkeypatch.setattr(reframing, "ffprobe_video_size", lambda _: size)
+    monkeypatch.setattr(reframing, "detect_faces_in_clip", lambda *_: [(size[0] - 1, size[1] - 1, 100, 1.0)])
+    assert reframing.detect_optimal_crop_region(Path("clip.mp4"), 2, 14) == expected
+
+
 @pytest.fixture
 def narrow(monkeypatch):
     """A portrait source: no horizontal room to crop, the static-fit branch."""
