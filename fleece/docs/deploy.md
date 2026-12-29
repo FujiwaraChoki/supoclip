@@ -90,7 +90,7 @@ try {
 
 ## Memory and threads
 
-28 seconds of 1080 x 1920 at 30 fps with a caption all the time and one scene, in a container with 4 processors on a machine with 32 threads. `threads` counts for each stage of FFmpeg.
+Previous per-stage defaults for 28 seconds of 1080 x 1920 at 30 fps with a caption all the time and one scene, in a container with 4 processors on a machine with 32 threads. The default now splits the budget up to 1080p. Decoding gets half, filtering and encoding get a quarter each, rounded up. Explicit presets and larger frames keep the per-stage cap.
 
 | Footage | `concurrency` | `threads` | CPU | Time | Most memory |
 |---|---|---|---|---|---|
@@ -114,7 +114,7 @@ Run `node scripts/bench-cpu.ts cut.mp4 base.mp4 short 14` alone in a fresh Linux
 - Encode the planning cut in the source dimensions and frame rate with `-c:v libx264 -preset ultrafast -crf 16 -g 30 -pix_fmt yuv420p`. Keyframe spacing determines how much work an individual seek does. Include both 30 and 60 fps and try a 4K source.
 - Supply its reframed 1080 × 1920, 30 fps base with sound, encoded with `-c:v libx264 -preset ultrafast -crf 12 -g 60 -pix_fmt yuv420p`.
 
-The script measures planning up to a local substitute for the model, shot and face detection on the base, and a render at CRF 21 with two Chrome processes and four FFmpeg threads. It counts CPU seconds for the entire container, including Chrome's children. It excludes making the inputs and the final verification pass. Use the same Chrome, FFmpeg, fonts and hardware for each build. Alternate builds and compare medians across several runs. Check the hashes of the contact sheets, analysis and timed audio and video packets before comparing costs.
+The script measures planning up to a local substitute for the model, shot and face detection on the base, and a render at CRF 21 with two Chrome processes and a thread budget of four. It counts CPU seconds for the entire container, including Chrome's children. It excludes making the inputs and the final verification pass. Use the same Chrome, FFmpeg, fonts and hardware for each build. Alternate builds and compare medians across several runs. Check the hashes of the contact sheets, analysis and timed audio and video packets before comparing costs.
 
 `peakMiB` measures the whole cgroup including the file cache. To check memory with simultaneous jobs, start both in one fresh container. Read the larger peak and ignore the individual CPU figures because the jobs share a counter.
 

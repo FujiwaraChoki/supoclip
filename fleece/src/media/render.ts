@@ -16,7 +16,7 @@ export interface RenderOptions {
   preset?: Preset;
   /** x264 quality, default 17. Platforms encode again, so the upload should be better than what viewers get. */
   crf?: number;
-  /** Thread budget per FFmpeg stage. Defaults to 4 or as many as there are. */
+  /** FFmpeg thread budget, shared up to 1080p with the default preset. Defaults to 4 or as many as there are. */
   threads?: number;
   signal?: AbortSignal;
   timeoutMs?: number;
@@ -25,19 +25,28 @@ export interface RenderOptions {
 
 // Most of the work of a finer motion search goes into saving bytes. Keep the lookahead,
 // macroblock tree, adaptive quantization and deblocking, which protect detail and gradients.
-// Fixed B-frame placement and closed two-second GOPs avoid another search over the frame.
+// Keep scene-cut detection and CABAC to avoid carrying a poor prediction through a cut or bloating the upload.
 const DEFAULT_ENCODING = [
   "-preset", "superfast", "-mbtree", "1", "-rc-lookahead", "10",
-  "-x264-params", "subme=0:b-adapt=0:scenecut=0:weightp=0:weightb=0:cabac=0",
+  "-x264-params", "subme=0:b-adapt=0:weightp=0:weightb=0",
 ];
+
+/** At up to 1080p the decoder, filters and encoder can share the budget, since all three run at once. */
+export function encodingFor(pixels: number, { preset, threads = Math.min(4, availableParallelism()) }: RenderOptions) {
+  const share = !preset && pixels <= 1920 * 1080;
+  return {
+    decoder: share ? Math.ceil(threads / 2) : threads,
+    filters: share ? Math.ceil(threads / 4) : threads,
+    encoder: share ? Math.ceil(threads / 4) : threads,
+    args: preset ? ["-preset", preset] : DEFAULT_ENCODING,
+  };
+}
 
 /** Footage, B-roll, overlay and soundtrack to the finished MP4, in one FFmpeg run. */
 export async function renderVideo(video: ResolvedVideo, overlay: string | undefined, soundtrack: string, out: string, options: RenderOptions = {}): Promise<void> {
-  const { preset, crf = 17, threads = Math.min(4, availableParallelism()), signal, timeoutMs, onFrames } = options;
-  // Decoding, filtering and encoding run at the same time. One x264 thread can keep
-  // up with a moving camera at 1080p. Larger frames and explicit presets keep their budget.
-  const limitThreads = !preset && video.width * video.height <= 1920 * 1080;
-  const graph = await buildGraph(video, overlay, { first: 0, frames: video.frames }, limitThreads ? Math.min(2, threads) : threads);
+  const { crf = 17, signal, timeoutMs, onFrames } = options;
+  const encoding = encodingFor(video.width * video.height, options);
+  const graph = await buildGraph(video, overlay, { first: 0, frames: video.frames }, encoding.decoder);
   const seconds = String(video.frames / video.fps);
   // A stopped render must not leave half a video under the final name.
   const draft = `${out}.${randomUUID().slice(0, 8)}.part`;
@@ -46,13 +55,13 @@ export async function renderVideo(video: ResolvedVideo, overlay: string | undefi
   const forget = onProcessEnd(removeDraft);
   try {
     await runFfmpeg([
-      "-filter_complex_threads", String(limitThreads ? 1 : threads),
+      "-filter_complex_threads", String(encoding.filters),
       ...graph.inputs, "-i", fileUrl(soundtrack),
       "-filter_complex", [...graph.chains, `[${graph.count}:a:0]aresample=48000,apad,atrim=end=${seconds}[sound]`].join(";"),
       "-map", "[picture]", "-map", "[sound]", "-map_metadata", "-1",
       "-frames:v", String(video.frames), "-r", String(video.fps), "-fps_mode", "cfr",
-      "-c:v", "libx264", ...(preset ? ["-preset", preset] : DEFAULT_ENCODING), "-crf", String(crf),
-      "-profile:v", "high", "-pix_fmt", "yuv420p", "-threads", String(limitThreads ? 1 : threads),
+      "-c:v", "libx264", ...encoding.args, "-crf", String(crf),
+      "-profile:v", "high", "-pix_fmt", "yuv420p", "-threads", String(encoding.encoder),
       // What YouTube asks for: closed GOPs of half a second to two, two B-frames. aq-mode 3 keeps dark skin and gradients from banding.
       "-g", String(Math.round(video.fps * 2)), "-bf", "2", "-flags", "+cgop", "-aq-mode", "3",
       "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",

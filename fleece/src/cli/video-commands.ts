@@ -120,7 +120,7 @@ export const render: Command = {
     crf: { type: "string", help: "x264 quality, default 17. Lower is better and larger." },
     preset: { type: "string", help: `x264 preset: ${PRESETS.join(", ")}. The default favors lower CPU use over smaller files.` },
     concurrency: { type: "string", help: "Chrome processes. Default: half the processor threads, at most 4." },
-    threads: { type: "string", help: "Maximum threads per FFmpeg stage. Default: 4, or as many as there are." },
+    threads: { type: "string", help: "FFmpeg thread budget. Up to 1080p the default splits it 2:1:1 across decoding, filters and encoding. Default 4 or as many as there are." },
     timeout: { type: "string", help: "Seconds that drawing and encoding may each take, default 600." },
     ...limits,
   },
