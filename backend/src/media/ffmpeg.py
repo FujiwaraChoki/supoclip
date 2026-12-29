@@ -412,60 +412,15 @@ def _is_filtered_video_encode(command: List[str]) -> bool:
     return has_video_encoder
 
 
-def optimize_filtergraph_string(fg: str, *, keep_sharpen: bool = False) -> str:
-    """Optimize heavy CPU video filtergraphs for fast 9:16 renders.
+def optimize_render_filtergraph(command: List[str]) -> List[str]:
+    """Optimize heavy CPU video filtergraphs at execution time for fast 9:16 renders.
 
-    Skips expensive software 3x3 ``convolution`` sharpening and switches foreground
-    swscale ``lanczos`` to ``bicubic`` (unless ``keep_sharpen`` is True), downscales
-    blurred ambient backgrounds to 135x240 + ``boxblur``, drops redundant ``delogo``
-    softening, and merges redundant even-dimension scales.
+    Skips expensive software 3x3 ``convolution`` sharpening, switches foreground
+    swscale ``lanczos`` to quality-preserving ``bicubic`` (keeping ``fast_bilinear``
+    for blurred ambient backgrounds), downscales blurred backgrounds to 135x240 +
+    ``boxblur``, and merges redundant even-dimension scales.
     Set ``FFMPEG_UPSCALE_SHARPEN=1`` to keep legacy software convolution and lanczos.
     """
-    if not fg or os.getenv("FFMPEG_UPSCALE_SHARPEN", "").strip().lower() in {"1", "true", "yes"}:
-        return fg
-    updated = fg if keep_sharpen else _CONVOLUTION_RE.sub("", fg)
-    # delogo already smoothly interpolates the caption rectangle from its edges;
-    # dropping the redundant full-frame split + software gblur + overlay pass
-    # cuts masked 1080p clip render time ~2x without touching source_captions.py.
-    updated = _SOURCE_MASK_SOFTEN_RE.sub(r"\1", updated)
-    updated = updated.replace(
-        "scale=540:960:force_original_aspect_ratio=increase,crop=540:960,gblur=sigma=14:steps=2",
-        "scale=135:240:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=135:240,boxblur=2:1",
-    )
-    updated = updated.replace(
-        "scale=540:960:force_original_aspect_ratio=increase,crop=540:960,gblur=sigma=18:steps=2",
-        "scale=135:240:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=135:240,boxblur=3:1",
-    )
-    updated = updated.replace(
-        "scale=180:320:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=180:320,gblur=sigma=6:steps=2",
-        "scale=135:240:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=135:240,boxblur=3:1",
-    )
-    updated = updated.replace(
-        "scale=540:640:force_original_aspect_ratio=increase,crop=540:640,gblur=sigma=18:steps=2",
-        "scale=135:160:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=135:160,boxblur=3:1",
-    )
-    updated = updated.replace(
-        "scale=270:480:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=270:480,gblur=sigma=7:steps=2",
-        "scale=135:240:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=135:240,boxblur=2:1",
-    )
-    if not keep_sharpen:
-        updated = updated.replace("flags=lanczos", "flags=bicubic")
-    updated = (
-        updated.replace("scale=1080:1920:flags=bilinear", "scale=1080:1920:flags=fast_bilinear")
-        .replace(
-            "scale=1080:1920:force_original_aspect_ratio=decrease:flags=bicubic,scale=trunc(iw/2)*2:trunc(ih/2)*2",
-            "scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=bicubic",
-        )
-        .replace(
-            "scale=1080:1920:force_original_aspect_ratio=decrease:flags=lanczos,scale=trunc(iw/2)*2:trunc(ih/2)*2",
-            "scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos",
-        )
-    )
-    return updated.replace("],", "]").replace(",,", ",")
-
-
-def optimize_render_filtergraph(command: List[str]) -> List[str]:
-    """Optimize heavy CPU video filtergraphs at execution time for fast 9:16 renders."""
     if not _is_filtered_video_encode(command):
         return command
     if os.getenv("FFMPEG_UPSCALE_SHARPEN", "").strip().lower() in {"1", "true", "yes"}:
@@ -480,7 +435,41 @@ def optimize_render_filtergraph(command: List[str]) -> List[str]:
         if idx >= len(rewritten):
             continue
         fg = rewritten[idx]
-        updated = optimize_filtergraph_string(fg)
+        updated = _CONVOLUTION_RE.sub("", fg)
+        # delogo already smoothly interpolates the caption rectangle from its edges;
+        # dropping the redundant full-frame split + software gblur + overlay pass
+        # cuts masked 1080p clip render time ~2x without touching source_captions.py.
+        updated = _SOURCE_MASK_SOFTEN_RE.sub(r"\1", updated)
+        updated = updated.replace(
+            "scale=540:960:force_original_aspect_ratio=increase,crop=540:960,gblur=sigma=14:steps=2",
+            "scale=135:240:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=135:240,boxblur=2:1",
+        )
+        updated = updated.replace(
+            "scale=540:960:force_original_aspect_ratio=increase,crop=540:960,gblur=sigma=18:steps=2",
+            "scale=135:240:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=135:240,boxblur=3:1",
+        )
+        updated = updated.replace(
+            "scale=180:320:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=180:320,gblur=sigma=6:steps=2",
+            "scale=135:240:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=135:240,boxblur=3:1",
+        )
+        updated = updated.replace(
+            "scale=540:640:force_original_aspect_ratio=increase,crop=540:640,gblur=sigma=18:steps=2",
+            "scale=135:160:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=135:160,boxblur=3:1",
+        )
+        updated = updated.replace(
+            "scale=270:480:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=270:480,gblur=sigma=7:steps=2",
+            "scale=135:240:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=135:240,boxblur=2:1",
+        )
+        updated = (
+            updated.replace("flags=lanczos", "flags=bicubic")
+            .replace("scale=1080:1920:flags=bilinear", "scale=1080:1920:flags=fast_bilinear")
+            .replace(
+                "scale=1080:1920:force_original_aspect_ratio=decrease:flags=bicubic,scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                "scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=bicubic",
+            )
+        )
+        # Clean any leading comma left if convolution was first in a chain.
+        updated = updated.replace("],", "]").replace(",,", ",")
         if updated != fg:
             rewritten[idx] = updated
             changed = True
@@ -578,8 +567,7 @@ def build_intermediate_video_encode_args(
 
 def build_layer_base_encode_args() -> List[str]:
     """For the framed picture that lies under a layer of graphics: read several times, a frame here and there, then encoded once more."""
-    # INTERMEDIATE_CRF (16) preserves final CRF 21 VMAF while cutting base encode and downstream decode CPU.
-    return [*NO_CHAPTERS, *build_intermediate_video_encode_args(crf=INTERMEDIATE_CRF), "-g", "60"]
+    return [*NO_CHAPTERS, *build_intermediate_video_encode_args(crf=LAYER_BASE_CRF), "-g", "60"]
 
 
 def short_side_scale_filter(
@@ -631,12 +619,7 @@ def _execute(command: List[str], timeout: int) -> subprocess.CompletedProcess:
     return result
 
 
-def run_ffmpeg_command(
-    command: List[str],
-    timeout: int = 900,
-    *,
-    optimize_filtergraph: bool = True,
-) -> subprocess.CompletedProcess:
+def run_ffmpeg_command(command: List[str], timeout: int = 900) -> subprocess.CompletedProcess:
     """Run ffmpeg/ffprobe and log stderr on failure.
 
     When a caller activates ``fused_webp_thumbnail`` for this output path, the
@@ -664,8 +647,9 @@ def run_ffmpeg_command(
                 frame_index=thumb_spec["frame_index"],
             )
             if injected is not None:
-                bounded = inject_bounded_thread_args(injected, active_encodes=active)
-                fused_cmd = optimize_render_filtergraph(bounded) if optimize_filtergraph else bounded
+                fused_cmd = optimize_render_filtergraph(
+                    inject_bounded_thread_args(injected, active_encodes=active)
+                )
                 fused_result = _execute(fused_cmd, timeout)
                 if fused_result.returncode == 0:
                     return fused_result
@@ -678,11 +662,11 @@ def run_ffmpeg_command(
                 except OSError:
                     pass
 
-        if is_ffmpeg:
-            bounded_cmd = inject_bounded_thread_args(command, active_encodes=active)
-            run_cmd = optimize_render_filtergraph(bounded_cmd) if optimize_filtergraph else bounded_cmd
-        else:
-            run_cmd = command
+        run_cmd = (
+            optimize_render_filtergraph(inject_bounded_thread_args(command, active_encodes=active))
+            if is_ffmpeg
+            else command
+        )
         result = _execute(run_cmd, timeout)
         if result.returncode != 0:
             logger.error("Command failed: %s\n%s", " ".join(run_cmd), result.stderr[-4000:])
