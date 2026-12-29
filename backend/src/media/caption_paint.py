@@ -412,8 +412,7 @@ def track_caption_boxes(
     """Timed boxes around the caption lines ``band`` holds, over the whole clip. [] when none are found.
 
     Raises RuntimeError when the picture could not be read: that is not the same as a clip without captions."""
-    from .ffmpeg import build_analysis_range_args
-    from .frame_pack import fast_decode_input_args
+    from .frame_pack import analysis_frame_command
     from .screen_text import dedup_thumb, same_picture
 
     top = int(max(0.0, band[0] - TRACK_REACH) * height)
@@ -423,17 +422,11 @@ def track_caption_boxes(
         return []
     vf = (f"fps={TRACK_FPS},crop={width}:{bottom - top}:0:{top},"
           f"scale={TRACK_WIDTH}:{strip_h}:flags=area,format=bgr24")
-    if keep_ranges and len(keep_ranges) >= 2:
-        in_args, flt_args = build_analysis_range_args(video_path, keep_ranges, vf, output_offsets)
-    else:
-        seek = ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}"] if clip_duration is not None else []
-        in_args, flt_args = [*seek, "-i", str(video_path)], ["-vf", vf]
-    # Analyze held pictures once and reuse the same frame buffers across the clip.
-    first_of, found = _stream_caption_strips(
-        ["ffmpeg", "-v", "error", "-nostdin", *fast_decode_input_args(), *in_args, "-an", "-sn", *flt_args,
-         "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
-        strip_h, detect, dedup_thumb, same_picture,
+    command = analysis_frame_command(
+        video_path, width, height, vf, clip_start=clip_start, clip_duration=clip_duration,
+        keep_ranges=keep_ranges, output_offsets=output_offsets,
     )
+    first_of, found = _stream_caption_strips(command, strip_h, detect, dedup_thumb, same_picture)
     aspect = width / height
     span = (bottom - top) / height
     lines = {

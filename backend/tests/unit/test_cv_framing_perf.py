@@ -44,6 +44,31 @@ def _make_sample_video(path: Path, *, duration: float = 4.0, width: int = 640, h
 
 
 @needs_ffmpeg
+def test_caption_scan_without_a_frame_pack_keeps_the_same_pixels(tmp_path, monkeypatch):
+    from src.media import ffmpeg, source_captions
+
+    path = tmp_path / "captions.mp4"
+    _make_sample_video(path)
+    monkeypatch.setattr(frame_pack, "get_clip_frame_pack", lambda *a, **kw: None)
+    vf = f"fps={source_captions.SCAN_FPS},scale=640:360:flags=fast_bilinear"
+    ranges = [(0.25, 1.5), (2.0, 3.25)]
+    for options in (dict(clip_start=0.5, clip_duration=2.5), dict(keep_ranges=ranges)):
+        if "keep_ranges" in options:
+            inputs, filters = ffmpeg.build_analysis_range_args(path, ranges, vf)
+        else:
+            inputs, filters = ["-ss", "0.500", "-t", "2.500", "-i", str(path)], ["-vf", vf]
+        expected = subprocess.check_output([
+            "ffmpeg", "-v", "error", "-nostdin", *source_captions._analysis_decode_args(), *inputs,
+            "-an", "-sn", *filters, "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
+        ], timeout=60)
+        sampled = []
+        source_captions._scan_text_moments(path, 2.5, False, frames_out=sampled, **options)
+        frames, rate, _ = sampled[0]
+        assert rate == source_captions.SCAN_FPS
+        assert len(frames) and frames.tobytes() == expected
+
+
+@needs_ffmpeg
 def test_analysis_frames_are_decoded_once_and_reused_with_identical_results(tmp_path, monkeypatch):
     video = tmp_path / "shared.mp4"
     _make_sample_video(video, duration=4.0)

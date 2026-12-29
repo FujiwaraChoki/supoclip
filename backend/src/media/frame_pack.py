@@ -299,7 +299,7 @@ _SINGLE_THREAD_MAX_PIXELS = 1920 * 1080
 
 
 def _resolve_pack_decode_threads(width: int, height: int) -> int:
-    """Decoder thread budget for ``_decode_pack``.
+    """Decoder thread budget for frame packs and caption strips.
 
     Honors an explicit ``FFMPEG_ANALYSIS_THREADS`` override; otherwise uses 1 thread up to
     1920x1080 pixels to avoid H.264 frame-threading CPU overhead, and keeps at least 2 threads
@@ -316,6 +316,39 @@ def _resolve_pack_decode_threads(width: int, height: int) -> int:
     if width * height > _SINGLE_THREAD_MAX_PIXELS:
         return max(2, resolve_analysis_decode_threads())
     return 1
+
+
+def analysis_frame_command(
+    input_path: Path,
+    width: int,
+    height: int,
+    video_filter: str,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
+) -> List[str]:
+    """Read BGR samples for analysis. Keep filtering and raw output on one thread each."""
+    threads = _resolve_pack_decode_threads(width, height)
+    if keep_ranges and len(keep_ranges) >= 2:
+        inputs, filters = build_analysis_range_args(
+            input_path, list(keep_ranges), video_filter,
+            list(output_offsets) if output_offsets is not None else None, decoder_threads=threads,
+        )
+        limit = "-filter_complex_threads"
+    else:
+        inputs = ["-threads", str(threads)]
+        if clip_duration is not None:
+            inputs += ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}"]
+        inputs += ["-i", str(input_path)]
+        filters = ["-vf", video_filter]
+        limit = "-filter_threads"
+    return [
+        "ffmpeg", "-v", "error", "-nostdin", "-an", "-sn", limit, "1",
+        "-flags2", "fast", "-skip_loop_filter", "all", *inputs, *filters,
+        "-threads", "1", "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
+    ]
 
 
 def _run_raw_decode(
@@ -381,38 +414,10 @@ def _decode_pack(
             return None
 
     vf_base = f"fps={sample_fps:.3f},scale={proc_w}:{proc_h}:flags=fast_bilinear"
-    decode_threads = _resolve_pack_decode_threads(width, height)
-    fast_flags = ["-flags2", "fast", "-skip_loop_filter", "all"]
-    if keep_ranges and len(keep_ranges) >= 2:
-        in_args, flt_args = build_analysis_range_args(
-            input_path,
-            list(keep_ranges),
-            vf_base,
-            list(output_offsets) if output_offsets is not None else None,
-            decoder_threads=decode_threads,
-        )
-        command = [
-            "ffmpeg", "-v", "error", "-nostdin", "-an", "-sn",
-            "-filter_complex_threads", "1",
-            *fast_flags,
-            *in_args,
-            *flt_args,
-            "-threads", "1", "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
-        ]
-    else:
-        seek_args: List[str] = []
-        if clip_duration is not None:
-            seek_args = ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}"]
-        command = [
-            "ffmpeg", "-v", "error", "-nostdin", "-an", "-sn",
-            "-filter_threads", "1",
-            "-threads", str(decode_threads),
-            *fast_flags,
-            *seek_args,
-            "-i", str(input_path),
-            "-vf", vf_base,
-            "-threads", "1", "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
-        ]
+    command = analysis_frame_command(
+        input_path, width, height, vf_base, clip_start=clip_start, clip_duration=clip_duration,
+        keep_ranges=keep_ranges, output_offsets=output_offsets,
+    )
     timeout = max(60, int((clip_duration or 60.0) * 3))
     returncode = -1
     raw_buf: Optional[object] = None
