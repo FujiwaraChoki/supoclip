@@ -12,6 +12,8 @@ import cv2
 import numpy as np
 import pytest
 
+from src.context_pool import ContextPool
+from src.edit_fx import env
 from src.media import (
     call_split,
     frame_pack,
@@ -178,6 +180,52 @@ def test_context_analyzer_static_fast_path_preserves_evidence_and_detects_motion
     different = np.full((270, 480, 3), (20, 80, 200), dtype=np.uint8)
     ev2 = analyzer.measure(different, [], 2 / 3)
     assert ev2.cut is True
+
+
+def test_fleece_shares_one_large_decode_only_while_planning(tmp_path, monkeypatch):
+    path = tmp_path / "clip.mp4"
+    path.touch()
+    monkeypatch.setattr(env, "fleece_job", lambda: True)
+    monkeypatch.setattr(frame_pack, "MAX_SINGLE_PACK_BYTES", 100)
+    monkeypatch.setattr(frame_pack, "MAX_CACHE_BYTES", 500)
+    calls = []
+
+    def decode(*args, **kwargs):
+        calls.append(kwargs["sample_fps"])
+        time.sleep(0.02)
+        frames = np.zeros((2, 8, 8, 3), dtype=np.uint8)
+        frames.flags.writeable = False
+        return frame_pack.ClipFramePack(80, 80, 8, 8, kwargs["sample_fps"], frames)
+
+    monkeypatch.setattr(frame_pack, "_decode_pack", decode)
+    get = frame_pack.get_clip_frame_pack
+    with frame_pack.share_analysis_frames() as slot:
+        with ContextPool(max_workers=2) as pool:
+            a, b = pool.map(get, [path, path])
+        assert a is b is get(path)
+        assert len(calls) == 1
+        assert get(path, create=False) is None
+        assert frame_pack.lookup_cached_frame_at(path, 0.2) is None
+        assert frame_pack.lookup_cached_frames_in_range(path, 0, 1, 2) is None
+        assert get(path, sample_fps=2) is not a
+        assert len(slot) == 1 and get(path) is not a
+        assert len(calls) == 3
+    assert not slot and get(path) is not a
+    assert len(calls) == 4
+
+
+@pytest.mark.parametrize("enabled,budget", [(False, 500), (True, 300)])
+def test_other_jobs_and_oversized_packs_are_not_retained(tmp_path, monkeypatch, enabled, budget):
+    path = tmp_path / "clip.mp4"
+    path.touch()
+    monkeypatch.setattr(env, "fleece_job", lambda: enabled)
+    monkeypatch.setattr(frame_pack, "MAX_SINGLE_PACK_BYTES", 100)
+    monkeypatch.setattr(frame_pack, "MAX_CACHE_BYTES", budget)
+    frames = np.zeros((2, 8, 8, 3), dtype=np.uint8)
+    monkeypatch.setattr(frame_pack, "_decode_pack", lambda *a, **k: frame_pack.ClipFramePack(80, 80, 8, 8, 3.0, frames))
+    with frame_pack.share_analysis_frames() as slot:
+        assert frame_pack.get_clip_frame_pack(path) is not frame_pack.get_clip_frame_pack(path)
+        assert not slot
 
 
 def test_clip_frame_pack_evicts_over_budget():
