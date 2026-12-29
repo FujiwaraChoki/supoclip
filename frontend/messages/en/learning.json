@@ -1,1 +1,64 @@
-{}
+{
+  "title": "Learning your styles",
+  "start": "Let me have a look.",
+  "welcome": "Welcome back.",
+  "again": "Let me try that again.",
+  "looking": "Looking at clip {clip} of {total}.",
+  "comparing": "Now comparing all of them.",
+  "last": "That's all of them.",
+  "found": "{count, plural, =0 {All done.} one {Found your style.} other {Found your # styles.}}",
+  "seeStyles": "{count, plural, =0 {See the results} one {See your style} other {See your # styles}}",
+  "yourStyles": "Your styles",
+  "stay": "You don't have to stay. It keeps going with the browser closed, and we'll email you when it's done.",
+  "leave": "Leave it running",
+  "sample": {
+    "title": "Your title goes here",
+    "captions": "your|words|*exactly*|as|you|say|them"
+  },
+  "failed": {
+    "no_styles": {
+      "title": "I couldn't find a style.",
+      "text": "A style needs at least 3 clips that look alike. Add more clips made the same way."
+    },
+    "clips_unreadable": {
+      "title": "I couldn't open these clips.",
+      "text": "The files may be damaged or in a format we can't read. MP4 files work best."
+    },
+    "learner_unavailable": {
+      "title": "I can't look at clips right now.",
+      "text": "Something on our side isn't answering. Your clips are still here. Try again in a few minutes."
+    },
+    "internal": {
+      "title": "Something went wrong.",
+      "text": "That was us, not your clips. They are still here, so you can try again."
+    },
+    "again": "Try again",
+    "otherClips": "Use other clips",
+    "dailyLimit": "You've reached the limit for today. Try again tomorrow.",
+    "tryLater": "That didn't work. Check your connection and try again."
+  },
+  "activity": {
+    "adding": {
+      "title": "Learn from your clips",
+      "clips": "{count, plural, one {# clip added} other {# clips added}}",
+      "byAgent": "Your agent is adding clips, {count} so far"
+    },
+    "learning": {
+      "title": "Learning your styles",
+      "clips": "{learned} of {total} clips",
+      "almost": "Almost there"
+    },
+    "ready": {
+      "title": "{count, plural, =0 {Your clips are done} one {Your style is ready} other {Your # styles are ready}}",
+      "detail": "Pick the ones to keep"
+    },
+    "failed": {
+      "title": "Learning stopped",
+      "detail": "Open it to see why"
+    }
+  },
+  "activities": {
+    "continue": "Continue",
+    "label": "In progress"
+  }
+}

@@ -123,6 +123,26 @@ not to people who turned off "Email me when a generation finishes".
 
 `group` is a guess while learning (from 0, in the order the styles were noticed) and may change until `run` says `ready`.
 
+## The learning screen
+
+`components/style-learning/learning-screen.tsx`. The clips circle the mascot, and each style that is found becomes a ring
+the clips of that style travel on. The page mounts it while a run is `learning` and keeps it until `onDone`: it plays the
+end of a run itself.
+
+- **The show** (`learning-show.ts`) decides what happens when. It knows no React and no WebGL. Remarks wait until the one
+  before can be read, and the least interesting ones are dropped when a run is faster than a reader (`note-queue.ts`).
+  It waits while the tab is hidden. A run opened in the middle starts from what is stored.
+- **The stage** draws it. `galaxy/scene.ts` is WebGL: posters, words and mascot are one cloud of dots moved on the GPU.
+  With reduced motion, no WebGL, a lost context or a machine that can't keep up, `CALM` takes its place: the same
+  remarks and results as plain text and cards. A slow machine first gets fewer pixels.
+- **Live data** (`hooks/use-learning.ts`): `useLiveLearning(onEvent?)` keeps the stored run current. However many
+  components use it, a tab holds one stream, only while something can still change. `useLearning().replace(run)` puts
+  an answer of the API in place.
+- **Work in the sidebar** (`lib/activities.ts`, `components/app/activity-cards.tsx`) is a general list: anything that runs
+  in the background can `put` an activity and gets a card, on phones a bar above the navigation. Learning is one source
+  (`learning-activity.tsx`).
+- `useBlendedShell()` (`components/app/shell-mode.ts`) lets a full-screen page run into the sidebar without a border.
+
 ## The learner
 
 `learn_styles_job` in `style_learning/learner.py`, on the AI worker's queue (`supoclip_ai`), Claude Sonnet 5.6 through

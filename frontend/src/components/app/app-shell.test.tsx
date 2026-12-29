@@ -1,8 +1,10 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { clip, emit, FakeEventSource, runOf } from "@/test/fake-learning";
 import { AppShell } from "./app-shell";
+import { useBlendedShell } from "./shell-mode";
 
 const router = vi.hoisted(() => ({ push: vi.fn(), path: "/list" }));
 const notice = vi.hoisted(() => ({ props: null as null | { onOpen: () => void; onDone: () => void } }));
@@ -22,11 +24,15 @@ vi.mock("@/lib/auth-client", () => ({
 let generations: Array<Record<string, unknown>>;
 let workflowsEnabled: boolean;
 let agentStatus: Record<string, unknown>;
+let learning: unknown;
 
 beforeEach(() => {
   generations = [];
   workflowsEnabled = true;
   agentStatus = { available: false, reason: "plan", has_chats: false, chat_move: null };
+  learning = { enabled: false, run: null, after: "0-0" };
+  FakeEventSource.all = [];
+  vi.stubGlobal("EventSource", FakeEventSource);
   router.path = "/list";
   router.push.mockReset();
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
@@ -39,6 +45,7 @@ beforeEach(() => {
         instructions_max_chars: 500,
       });
     }
+    if (url === "/api/style-learning") return Response.json(learning);
     if (url.includes("/api/agent/status")) return Response.json(agentStatus);
     if (url.includes("billing-summary")) return Response.json({ monetization_enabled: false });
     if (url.includes("/api/tasks")) return Response.json({ tasks: generations });
@@ -136,4 +143,43 @@ it("leaves the recent strip out where the page already shows those covers", asyn
   router.path = "/calendar";
   rerender(<AppShell><p>Page</p></AppShell>);
   expect(await screen.findByRole("link", { name: "Video a" })).toBeInTheDocument();
+});
+
+it("shows how far learning is on every page, live, with a way back to it", async () => {
+  learning = { enabled: true, run: runOf([clip("a", { status: "learned", note: "Nice." }), clip("b"), clip("c")]), after: "1-0" };
+  const { rerender } = render(<AppShell><p>Page</p></AppShell>, { wrapper: TooltipProvider });
+  const [sidebar] = await screen.findAllByRole("region", { name: "In progress" }, { timeout: 5000 });
+  expect(sidebar).toHaveTextContent("Learning your styles1 of 3 clips");
+  expect(within(sidebar).getByRole("link", { name: "Continue: Learning your styles" })).toHaveAttribute("href", "/learn");
+  expect(FakeEventSource.open).toHaveLength(1);
+
+  act(() => emit("note", { clip_id: "b", text: "Quiet.", mood: "look", group: 1, learned: 2, total: 3 }));
+  expect(sidebar).toHaveTextContent("2 of 3 clips");
+  const style = (id: string) => ({ id, position: 0, name: id, settings: {}, limits: [], kept: true, preset_id: null });
+  act(() => emit("run", { run: runOf([], { status: "ready", styles: [style("x"), style("y")] }) }));
+  expect(sidebar).toHaveTextContent("Your 2 styles are ready");
+
+  // Its own page says that itself.
+  router.path = "/learn";
+  rerender(<AppShell><p>Page</p></AppShell>);
+  await waitFor(() => expect(screen.queryByRole("region", { name: "In progress" })).toBeNull());
+});
+
+it("doesn't mention a run nothing was added to", async () => {
+  learning = { enabled: true, run: runOf([], { status: "adding" }), after: "1-0" };
+  render(<AppShell><p>Page</p></AppShell>, { wrapper: TooltipProvider });
+  await waitFor(() => expect(FakeEventSource.open).toHaveLength(1));
+  expect(screen.queryByRole("region", { name: "In progress" })).toBeNull();
+  act(() => emit("clip", { clip: clip("a", { added_by: "agent" }) }));
+  const [sidebar] = await screen.findAllByRole("region", { name: "In progress" });
+  expect(sidebar).toHaveTextContent("Your agent is adding clips, 1 so far");
+});
+
+it("blends into a page that asks for it, and back", async () => {
+  const Deep = () => { useBlendedShell(); return <p>Deep</p>; };
+  const { rerender } = render(<AppShell><Deep /></AppShell>, { wrapper: TooltipProvider });
+  const sidebar = document.querySelector("aside")!;
+  await waitFor(() => expect(sidebar).toHaveClass("bg-transparent"));
+  rerender(<AppShell><p>Page</p></AppShell>);
+  await waitFor(() => expect(sidebar).toHaveClass("bg-sidebar"));
 });

@@ -1,1 +1,64 @@
-{}
+{
+  "title": "Aprendendo seus estilos",
+  "start": "Deixa eu dar uma olhada.",
+  "welcome": "Que bom ver você de novo.",
+  "again": "Vou tentar outra vez.",
+  "looking": "Vendo o clipe {clip} de {total}.",
+  "comparing": "Agora vou comparar todos.",
+  "last": "Esses são todos.",
+  "found": "{count, plural, =0 {Pronto.} one {Encontrei seu estilo.} other {Encontrei seus # estilos.}}",
+  "seeStyles": "{count, plural, =0 {Ver o resultado} one {Ver seu estilo} other {Ver seus # estilos}}",
+  "yourStyles": "Seus estilos",
+  "stay": "Você não precisa ficar aqui. Continua mesmo com o navegador fechado, e a gente avisa por e-mail quando terminar.",
+  "leave": "Deixar rodando",
+  "sample": {
+    "title": "Seu título fica aqui",
+    "captions": "suas|palavras|*exatamente*|como|você|fala"
+  },
+  "failed": {
+    "no_styles": {
+      "title": "Não encontrei nenhum estilo.",
+      "text": "Um estilo precisa de pelo menos 3 clipes parecidos. Adicione mais clipes feitos do mesmo jeito."
+    },
+    "clips_unreadable": {
+      "title": "Não consegui abrir esses clipes.",
+      "text": "Os arquivos podem estar danificados ou em um formato que não conseguimos ler. MP4 funciona melhor."
+    },
+    "learner_unavailable": {
+      "title": "Não consigo ver clipes agora.",
+      "text": "Algo do nosso lado não está respondendo. Seus clipes continuam aqui. Tente de novo em alguns minutos."
+    },
+    "internal": {
+      "title": "Algo deu errado.",
+      "text": "Foi um problema nosso, não dos seus clipes. Eles continuam aqui, então você pode tentar de novo."
+    },
+    "again": "Tentar de novo",
+    "otherClips": "Usar outros clipes",
+    "dailyLimit": "Você chegou ao limite de hoje. Tente de novo amanhã.",
+    "tryLater": "Não funcionou. Verifique sua conexão e tente de novo."
+  },
+  "activity": {
+    "adding": {
+      "title": "Aprender com seus clipes",
+      "clips": "{count, plural, one {# clipe adicionado} other {# clipes adicionados}}",
+      "byAgent": "Seu agente está adicionando clipes, {count} até agora"
+    },
+    "learning": {
+      "title": "Aprendendo seus estilos",
+      "clips": "{learned} de {total} clipes",
+      "almost": "Quase lá"
+    },
+    "ready": {
+      "title": "{count, plural, =0 {Seus clipes estão prontos} one {Seu estilo está pronto} other {Seus # estilos estão prontos}}",
+      "detail": "Escolha quais você quer manter"
+    },
+    "failed": {
+      "title": "O aprendizado parou",
+      "detail": "Abra para ver o motivo"
+    }
+  },
+  "activities": {
+    "continue": "Continuar",
+    "label": "Em andamento"
+  }
+}
