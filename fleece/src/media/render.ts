@@ -12,24 +12,32 @@ export const PRESETS = ["ultrafast", "superfast", "veryfast", "faster", "fast", 
 export type Preset = (typeof PRESETS)[number];
 
 export interface RenderOptions {
-  /**
-   * x264 preset. The default is "superfast" with the bit distribution of "veryfast": the same picture as "veryfast" (VMAF
-   * 98.7, PSNR 47.5 dB) for 60% of the CPU and about 10% more bytes. Slower presets save bytes, nothing you can see.
-   */
+  /** x264 preset. The default trades a larger upload for less CPU. An explicit preset keeps its own compression settings. */
   preset?: Preset;
   /** x264 quality, default 17. Platforms encode again, so the upload should be better than what viewers get. */
   crf?: number;
-  /** Threads for each stage of FFmpeg, default 4 or as many as there are. More hardly finish sooner and cost up to 30% more CPU. */
+  /** Thread budget per FFmpeg stage. Defaults to 4 or as many as there are. */
   threads?: number;
   signal?: AbortSignal;
   timeoutMs?: number;
   onFrames?: (frames: number) => void;
 }
 
+// Most of the work of a finer motion search goes into saving bytes. Keep the lookahead,
+// macroblock tree, adaptive quantization and deblocking, which protect detail and gradients.
+// Fixed B-frame placement and closed two-second GOPs avoid another search over the frame.
+const DEFAULT_ENCODING = [
+  "-preset", "superfast", "-mbtree", "1", "-rc-lookahead", "10",
+  "-x264-params", "subme=0:b-adapt=0:scenecut=0:weightp=0:weightb=0:cabac=0",
+];
+
 /** Footage, B-roll, overlay and soundtrack to the finished MP4, in one FFmpeg run. */
 export async function renderVideo(video: ResolvedVideo, overlay: string | undefined, soundtrack: string, out: string, options: RenderOptions = {}): Promise<void> {
   const { preset, crf = 17, threads = Math.min(4, availableParallelism()), signal, timeoutMs, onFrames } = options;
-  const graph = await buildGraph(video, overlay, { first: 0, frames: video.frames }, threads);
+  // Decoding, filtering and encoding run at the same time. One x264 thread can keep
+  // up with a moving camera at 1080p. Larger frames and explicit presets keep their budget.
+  const limitThreads = !preset && video.width * video.height <= 1920 * 1080;
+  const graph = await buildGraph(video, overlay, { first: 0, frames: video.frames }, limitThreads ? Math.min(2, threads) : threads);
   const seconds = String(video.frames / video.fps);
   // A stopped render must not leave half a video under the final name.
   const draft = `${out}.${randomUUID().slice(0, 8)}.part`;
@@ -38,12 +46,13 @@ export async function renderVideo(video: ResolvedVideo, overlay: string | undefi
   const forget = onProcessEnd(removeDraft);
   try {
     await runFfmpeg([
-      "-filter_complex_threads", String(threads),
+      "-filter_complex_threads", String(limitThreads ? 1 : threads),
       ...graph.inputs, "-i", fileUrl(soundtrack),
       "-filter_complex", [...graph.chains, `[${graph.count}:a:0]aresample=48000,apad,atrim=end=${seconds}[sound]`].join(";"),
       "-map", "[picture]", "-map", "[sound]", "-map_metadata", "-1",
       "-frames:v", String(video.frames), "-r", String(video.fps), "-fps_mode", "cfr",
-      "-c:v", "libx264", ...(preset ? ["-preset", preset] : ["-preset", "superfast", "-mbtree", "1", "-rc-lookahead", "10"]), "-crf", String(crf), "-profile:v", "high", "-pix_fmt", "yuv420p", "-threads", String(threads),
+      "-c:v", "libx264", ...(preset ? ["-preset", preset] : DEFAULT_ENCODING), "-crf", String(crf),
+      "-profile:v", "high", "-pix_fmt", "yuv420p", "-threads", String(limitThreads ? 1 : threads),
       // What YouTube asks for: closed GOPs of half a second to two, two B-frames. aq-mode 3 keeps dark skin and gradients from banding.
       "-g", String(Math.round(video.fps * 2)), "-bf", "2", "-flags", "+cgop", "-aq-mode", "3",
       "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",

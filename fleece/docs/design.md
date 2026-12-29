@@ -227,7 +227,7 @@ mixSoundtrack(video: ResolvedVideo, out: string, options): Promise<{ inputLufs: 
 soundFile(name: string, cacheDir: string): Promise<string>    // synthesised, deterministic WAV; a path passes through
 ```
 
-`renderVideo` encodes with x264 at `crf` 17 and `superfast` plus macroblock trees, which looks like `veryfast` for about 40% less CPU and 10% more bytes; a `preset` of your own is used as it is. `threads` defaults to 4: more cost CPU time and save little.
+`renderVideo` defaults to x264 at `crf` 17. It starts from `superfast` and keeps macroblock trees, adaptive quantization, deblocking and ten frames of lookahead. Whole-pixel motion search, fixed B-frame placement and simpler entropy coding save CPU at the cost of larger files. Up to 1080p the decoder uses at most two threads and the filter graph and encoder use one each. The three stages can run at once. An explicit `preset` keeps x264's settings and the requested thread budget.
 
 ### `src/project` and `src/layout`
 ```ts
