@@ -124,6 +124,34 @@ test("the movie's table finds every picture, whatever order they were stored in"
   assert.match(file.toString("latin1"), /\{"bands":\[\{"from":0,"to":40,"top":0,"bottom":6\}\]\}$/);
 });
 
+test("dual-track movies keep inactive blanks paced while coalescing active holds", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "mov-dual-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const movie = await PngMovie.create(join(dir, "dual.mov"));
+  const blank = await movie.store(blankPng(4, 100), { top: 100, bottom: 0 });
+  const hook = await movie.store(Buffer.from("hook-frame"), { top: 10, bottom: 40 });
+  const cap = await movie.store(Buffer.from("cap-frame"), { top: 60, bottom: 80 });
+  cap.narrow = true;
+  // 40 frames full-track hook followed by 80 frames narrow-track caption.
+  await movie.finish(
+    [...Array(40).fill(hook), ...Array(80).fill(cap)],
+    4, 100, 30,
+    { strip: { top: 50, height: 40 }, blank },
+  );
+
+  const file = readFileSync(join(dir, "dual.mov"));
+  const stts: number[][] = [];
+  for (let at = file.indexOf("stts"); at >= 0; at = file.indexOf("stts", at + 4)) {
+    const count = file.readUInt32BE(at + 8);
+    stts.push(Array.from({ length: count }, (_, i) => file.readUInt32BE(at + 16 + i * 8) / 1000));
+  }
+  assert.equal(stts.length, 2, "two tracks");
+  // Track 0 (full): 40-frame active hold stays coalesced (1 sample), trailing inactive blanks paced at 15 frames.
+  assert.deepEqual(stts[0], [40, 15, 15, 15, 15, 15, 4, 1]);
+  // Track 1 (strip): leading inactive blanks paced at 15 frames (breaking at band start 40), then 80-frame active hold after track 0 ends coalesces into one run + final frame.
+  assert.deepEqual(stts[1], [15, 15, 10, 79, 1]);
+});
+
 test("a discarded movie leaves nothing", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "mov-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
