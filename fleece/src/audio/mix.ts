@@ -3,12 +3,14 @@ import { dirname, join } from "node:path";
 import { withScratch } from "../cleanup.ts";
 import { fileUrl, runFfmpeg } from "../media/ffmpeg.ts";
 import { probeDetails } from "../media/probe.ts";
-import type { ResolvedClip, ResolvedVideo, SoundCue } from "../types.ts";
+import type { ProbeInfo, ResolvedClip, ResolvedVideo, SoundCue } from "../types.ts";
 import { soundFile } from "./sounds.ts";
 
 export interface MixOptions {
   /** Where built-in sounds are kept between renders. Default: made for this mix and thrown away. */
   cacheDir?: string;
+  /** Already-probed media metadata, avoiding redundant ffprobe spawns. */
+  details?: Record<string, ProbeInfo>;
   signal?: AbortSignal;
   timeoutMs?: number;
 }
@@ -27,17 +29,25 @@ interface Loudness { lufs: number; truePeak: number }
 /** Voice, music and sound cues to one 48 kHz stereo WAV, exactly as long as the video, at the target loudness. */
 export async function mixSoundtrack(video: ResolvedVideo, out: string, options: MixOptions = {}): Promise<{ inputLufs: number; outputLufs: number; truePeak: number }> {
   const run = { signal: options.signal, timeoutMs: options.timeoutMs };
+  const known = new Map<string, Promise<ProbeInfo>>();
+  const detailsOf: ProbeLookup = (path) => {
+    const preprobed = options.details?.[path];
+    if (preprobed) return Promise.resolve(preprobed);
+    let info = known.get(path);
+    if (!info) known.set(path, (info = probeDetails(path)));
+    return info;
+  };
   const length = Math.round((video.frames / video.fps) * RATE);
   const { loudness: target, truePeak: ceiling } = video.audio;
   return withScratch("mix", async (scratch) => {
     await mkdir(dirname(out), { recursive: true });
     const [voice, bed] = [join(scratch, "voice.wav"), join(scratch, "mix.wav")];
-    const [voiceLoudness, musicLoudness] = await Promise.all([voiceStem(video, voice, run), measureMusic(video, run)]);
-    const mix = await mixStems(video, voice, voiceLoudness, musicLoudness, length, options.cacheDir ?? scratch, bed, run);
+    const [voiceLufs, musicLufs] = await Promise.all([voiceStem(video, voice, detailsOf, run), measureMusic(video, run)]);
+    const mix = await mixStems(video, voice, voiceLufs, musicLufs, length, options.cacheDir ?? scratch, bed, detailsOf, run);
 
     // Peaks up to 9 dB over the ceiling are caught by the limiter, which nobody hears on speech. A few lone effects are not
     // speech: those only get as loud as their own peaks allow.
-    const continuous = voiceLoudness.lufs > SILENCE || musicLoudness.lufs > SILENCE;
+    const continuous = voiceLufs > SILENCE || musicLufs > SILENCE;
     const headroom = ceiling - mix.truePeak;
     let gain = Number.isFinite(mix.lufs) ? Math.min(target - mix.lufs, headroom + (continuous ? 9 : 0)) : Math.min(0, headroom);
     let result = await master(bed, gain, ceiling, length, out, run);
@@ -52,10 +62,11 @@ export async function mixSoundtrack(video: ResolvedVideo, out: string, options: 
 const floor = (value: number): number => Math.max(-70, value);
 
 type RunOptions = { signal?: AbortSignal; timeoutMs?: number };
+type ProbeLookup = (path: string) => Promise<ProbeInfo>;
 
 /** The footage's own sound, clip after clip. Written with the clips' volumes, measured without them. */
-async function voiceStem(video: ResolvedVideo, out: string, run: RunOptions): Promise<Loudness> {
-  const details = new Map(await Promise.all([...new Set(video.clips.map((c) => c.path))].map(async (path) => [path, await probeDetails(path)] as const)));
+async function voiceStem(video: ResolvedVideo, out: string, detailsOf: ProbeLookup, run: RunOptions): Promise<number> {
+  const details = new Map(await Promise.all([...new Set(video.clips.map((c) => c.path))].map(async (path) => [path, await detailsOf(path)] as const)));
   const inputs: string[] = [];
   const chains: string[] = [];
   const takes = joinContinuous(video.clips, 0.5 / video.fps);
@@ -74,7 +85,7 @@ async function voiceStem(video: ResolvedVideo, out: string, run: RunOptions): Pr
     chains.push(`${source},apad,atrim=end_sample=${samples},afade=t=in:d=${fade},afade=t=out:st=${seconds - fade}:d=${fade},asplit[r${i}][t${i}]`, `[t${i}]volume=${take.volume}[v${i}]`);
   });
   const all = (name: string) => takes.map((_, i) => `[${name}${i}]`).join("") + `concat=n=${takes.length}:v=0:a=1`;
-  return measured([...inputs, "-filter_complex", [...chains, `${all("v")}[voice]`, `${all("r")},${METER}[meter]`].join(";"), "-map", "[voice]", ...STEM, fileUrl(out), "-map", "[meter]", "-f", "null", "-"], run);
+  return (await measured([...inputs, "-filter_complex", [...chains, `${all("v")}[voice]`, `${all("r")},${LOUDNESS_METER}[meter]`].join(";"), "-map", "[voice]", ...STEM, fileUrl(out), "-map", "[meter]", "-f", "null", "-"], run)).lufs;
 }
 
 interface Take { path: string; from: number; speed: number; volume: number; start: number; end: number }
@@ -100,24 +111,24 @@ export function tempo(speed: number): string {
   return rest === 1 ? filters : `${filters},atempo=${rest}`;
 }
 
-async function measureMusic(video: ResolvedVideo, run: RunOptions): Promise<Loudness> {
+async function measureMusic(video: ResolvedVideo, run: RunOptions): Promise<number> {
   const { music } = video.audio;
-  if (!music) return { lufs: -Infinity, truePeak: -Infinity };
-  return measured(["-ss", music.from.toFixed(6), "-t", String(video.duration), "-i", fileUrl(music.path), "-map", "0:a:0", "-af", METER, "-f", "null", "-"], run);
+  if (!music) return -Infinity;
+  return (await measured(["-ss", music.from.toFixed(6), "-t", String(video.duration), "-i", fileUrl(music.path), "-map", "0:a:0", "-af", LOUDNESS_METER, "-f", "null", "-"], run)).lufs;
 }
 
-async function mixStems(video: ResolvedVideo, voicePath: string, voice: Loudness, bed: Loudness, length: number, cacheDir: string, out: string, run: RunOptions): Promise<Loudness> {
+async function mixStems(video: ResolvedVideo, voicePath: string, voiceLufs: number, musicLufs: number, length: number, cacheDir: string, out: string, detailsOf: ProbeLookup, run: RunOptions): Promise<Loudness> {
   const { music, voice: voiceVolume } = video.audio;
   const seconds = length / RATE;
   const exact = `apad,atrim=end_sample=${length}`;
   const inputs = ["-i", fileUrl(voicePath)];
   let count = 1;
-  const chains = [`[0:a]${FORMAT},volume=${toWorkingLevel(voice)}dB,volume=${voiceVolume},${exact}${music?.duck ? ",asplit[voice][key]" : "[voice]"}`];
+  const chains = [`[0:a]${FORMAT},volume=${toWorkingLevel(voiceLufs)}dB,volume=${voiceVolume},${exact}${music?.duck ? ",asplit[voice][key]" : "[voice]"}`];
   const buses = ["[voice]"];
 
   if (music) {
     inputs.push("-ss", music.from.toFixed(6), "-i", fileUrl(music.path));
-    const { duration } = await probeDetails(music.path);
+    const { duration } = await detailsOf(music.path);
     const loop = Math.max(0.1, duration - music.from);
     const fades = [
       music.fadeIn > 0 ? `,afade=t=in:d=${music.fadeIn}` : "",
@@ -127,7 +138,7 @@ async function mixStems(video: ResolvedVideo, voicePath: string, voice: Loudness
     const repeat = loop < seconds
       ? `atrim=end=${loop},afade=t=in:d=${FADE},afade=t=out:st=${loop - FADE}:d=${FADE},aloop=loop=-1:size=${Math.round(loop * RATE)},asetpts=N/SR/TB,`
       : "";
-    chains.push(`[${count++}:a:0]aresample=${RATE},${FORMAT},${repeat}${exact},volume=${toWorkingLevel(bed)}dB,volume=${music.volume}${fades}[music]`);
+    chains.push(`[${count++}:a:0]aresample=${RATE},${FORMAT},${repeat}${exact},volume=${toWorkingLevel(musicLufs)}dB,volume=${music.volume}${fades}[music]`);
     if (music.duck) {
       // About 9 dB down while someone speaks, back within half a second.
       chains.push("[music][key]sidechaincompress=threshold=0.04:ratio=4:knee=4:attack=20:release=400:detection=rms[ducked]");
@@ -158,7 +169,7 @@ async function mixStems(video: ResolvedVideo, voicePath: string, voice: Loudness
   return measured([...inputs, "-filter_complex", chains.join(";"), "-map", "[mix]", ...STEM, fileUrl(out), "-map", "[meter]", "-f", "null", "-"], run);
 }
 
-const toWorkingLevel = ({ lufs }: Loudness): number => (lufs > SILENCE ? Math.max(-30, Math.min(30, WORKING_LEVEL - lufs)) : 0);
+const toWorkingLevel = (lufs: number): number => (lufs > SILENCE ? Math.max(-30, Math.min(30, WORKING_LEVEL - lufs)) : 0);
 
 /** The same sound twice at the same moment is only louder and hollow: the loudest one stays. */
 export function distinctCues(cues: SoundCue[], seconds: number): SoundCue[] {
@@ -188,7 +199,9 @@ function master(input: string, gain: number, ceiling: number, length: number, ou
  * loudnorm can measure too, but reads a short, busy mix half a dB too low. The summary rounds loudness to 0.1, so the
  * running value is printed as well; the last one counts.
  */
-const METER = "ebur128=peak=true:metadata=1:framelog=quiet,ametadata=print:key=lavfi.r128.I";
+export const METER = "ebur128=peak=true:metadata=1:framelog=quiet,ametadata=print:key=lavfi.r128.I";
+/** Loudness only (no 4x oversampled true-peak filter) for stems whose peak is not used. */
+export const LOUDNESS_METER = "ebur128=peak=none:metadata=1:framelog=quiet,ametadata=print:key=lavfi.r128.I";
 
 async function measured(args: string[], run: RunOptions): Promise<Loudness> {
   const { stderr } = await runFfmpeg(args, { ...run, loglevel: "info" });
