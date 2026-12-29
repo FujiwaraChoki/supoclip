@@ -148,8 +148,8 @@ jobs:
         run: cd fleece && pnpm install --frozen-lockfile
       - name: Type-check and test Fleece
         run: cd fleece && pnpm run check
-      - name: Compare planning frames with individual seeks
-        run: cd fleece && node --test tests/render/planning-frames.test.ts tests/render/prepare-reuse.test.ts
+      - name: Check planning, probe reuse and analysis on real video
+        run: cd fleece && node --test --test-concurrency=1 tests/render/planning-frames.test.ts tests/render/prepare-reuse.test.ts tests/render/analyze.test.ts
 
   mcp:
     runs-on: ubuntu-latest
