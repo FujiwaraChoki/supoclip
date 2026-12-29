@@ -10,6 +10,7 @@ MAX_CLIP_BYTES = 300 * 1024 * 1024
 MIN_CLIP_SECONDS = 3.0
 MAX_CLIP_SECONDS = 300.0
 MAX_STYLES = 6
+MAX_CANNOT = 3                      # things a style can't do, from its clips and from what was asked for each
 MAX_POSTER_BYTES = 256 * 1024
 MAX_AGENT_NOTES_CHARS = 4000
 MAX_NOTE_CHARS = 200

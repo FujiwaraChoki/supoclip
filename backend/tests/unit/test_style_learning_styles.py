@@ -2,7 +2,7 @@
 
 import pytest
 
-from src.style_learning.group import FoundStyle, LiveGroups, alike, checked
+from src.style_learning.group import SAME_LOOK, Comparison, FoundStyle, LiveGroups, alike, apart, checked, find_styles
 from src.style_learning.settings import style_settings
 from tests.fixtures.style_learning import BIG, CARD, QUIET, observed
 
@@ -41,7 +41,8 @@ def test_the_models_styles_are_made_to_fit_the_rules():
     styles = checked([
         named("Big and green", [1, 2, 3, 3, 99, 0]), named("big AND green", [3, 6, 7, 8, 9], ["a", " ", "b", "c", "d"]),
         named("Too small", [4, 5]), named("Taken", [6, 7, 8])], clips, "en")
-    assert [(style.name, style.clips) for style in styles] == [("big AND green", [5, 6, 7, 8]), ("Big and green 2", [0, 1, 2])]
+    # Clips it left out join the style they look like.
+    assert [(style.name, style.clips) for style in styles] == [("big AND green", [5, 6, 7, 8, 9, 10]), ("Big and green 2", [0, 1, 2, 3, 4])]
     assert styles[0].cannot_match == ["a", "b", "c"]
 
 
@@ -50,6 +51,38 @@ def test_an_unusable_answer_falls_back_to_what_measures_alike():
     styles = checked([named("Nonsense", [40, 41, 42])], clips, "de")
     assert [(style.name, style.clips) for style in styles] == [("Stil 1", [0, 2, 4, 6]), ("Stil 2", [1, 3, 5])]
     assert alike([observed(BIG), observed(QUIET), observed(None)]) == [] and checked([], clips[:2], "en") == []
+
+
+PINK = {**QUIET, "highlight": "spoken", "highlight_color": "#FE2B57"}
+AMBER = {**QUIET, "highlight": "spoken", "highlight_color": "#FCB703"}
+
+
+class Answers:
+    """A model that finds these styles, one answer for each question."""
+
+    def __init__(self, *answers):
+        self.answers, self.asked = list(answers), []
+
+    async def ask(self, _system, content, _answer, *, effort):
+        self.asked.append(content)
+        return Comparison(styles=self.answers.pop(0))
+
+
+async def test_a_model_that_stops_at_the_first_style_is_asked_about_the_rest():
+    looks = [BIG, PINK, AMBER] * 3 + [None]
+    clips = [(f"{number}.mp4", observed(captions)) for number, captions in enumerate(looks)]
+    model = Answers([named("Big", [1, 4, 7])], [named("Pink words", [1, 3, 5])])
+    styles = await find_styles(model, clips, "en")
+    # The second question is about the seven clips left; what it still leaves out is a style because it measures alike.
+    assert [(style.name, style.clips) for style in styles] == [("Big", [0, 3, 6]), ("Pink words", [1, 4, 7]), ("Style 3", [2, 5, 8])]
+    assert "measured_alike: [[1, 4, 7], [2, 5, 8], [3, 6, 9]]" in model.asked[0] and "0.mp4" not in model.asked[1]
+    complete = Answers([named("Big", [1, 4, 7]), named("Pink", [2, 5, 8]), named("Amber", [3, 6, 9])])
+    assert len(await find_styles(complete, clips, "en")) == 3 and len(complete.asked) == 1
+
+
+def test_small_misreadings_dont_split_a_look_but_colours_do():
+    misread = {**AMBER, "background": "#171719", "case": "lower"}
+    assert apart(observed(AMBER), observed(misread)) < SAME_LOOK < apart(observed(AMBER), observed(PINK))
 
 
 def test_a_styles_settings_are_what_most_of_its_clips_do():

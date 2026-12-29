@@ -139,6 +139,7 @@ class _Learning:
 
     async def _styles(self) -> list[dict[str, Any]]:
         from .claude import Claude
+        from .correct import with_wishes
         from .group import LiveGroups, find_styles
         from .settings import style_settings
 
@@ -164,16 +165,21 @@ class _Learning:
                 raise LearnerError("no_styles", "Too few clips could be read.")
             await self._step(_in(COMPARING, self.locale))
             styles = await find_styles(
-                self.claude, [(clip["filename"], observation) for clip, observation in seen], run["agent_notes"], self.locale)
+                self.claude, [(clip["filename"], observation) for clip, observation in seen], self.locale)
+            if not styles:
+                raise LearnerError("no_styles", "No three clips look alike.")
+            await self._step(_in(WRITING_ONE if len(styles) == 1 else WRITING, self.locale).format(n=len(styles)))
+            learned = [(style_settings([seen[index][1] for index in style.clips], style.note), []) for style in styles]
+            if run["agent_notes"]:      # what they told their agent they'd like to be different
+                learned = await asyncio.gather(*(
+                    with_wishes(self.claude, style.name, settings, run["agent_notes"], self.locale)
+                    for style, (settings, _cannot) in zip(styles, learned)))
         finally:
             logger.info("Learning run used %s", self.claude.spent())
-        if not styles:
-            raise LearnerError("no_styles", "No three clips look alike.")
-        await self._step(_in(WRITING_ONE if len(styles) == 1 else WRITING, self.locale).format(n=len(styles)))
         return [{
-            "name": style.name, "settings": style_settings([seen[index][1] for index in style.clips], style.note),
-            "limits": style.cannot_match, "clip_ids": [seen[index][0]["id"] for index in style.clips],
-        } for style in styles]
+            "name": style.name, "settings": settings, "limits": [*style.cannot_match, *cannot],
+            "clip_ids": [seen[index][0]["id"] for index in style.clips],
+        } for style, (settings, cannot) in zip(styles, learned)]
 
     async def _look_at_all(self, clips: list[dict[str, Any]]) -> None:
         left = iter(clips)

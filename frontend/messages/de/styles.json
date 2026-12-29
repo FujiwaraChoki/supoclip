@@ -183,12 +183,14 @@
   },
   "agent": {
     "title": "Lass es deinen Agenten machen",
-    "body": "Er findet deine Clips, stellt ein paar Fragen und lädt sie hoch.",
+    "body": "Er findet deine Clips, fragt, was du ändern möchtest, und lädt sie hoch.",
     "prompt": {
-      "help": "Hilf mir, SupoClip meinen Schnittstil beizubringen.",
-      "ask": "Stell mir eine Frage nach der anderen: wo meine fertigen Clips liegen, welche so aussehen, wie ich es jetzt will, ob sie zu verschiedenen Shows gehören und was ich ändern würde.",
-      "pick": "Such 10 bis 20 Clips aus, zeig mir die Liste und warte auf mein OK.",
-      "upload": "Lade sie dann nach der Anleitung unter {url} hoch, zusammen mit meinen Antworten.",
+      "help": "Hilf mir, SupoClip meinen Schnittstil beizubringen. Es sieht sich Clips an, die ich schon fertig habe, und macht aus jedem Stil eine Vorlage.",
+      "guide": "Lies zuerst {url}. Dort steht, wie du Clips hochlädst.",
+      "clips": "Frag mich, wo meine fertigen Clips liegen, oder biete an, danach zu suchen. Such nur dort, wo ich Ja sage.",
+      "pick": "Such 10 bis 20 Clips aus, zeig mir die Liste und warte auf mein OK, bevor du sie hochlädst. Ändere oder lösche keine meiner Dateien.",
+      "changes": "Frag mich, ob ab jetzt etwas anders sein soll, zum Beispiel größere Untertitel oder kein Titel, und gib das weiter.",
+      "only": "Frag mich sonst nichts. Die Stile findet SupoClip selbst heraus.",
       "finish": "Wenn du fertig bist, sag mir, dass ich in SupoClip auf „Lernen starten“ drücken soll.",
       "key": "Schlüssel:"
     },
@@ -204,7 +206,7 @@
       "adding": "Dein Agent fügt Clips hinzu",
       "done": "Dein Agent ist fertig"
     },
-    "told": "Was du deinem Agenten gesagt hast:"
+    "told": "Was anders werden soll:"
   },
   "drop": {
     "title": "Clips hier ablegen",

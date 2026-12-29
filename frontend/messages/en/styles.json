@@ -183,12 +183,14 @@
   },
   "agent": {
     "title": "Let your agent do it",
-    "body": "It finds your clips, asks a few questions and uploads them.",
+    "body": "It finds your clips, asks what you'd change and uploads them.",
     "prompt": {
-      "help": "Help me teach SupoClip my editing style.",
-      "ask": "Ask me one question at a time: where my finished clips are, which ones look how I want now, whether they belong to different shows, and what I'd change.",
-      "pick": "Pick 10 to 20 clips, show me the list and wait for my OK.",
-      "upload": "Then follow {url} to upload them with my answers.",
+      "help": "Help me teach SupoClip my editing style. It looks at clips I've already finished and turns each style into a preset.",
+      "guide": "Read {url} first. It explains how to upload clips.",
+      "clips": "Ask me where my finished clips are, or offer to look for them. Only search where I say yes.",
+      "pick": "Pick 10 to 20 clips, show me the list and wait for my OK before you upload them. Don't change or delete any of my files.",
+      "changes": "Ask me if I'd like anything to be different from now on, like bigger captions or no title, and pass that on.",
+      "only": "Don't ask me anything else. SupoClip works out the styles by itself.",
       "finish": "When you're done, tell me to press Start learning in SupoClip.",
       "key": "Key:"
     },
@@ -204,7 +206,7 @@
       "adding": "Your agent is adding clips",
       "done": "Your agent is done"
     },
-    "told": "What you told your agent:"
+    "told": "What you'd like to be different:"
   },
   "drop": {
     "title": "Drop your clips here",

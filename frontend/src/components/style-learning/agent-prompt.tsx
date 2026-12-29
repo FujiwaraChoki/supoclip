@@ -38,7 +38,7 @@ export function AgentPrompt({ runId, onHandedOver }: { runId: string; /** The pr
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  const lines = (site: string) => [t("agent.prompt.help"), t("agent.prompt.ask"), t("agent.prompt.pick"), t("agent.prompt.upload", { url: `${site}/learn.md` }), t("agent.prompt.finish")];
+  const lines = (site: string) => [t("agent.prompt.help"), t("agent.prompt.guide", { url: `${site}/learn.md` }), t("agent.prompt.clips"), t("agent.prompt.pick"), t("agent.prompt.changes"), t("agent.prompt.only"), t("agent.prompt.finish")];
   // The address people see is the one they are on, so it is right on their own server too.
   const [site, setSite] = useState("");
   useEffect(() => setSite(window.location.origin), []);

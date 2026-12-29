@@ -183,12 +183,14 @@
   },
   "agent": {
     "title": "Deja que lo haga tu agente",
-    "body": "Busca tus clips, hace unas preguntas y los sube.",
+    "body": "Busca tus clips, pregunta qué cambiarías y los sube.",
     "prompt": {
-      "help": "Ayúdame a enseñarle a SupoClip mi estilo de edición.",
-      "ask": "Hazme una pregunta a la vez: dónde están mis clips terminados, cuáles se ven como quiero ahora, si son de programas distintos y qué cambiaría.",
-      "pick": "Elige de 10 a 20 clips, muéstrame la lista y espera mi visto bueno.",
-      "upload": "Luego sigue {url} para subirlos junto con mis respuestas.",
+      "help": "Ayúdame a enseñarle a SupoClip mi estilo de edición. Mira clips que ya terminé y convierte cada estilo en un preajuste.",
+      "guide": "Lee primero {url}. Explica cómo subir clips.",
+      "clips": "Pregúntame dónde están mis clips terminados u ofrécete a buscarlos. Busca solo donde te diga que sí.",
+      "pick": "Elige de 10 a 20 clips, muéstrame la lista y espera mi visto bueno antes de subirlos. No cambies ni borres ninguno de mis archivos.",
+      "changes": "Pregúntame si quiero que algo sea diferente a partir de ahora, como subtítulos más grandes o sin título, y pásalo.",
+      "only": "No me preguntes nada más. SupoClip descubre los estilos por sí solo.",
       "finish": "Cuando termines, dime que pulse Empezar a aprender en SupoClip.",
       "key": "Clave:"
     },
@@ -204,7 +206,7 @@
       "adding": "Tu agente está añadiendo clips",
       "done": "Tu agente terminó"
     },
-    "told": "Lo que le dijiste a tu agente:"
+    "told": "Lo que quieres que sea diferente:"
   },
   "drop": {
     "title": "Suelta tus clips aquí",

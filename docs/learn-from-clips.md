@@ -11,9 +11,10 @@ nothing of it.
    device shows the same step, and it makes a run when there is none (`components/style-learning/learn-page.tsx`).
 2. **Add clips**, two ways that end in the same tray: files or a folder dropped on the page (three at a time, each with
    its own progress, retry and reason when it can't be used; they go on while somebody is elsewhere in the app), or a prompt for the person's own AI agent. The prompt
-   carries a key that can only add clips and notes to this one run and stops working after 24 hours. It is made when the
+   carries a key that can only add clips and a note to this one run and stops working after 24 hours. It is made when the
    prompt is first copied or shown, kept in the tab, and is not on the page while it is blurred. The agent reads
-   `/learn.md` (`agent-guide.ts`), and its clips and notes appear as they arrive.
+   `/learn.md` (`agent-guide.ts`), and its clips appear as they arrive. It asks for two things only: the clips, and
+   what the person would like to be different from now on. How many styles there are is for the learner to find out.
 3. **Start learning** (3 to 20 clips). A job on the AI worker looks at them. The screen shows its remarks as they
    come. Nobody has to stay: the sidebar shows the progress on every page, and an email goes out when it is done.
    Whoever watched sees the finale first; whoever comes back later gets the results at once.
@@ -81,7 +82,7 @@ keys get 401. 404 `NOT_AVAILABLE` for accounts without the feature, 404 for anyb
 | `POST /runs/{id}/start` | 202 `{run}`, also for a second click; 422 `NOT_ENOUGH_CLIPS`; 429 `DAILY_LIMIT`; 503 `LEARNER_UNAVAILABLE` when it can't be queued: the run is as it was |
 | `GET /runs/{id}/events?after=` | SSE, see below |
 | `POST /runs/{id}/watching {watcher, gone?}` | 204; somebody sees this run now, see below. `watcher` is a random id per tab or device, 8 to 64 of `A-Za-z0-9-`; `gone: true` takes it back. 422 `INVALID_WATCHER` |
-| `PATCH /runs/{id}/styles/{style}` | `{name?, settings?, kept?}` → `{style}`, only while ready; 422 `INVALID_PRESET`: the presets' own checks |
+| `PATCH /runs/{id}/styles/{style}` | `{name?, settings?, logo?, kept?}` → `{style}`, only while ready; 422 `INVALID_PRESET`: the presets' own checks |
 | `POST /runs/{id}/save` | `{presets}`: one per kept style, all or none; a taken name gets a number; saving again answers the same presets; 422 `NOTHING_KEPT`, 409 `LIMIT_REACHED` |
 | `POST /correct {settings, instruction, locale}` | `{settings, reply}`; stores nothing; 422 `NOT_POSSIBLE` (`message` says why), 429 `DAILY_LIMIT`, 503 `LEARNER_UNAVAILABLE` |
 
@@ -106,7 +107,7 @@ no other key works here:
 |---|---|
 | `GET /learn` | `{status, clips: [{filename, status}], min_clips, max_clips, max_clip_bytes}` |
 | `POST /learn/clips` | as above; the clip shows up in the open page at once |
-| `POST /learn/notes {notes}` | `{ok}`; what the person said about their clips, up to 4,000 characters. Sent again, it replaces what was there |
+| `POST /learn/notes {notes}` | `{ok}`; what the person would like to be different from their clips, up to 4,000 characters. Sent again, it replaces what was there |
 | `POST /learn/done` | `{ok}`; "I'm finished": the page says so. The person starts the learning |
 
 A key answers 401 `KEY_NOT_VALID` once it is 24 hours old or the run started or was discarded, and 403
@@ -172,11 +173,16 @@ end of a run itself.
 3. **Tell**: `group.py` compares the observation with the ones before (code, no call), which decides the group, the mood and
    which of the four remarks is said. `found` is said when a group reaches 3 clips; a clip whose look can't reach 3 any more
    is `odd` and has no group. If a later clip does look like it, both get one (an extra `clip` event).
-4. **Compare** (one call over all observations, with the file names and the agent's notes as quoted data): styles with a name,
-   what can't be matched, and a sentence for the planner. Code keeps a clip in one style, drops styles under 3 clips, keeps
-   the 6 biggest and makes names unique. Without a usable answer the clips that measure alike are the styles.
+4. **Compare** (one call over all observations, with the file names and the groups that
+   measure alike): styles with a name, what can't be matched, and a sentence for the planner. Code keeps a clip in one style, drops styles under 3 clips, keeps
+   the 6 biggest and makes names unique. The model often stops at the clearest style, so its answer is never the last word: a clip it left out joins the style
+   it measures like, a second call asks about the rest when a group in it measures alike, and a group that is still left out
+   becomes a style anyway. A different text or highlight colour always makes another look (`OTHER_COLOUR`).
 5. **Settings** (`settings.py`): medians and majorities over a style's clips, so one unusual clip changes nothing, checked with
    `clip_presets.clean_settings`. The nearest standard `caption_template` and `font_options` go with them.
+6. **Changes they asked for** (`with_wishes` in `correct.py`, one small call per style, only when the agent sent a note): what
+   the person wants to be different from their clips goes into each style it is about, checked like a correction. What no
+   style can do is listed on the style (`limits`). The note has no say in which clips make a style.
 
 What goes wrong: a clip that can't be read or described is `failed` and left out. The run fails with `clips_unreadable` when
 that is all of them, `no_styles` when no three are alike, `learner_unavailable` when Claude can't be reached or its account is

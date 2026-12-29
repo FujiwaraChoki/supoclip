@@ -183,12 +183,14 @@
   },
   "agent": {
     "title": "Biarkan agenmu yang mengerjakan",
-    "body": "Agen mencari klipmu, bertanya sedikit, lalu mengunggahnya.",
+    "body": "Agen mencari klipmu, bertanya apa yang ingin kamu ubah, lalu mengunggahnya.",
     "prompt": {
-      "help": "Bantu aku mengajarkan gaya editku ke SupoClip.",
-      "ask": "Tanyai aku satu per satu: di mana klip jadiku, mana yang tampilannya sesuai keinginanku sekarang, apakah berasal dari acara berbeda, dan apa yang ingin kuubah.",
-      "pick": "Pilih 10 sampai 20 klip, tunjukkan daftarnya, dan tunggu persetujuanku.",
-      "upload": "Lalu ikuti {url} untuk mengunggahnya bersama jawabanku.",
+      "help": "Bantu aku mengajarkan gaya editku ke SupoClip. SupoClip melihat klip yang sudah kuselesaikan dan mengubah tiap gaya menjadi preset.",
+      "guide": "Baca {url} dulu. Di sana dijelaskan cara mengunggah klip.",
+      "clips": "Tanyakan di mana klip jadiku, atau tawarkan untuk mencarinya. Cari hanya di tempat yang kusetujui.",
+      "pick": "Pilih 10 sampai 20 klip, tunjukkan daftarnya, dan tunggu persetujuanku sebelum mengunggahnya. Jangan ubah atau hapus file milikku.",
+      "changes": "Tanyakan apakah ada yang ingin kuubah mulai sekarang, misalnya teks lebih besar atau tanpa judul, lalu sampaikan.",
+      "only": "Jangan tanyakan hal lain. SupoClip menemukan gayanya sendiri.",
       "finish": "Kalau sudah selesai, suruh aku menekan Mulai belajar di SupoClip.",
       "key": "Kunci:"
     },
@@ -204,7 +206,7 @@
       "adding": "Agenmu sedang menambah klip",
       "done": "Agenmu sudah selesai"
     },
-    "told": "Yang kamu sampaikan ke agenmu:"
+    "told": "Yang ingin kamu ubah:"
   },
   "drop": {
     "title": "Letakkan klipmu di sini",
