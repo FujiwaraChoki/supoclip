@@ -1,4 +1,4 @@
-"""Exact FP32 algebraic graph rewrites for the bundled PP-OCRv3 ONNX model on OpenVINO CPU.
+"""Algebraically equivalent FP32 graph rewrites for the bundled PP-OCRv3 ONNX model on OpenVINO CPU.
 
 PP-OCRv3's RSE-FPN neck expands low-channel backbone maps (16/24 channels) to 96 channels with a
 1x1 convolution, rescales channels via squeeze-and-excitation, nearest-upsamples coarser pyramid
@@ -8,9 +8,10 @@ followed by a 24->1 stride-2 2x2 ``ConvTranspose`` (``p2o.ConvTranspose.2``).
 Because those expansions, channel scales, and nearest-floor upsamples are linear before each 3x3
 convolution, we can algebraically fold the 1x1 weights and SE scales into the 3x3 kernels and
 evaluate convolutions over 2x/4x/8x nearest-floor upsampling directly at the coarser resolution
-followed by ``DepthToSpace``. The final 24->1 stride-2 2x2 ``ConvTranspose`` is rewritten as an
-exact 24->4 1x1 convolution with NHWC output, and the input tensor is exposed as NHWC float32 so
-the caller avoids both NCHW transposes.
+followed by ``DepthToSpace``. Folding weights and reordering partial sums can introduce small
+FP32 rounding differences relative to the unmodified graph. The final 24->1 stride-2 2x2
+``ConvTranspose`` is rewritten as a 24->4 1x1 convolution with NHWC output, and the input tensor
+is exposed as NHWC float32 so the caller avoids both NCHW transposes.
 
 Gated on the exact SHA-256 of the shipped ONNX file and the pinned OpenVINO release so a model or
 runtime upgrade automatically falls back to the unmodified OpenVINO graph.

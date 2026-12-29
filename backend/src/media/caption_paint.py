@@ -83,7 +83,6 @@ class PaintBox:
 _local = threading.local()
 _compile_lock = threading.Lock()
 _ov_core: Any = None
-_model_semaphores: Dict[tuple[int, int], tuple[Any, Optional[threading.Semaphore]]] = {}
 _MEAN_BGR = (122.67891434, 116.66876762, 104.00698793)
 _INPUT_LUT = np.stack(
     [(np.arange(256, dtype=np.float32) - np.float32(m)) * np.float32(1.0 / 255.0) for m in _MEAN_BGR],
@@ -119,42 +118,29 @@ class _CpuRunner:
     size: tuple[int, int]
     request: Any
     detector: Any
-    semaphore: Optional[threading.Semaphore] = None
     in_buf: Optional[np.ndarray] = None
     out_buf: Optional[np.ndarray] = None
     scores_buf: Optional[np.ndarray] = None
 
     def detect(self, frame: np.ndarray) -> Any:
-        if self.in_buf is not None and self.out_buf is not None:
+        if self.in_buf is not None and self.out_buf is not None and self.scores_buf is not None:
             if frame.dtype == np.uint8:
                 cv2.LUT(frame, _INPUT_LUT, self.in_buf[0])
             else:
                 np.subtract(frame, _MEAN_BGR, out=self.in_buf[0], dtype=np.float32)
                 self.in_buf[0] *= np.float32(1.0 / 255.0)
-            if self.semaphore is not None:
-                with self.semaphore:
-                    self.request.infer()
-            else:
-                self.request.infer()
-            if self.scores_buf is not None:
-                view = self.out_buf[0]
-                if float(view.max()) <= 0.3:
-                    return []
-                self.scores_buf[0::2, 0::2] = view[:, :, 0]
-                self.scores_buf[0::2, 1::2] = view[:, :, 1]
-                self.scores_buf[1::2, 0::2] = view[:, :, 2]
-                self.scores_buf[1::2, 1::2] = view[:, :, 3]
-                return self.detector.detect(self.scores_buf)[0]
-            if float(self.out_buf.max()) <= 0.3:
+            self.request.infer()
+            view = self.out_buf[0]
+            if float(view.max()) <= 0.3:
                 return []
-            return self.detector.detect(self.out_buf)[0]
+            self.scores_buf[0::2, 0::2] = view[:, :, 0]
+            self.scores_buf[0::2, 1::2] = view[:, :, 1]
+            self.scores_buf[1::2, 0::2] = view[:, :, 2]
+            self.scores_buf[1::2, 1::2] = view[:, :, 3]
+            return self.detector.detect(self.scores_buf)[0]
 
         blob = cv2.dnn.blobFromImage(frame, 1 / 255.0, self.size, _MEAN_BGR)
-        if self.semaphore is not None:
-            with self.semaphore:
-                scores = self.request.infer(blob, share_inputs=True, share_outputs=True)[0]
-        else:
-            scores = self.request.infer(blob, share_inputs=True, share_outputs=True)[0]
+        scores = self.request.infer(blob, share_inputs=True, share_outputs=True)[0]
         return self.detector.detect(scores)[0]
 
 
@@ -202,25 +188,7 @@ def _cpu_model(size: tuple[int, int]) -> Any:
         return None
 
 
-def _stream_semaphore(size: tuple[int, int], model: Any) -> Optional[threading.Semaphore]:
-    """Bound concurrent ``infer()`` calls to OpenVINO's active stream count to prevent TBB spin-waiting."""
-    cached = _model_semaphores.get(size)
-    if cached is not None and cached[0] is model:
-        return cached[1]
-    get_prop = getattr(model, "get_property", None)
-    sem: Optional[threading.Semaphore] = None
-    if callable(get_prop):
-        try:
-            streams = int(get_prop("NUM_STREAMS"))
-            if streams > 0:
-                sem = threading.Semaphore(streams)
-        except Exception:
-            sem = None
-    _model_semaphores[size] = (model, sem)
-    return sem
-
-
-def _make_cpu_runner(model: Any, size: tuple[int, int], semaphore: Optional[threading.Semaphore]) -> _CpuRunner:
+def _make_cpu_runner(model: Any, size: tuple[int, int]) -> _CpuRunner:
     # TextDetectionModel_DB takes a network. Feed it the already computed probability map,
     # collapsing the two singleton axes of its input (1 x 1 x H x W) back to H x W.
     identity = cv2.dnn.Net()
@@ -233,12 +201,11 @@ def _make_cpu_runner(model: Any, size: tuple[int, int], semaphore: Optional[thre
     if hasattr(request, "get_input_tensor") and hasattr(request, "get_output_tensor"):
         in_tensor = request.get_input_tensor()
         out_tensor = request.get_output_tensor()
-        if tuple(in_tensor.shape) == (1, height, width, 3):
+        if tuple(in_tensor.shape) == (1, height, width, 3) and tuple(out_tensor.shape) == (1, height // 2, width // 2, 4):
             in_buf = in_tensor.data
             out_buf = out_tensor.data
-            if tuple(out_tensor.shape) == (1, height // 2, width // 2, 4):
-                scores_buf = np.empty((height, width), dtype=np.float32)
-    return _CpuRunner(size, request, detector, semaphore, in_buf, out_buf, scores_buf)
+            scores_buf = np.empty((height, width), dtype=np.float32)
+    return _CpuRunner(size, request, detector, in_buf, out_buf, scores_buf)
 
 
 def _cpu_text(frame: np.ndarray, size: tuple[int, int]) -> Any:
@@ -248,10 +215,9 @@ def _cpu_text(frame: np.ndarray, size: tuple[int, int]) -> Any:
             _local.cpu_size, _local.cpu = size, None
             with _compile_lock:
                 model = _cpu_model(size)
-                sem = _stream_semaphore(size, model) if model is not None else None
             if model is None:
                 return None
-            _local.cpu = _make_cpu_runner(model, size, sem)
+            _local.cpu = _make_cpu_runner(model, size)
         if _local.cpu is None:
             return None
         return _local.cpu.detect(frame)
