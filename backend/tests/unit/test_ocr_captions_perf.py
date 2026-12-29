@@ -250,12 +250,18 @@ def test_box_reader_reuses_decoded_frame_and_cached_box_reads(tmp_path, monkeypa
     ocr_calls = 0
 
     class _FakeCap:
+        def __init__(self):
+            self.reads = 0
+
         def set(self, _prop, _val):
             nonlocal seeks
             seeks += 1
             return True
 
         def read(self):
+            self.reads += 1
+            if self.reads == 1:
+                return False, None
             return True, frame
 
         def release(self):
@@ -273,12 +279,14 @@ def test_box_reader_reuses_decoded_frame_and_cached_box_reads(tmp_path, monkeypa
     b2 = PaintBox(0.0, 2.0, 0.1, 0.25, 0.9, 0.85, 0.2)
     read, close = source_captions._box_reader(tmp_path / "v.mp4", lambda m: m)
     try:
+        # A transient failed read is not cached; the next call retries and succeeds.
+        assert read(b1, 1.0) == ([], ())
         assert read(b1, 1.0)[0] == ["hello"]
         assert read(b1, 1.0)[0] == ["hello"]
         assert read(b2, 1.0)[0] == ["hello"]
     finally:
         close()
-    assert seeks == 1
+    assert seeks == 2
     assert ocr_calls == 2
 
 

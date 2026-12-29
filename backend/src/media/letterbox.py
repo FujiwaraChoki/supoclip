@@ -392,15 +392,15 @@ def _headline_min_y(rows: np.ndarray) -> Optional[float]:
     if height <= 0 or float(rows[int(height * 0.05):int(height * 0.6)].mean()) > THIRD_PICTURE:
         return None
     start, end = int(TICKER_FROM * height), int(height * 0.97)
-    if end <= start:
-        return None
-    steady = rows[start:end] >= THIRD_ROW
-    suffix_hits = np.cumsum(steady[::-1], dtype=np.int64)[::-1]
-    suffix_lens = np.arange(end - start, 0, -1, dtype=np.float64)
-    valid = np.nonzero(suffix_hits / suffix_lens >= 0.9)[0]
-    if not len(valid):
-        return None
-    return max(TICKER_FROM, (start + int(valid[0])) / height)
+    if end > start:
+        steady = rows[start:end] >= THIRD_ROW
+        suffix_hits = np.cumsum(steady[::-1], dtype=np.int64)[::-1]
+        suffix_lens = np.arange(end - start, 0, -1, dtype=np.float64)
+        valid = np.nonzero(suffix_hits / suffix_lens >= 0.9)[0]
+        if len(valid):
+            return max(TICKER_FROM, (start + int(valid[0])) / height)
+    # A wide line at or below int(height * 0.97) leaves an empty tail slice, which headline_bar still accepts.
+    return max(TICKER_FROM, end / height)
 
 
 def _headline_bar_from_rows(rows: np.ndarray, lines: Sequence[Sequence[Sequence[float]]]) -> Optional[float]:
@@ -412,7 +412,8 @@ def _headline_bar_from_rows(rows: np.ndarray, lines: Sequence[Sequence[Sequence[
     if not wide:
         return None
     top = int(min(line[1] for line in wide) * height)
-    if float((rows[top:int(height * 0.97)] >= THIRD_ROW).mean()) < 0.9:
+    tail = rows[top:int(height * 0.97)]
+    if tail.size and float((tail >= THIRD_ROW).mean()) < 0.9:
         return None
     while top > TICKER_FROM * height and rows[top - 1] >= THIRD_ROW:
         top -= 1
@@ -527,16 +528,6 @@ def _possible_headline(line: Sequence[float], min_y: float = TICKER_FROM) -> boo
     return line[1] >= min_y - margin and line[2] - line[0] >= THIRD_LINE - 2 * margin
 
 
-def _possible_subtitle_frame(lines: Sequence[Sequence[float]]) -> bool:
-    """Whether ``lines`` can form any centred block in ``subtitles_from_lines``."""
-    low = [line for line in lines if _low_line(line)]
-    return (
-        bool(low)
-        and min(line[0] for line in low) <= 0.5 + SUBTITLE_CENTRED
-        and max(line[2] for line in low) >= 0.5 - SUBTITLE_CENTRED
-    )
-
-
 def _text_lines(colour: np.ndarray, *, headline: bool = False, min_y: float = TICKER_FROM) -> List[List[Sequence[float]]]:
     """Read until even a line on every remaining frame could no longer make a bar."""
     from .caption_paint import detect_text_in_frame, join_pieces
@@ -579,7 +570,7 @@ def _text_lines(colour: np.ndarray, *, headline: bool = False, min_y: float = TI
                 if best_seen < need_seen:
                     return []
         else:
-            if not _possible_subtitle_frame(lines):
+            if not any(_low_line(line) for line in lines):
                 max_support -= 1
                 if max_support < required:
                     return []

@@ -940,49 +940,24 @@ def _scan_text_moments(
         scan_fps = SCAN_FPS
         actual_scan_fps = float(scan_fps)
         vf_base = f"fps={scan_fps},scale={out_w}:{out_h}:flags=fast_bilinear"
-        try:
-            from .frame_pack import _resolve_pack_decode_threads
-
-            decode_threads = _resolve_pack_decode_threads(width, height)
-            fast_flags = ["-flags2", "fast", "-skip_loop_filter", "all"]
-        except ImportError:
-            decode_threads = None
-            fast_flags = []
+        decode_args = _analysis_decode_args()
         if keep_ranges and len(keep_ranges) >= 2:
-            if decode_threads is not None:
-                in_args, flt_args = build_analysis_range_args(
-                    video_path, keep_ranges, vf_base, output_offsets, decoder_threads=decode_threads
-                )
-                cmd = [
-                    "ffmpeg", "-v", "error", "-nostdin", "-an", "-sn",
-                    "-filter_complex_threads", "1", *fast_flags, *in_args,
-                    *flt_args, "-threads", "1", "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
-                ]
-            else:
-                in_args, flt_args = build_analysis_range_args(video_path, keep_ranges, vf_base, output_offsets)
-                cmd = [
-                    "ffmpeg", "-v", "error", "-nostdin", *_analysis_decode_args(), *in_args, "-an", "-sn",
-                    *flt_args, "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
-                ]
+            in_args, flt_args = build_analysis_range_args(video_path, keep_ranges, vf_base, output_offsets)
+            cmd = [
+                "ffmpeg", "-v", "error", "-nostdin", *decode_args, *in_args, "-an", "-sn",
+                *flt_args, "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
+            ]
         else:
             seek_args = (
                 ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}"]
                 if clip_duration is not None
                 else []
             )
-            if decode_threads is not None:
-                cmd = [
-                    "ffmpeg", "-v", "error", "-nostdin", "-an", "-sn",
-                    "-filter_threads", "1", "-threads", str(decode_threads), *fast_flags, *seek_args,
-                    "-i", str(video_path),
-                    "-vf", vf_base, "-threads", "1", "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
-                ]
-            else:
-                cmd = [
-                    "ffmpeg", "-v", "error", "-nostdin", *_analysis_decode_args(), *seek_args,
-                    "-i", str(video_path), "-an", "-sn",
-                    "-vf", vf_base, "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
-                ]
+            cmd = [
+                "ffmpeg", "-v", "error", "-nostdin", *decode_args, *seek_args,
+                "-i", str(video_path), "-an", "-sn",
+                "-vf", vf_base, "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
+            ]
         result = subprocess.run(
             cmd,
             capture_output=True, timeout=max(120, int(duration * 4)),
@@ -1296,15 +1271,15 @@ def _box_reader(video_path: Path, source_time: Callable[[float], float]) -> Tupl
         cached = seen.get(key)
         if cached is not None:
             return list(cached[0]), cached[1]
-        if last_src_t == src_t:
+        if last_src_t == src_t and last_frame is not None:
             frame = last_frame
         else:
             capture.set(cv2.CAP_PROP_POS_MSEC, src_t * 1000)
             ok, frame = capture.read()
-            frame = frame if ok else None
+            if not ok or frame is None:
+                last_src_t, last_frame = None, None
+                return [], ()
             last_src_t, last_frame = src_t, frame
-        if frame is None:
-            return [], ()
         tall, wide = frame.shape[:2]
         above = ROAMING_TRIM * box.line        # the box has room around it, in which the next line begins
         cut = frame[int((box.y0 + above) * tall):int((box.y1 - above) * tall) + 1, int(box.x0 * wide):int(box.x1 * wide) + 1]
