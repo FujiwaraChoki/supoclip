@@ -1,15 +1,17 @@
+import { readFile } from "node:fs/promises";
 import { FleeceError } from "../errors.ts";
 import { packageFile } from "../package.ts";
 import type { FaceSample, Rect, Shot } from "../types.ts";
 import { readFrames, readViews, type Frame, type Span, type View } from "./frames.ts";
 import { linkFaces } from "./link.ts";
 import { SHOT_VIEW, shotsIn } from "./shots.ts";
-import { decodeFaces, type Outputs } from "./yunet.ts";
+import { decodeFaces, prepareYunetModel, type Face, type Outputs } from "./yunet.ts";
 
-/** YuNet from OpenCV's model zoo, MIT licence. This export only takes one input size. */
+/** YuNet from OpenCV's model zoo, MIT licence. Patched in memory for dynamic multiple-of-32 input sizes. */
 const SIDE = 640;
 const MIN_SCORE = 0.7;
 const MOST_FACES = 40;
+const FETCHES = ["cls_8", "cls_16", "cls_32", "obj_8", "obj_16", "obj_32", "bbox_8", "bbox_16", "bbox_32"];
 
 export interface FaceOptions {
   /** Source seconds. */
@@ -54,15 +56,30 @@ const faceView = (rate: number): View => ({
   select: `select='isnan(prev_selected_t)+gte(t-prev_selected_t,${(1 / rate - 0.005).toFixed(4)})'`,
 });
 
+const ceil32 = (n: number): number => Math.max(32, (n + 31) & ~31);
+
 async function facesIn(frames: AsyncIterable<Frame>, model: Model): Promise<FaceSample[]> {
   const samples: FaceSample[] = [];
-  // Inference finishes before we read the next sample, so one 4.7 MiB input serves the whole clip.
+  // Inference finishes before we read the next sample, so one 4.7 MiB input buffer serves the whole clip.
   const input = new Float32Array(SIDE * SIDE * 3);
+  const counts = new Uint32Array(256);
+  let lastPw = 0, lastPh = 0;
+
   for await (const { t, pixels, picture } of frames) {
-    planes(pixels, input);
-    const faces = nearest(decodeFaces(await model.run(input), SIDE, MIN_SCORE)
+    const pw = Math.min(SIDE, picture.width);
+    const ph = Math.min(SIDE, picture.height);
+    const inW = model.dynamic ? ceil32(pw) : SIDE;
+    const inH = model.dynamic ? ceil32(ph) : SIDE;
+    // Zero the small right/bottom pad strips only when picture dimensions change; planes() leaves them untouched.
+    if (pw !== lastPw || ph !== lastPh) {
+      input.fill(0, 0, inW * inH * 3);
+      lastPw = pw;
+      lastPh = ph;
+    }
+    planes(pixels, pw, ph, inW, inH, input);
+    const faces = nearest((await model.detect(input, inW, inH))
       .map((f) => ({ ...inside(f, picture), score: f.score })));
-    samples.push({ t, faces, light: lightOf(pixels, picture) });
+    samples.push({ t, faces, light: lightOf(pixels, pw, ph, counts) });
   }
   return samples;
 }
@@ -74,20 +91,23 @@ export function nearest<F extends { w: number; h: number }>(faces: F[]): F[] {
 }
 
 /** Every fourth pixel both ways is plenty. Letterbox bars are not part of the picture. */
-function lightOf(pixels: Frame["pixels"], picture: Frame["picture"]): NonNullable<FaceSample["light"]> {
-  const counts = new Uint32Array(256);
+function lightOf(pixels: Frame["pixels"], pw: number, ph: number, counts: Uint32Array): NonNullable<FaceSample["light"]> {
+  counts.fill(0);
   let total = 0;
-  for (let y = 0; y < picture.height; y += 4) {
-    for (let x = 0; x < picture.width; x += 4) {
-      const i = (y * SIDE + x) * 3;
-      const light = Math.round(0.2126 * (pixels[i] ?? 0) + 0.7152 * (pixels[i + 1] ?? 0) + 0.0722 * (pixels[i + 2] ?? 0));
+  const rowBytes = SIDE * 3;
+  for (let y = 0; y < ph; y += 4) {
+    const rowBase = y * rowBytes;
+    for (let x = 0; x < pw; x += 4) {
+      const i = rowBase + x * 3;
+      const light = Math.round(0.2126 * pixels[i]! + 0.7152 * pixels[i + 1]! + 0.0722 * pixels[i + 2]!);
       counts[light]!++;
       total++;
     }
   }
   const at = (share: number): number => {
     let seen = 0, value = 0;
-    while (value < 255 && (seen += counts[value]!) < share * total) value++;
+    const target = share * total;
+    while (value < 255 && (seen += counts[value]!) < target) value++;
     return Math.round((value / 255) * 1000) / 1000;
   };
   return { low: at(0.01), mid: at(0.5), high: at(0.99) };
@@ -100,20 +120,47 @@ function inside(face: Rect, picture: Frame["picture"]): Rect {
   return { x, y, w: clamp((face.x + face.w) / picture.width) - x, h: clamp((face.y + face.h) / picture.height) - y };
 }
 
-/** RGB pixels to the model's layout: all blue values, then green, then red, 0 to 255. */
-function planes(pixels: Frame["pixels"], out: Float32Array): void {
-  const count = SIDE * SIDE;
-  for (let i = 0; i < count; i++) {
-    out[i] = pixels[i * 3 + 2] ?? 0;
-    out[count + i] = pixels[i * 3 + 1] ?? 0;
-    out[count * 2 + i] = pixels[i * 3] ?? 0;
+/** RGB picture pixels (excluding letterbox) to YuNet's planar BGR layout, 0 to 255. */
+function planes(pixels: Frame["pixels"], picW: number, picH: number, inW: number, inH: number, out: Float32Array): void {
+  const count = inW * inH;
+  const count2 = count * 2;
+  const rowBytes = SIDE * 3;
+  for (let y = 0; y < picH; y++) {
+    let src = y * rowBytes;
+    let dst = y * inW;
+    const end = dst + picW;
+    for (; dst < end; dst++, src += 3) {
+      out[dst] = pixels[src + 2]!;
+      out[count + dst] = pixels[src + 1]!;
+      out[count2 + dst] = pixels[src]!;
+    }
   }
 }
 
-interface Model { run(input: Float32Array): Promise<Outputs>; close(): Promise<void> }
+interface Model {
+  dynamic: boolean;
+  detect(input: Float32Array, width: number, height: number): Promise<Face[]>;
+  close(): Promise<void>;
+}
+
+type OrtModule = typeof import("onnxruntime-node");
+interface PreparedModel { bytes: Uint8Array; dynamic: boolean }
+let preparedModelPromise: Promise<PreparedModel> | undefined;
+const idleSessions: { session: import("onnxruntime-node").InferenceSession; dynamic: boolean }[] = [];
+const MAX_IDLE_SESSIONS = 1;
+
+function loadPreparedModel(): Promise<PreparedModel> {
+  return (preparedModelPromise ??= readFile(packageFile("models", "yunet.onnx")).then((buf) => {
+    const patched = prepareYunetModel(buf);
+    return { bytes: patched, dynamic: patched !== buf };
+  }, (error: unknown) => {
+    preparedModelPromise = undefined;
+    throw error;
+  }));
+}
 
 async function openModel(): Promise<Model> {
-  let ort: typeof import("onnxruntime-node");
+  let ort: OrtModule;
   try {
     ort = await import("onnxruntime-node");
   } catch (error) {
@@ -124,12 +171,56 @@ async function openModel(): Promise<Model> {
     });
   }
   // One inference thread per clip keeps CPU time down while FFmpeg decodes the next samples.
-  const session = await ort.InferenceSession.create(packageFile("models", "yunet.onnx"), { intraOpNumThreads: 1, executionProviders: ["cpu"] });
+  let entry = idleSessions.pop();
+  if (!entry) {
+    const prepared = await loadPreparedModel();
+    const session = await ort.InferenceSession.create(prepared.bytes, { intraOpNumThreads: 1, executionProviders: ["cpu"] });
+    entry = { session, dynamic: prepared.dynamic };
+  }
+  const { session, dynamic } = entry;
+  let broken = false;
+  let tensor: import("onnxruntime-node").Tensor | undefined;
+  let tensorBuf: Float32Array | undefined;
+  let tensorW = 0, tensorH = 0;
+
   return {
-    run: async (input) => {
-      const results = await session.run({ input: new ort.Tensor("float32", input, [1, 3, SIDE, SIDE]) });
-      return Object.fromEntries(Object.entries(results).map(([name, tensor]) => [name, tensor.data as Float32Array]));
+    dynamic,
+    detect: async (input, width, height) => {
+      try {
+        if (!tensor || tensorBuf !== input || width !== tensorW || height !== tensorH) {
+          tensorBuf = input;
+          tensorW = width;
+          tensorH = height;
+          tensor = new ort.Tensor("float32", input.subarray(0, width * height * 3), [1, 3, height, width]);
+        }
+        const results = await (dynamic ? session.run({ input: tensor }) : session.run({ input: tensor }, FETCHES));
+        try {
+          const outputs: Outputs = {
+            cls_8: results.cls_8!.data as Float32Array,
+            cls_16: results.cls_16!.data as Float32Array,
+            cls_32: results.cls_32!.data as Float32Array,
+            obj_8: results.obj_8!.data as Float32Array,
+            obj_16: results.obj_16!.data as Float32Array,
+            obj_32: results.obj_32!.data as Float32Array,
+            bbox_8: results.bbox_8!.data as Float32Array,
+            bbox_16: results.bbox_16!.data as Float32Array,
+            bbox_32: results.bbox_32!.data as Float32Array,
+          };
+          return decodeFaces(outputs, width, MIN_SCORE);
+        } finally {
+          for (const out of Object.values(results)) out.dispose();
+        }
+      } catch (error) {
+        broken = true;
+        throw error;
+      }
     },
-    close: () => session.release(),
+    close: async () => {
+      if (!broken && idleSessions.length < MAX_IDLE_SESSIONS) {
+        idleSessions.push({ session, dynamic });
+        return;
+      }
+      await session.release();
+    },
   };
 }
