@@ -164,6 +164,25 @@ test("overlay colours come out exactly, over footage and only where the overlay 
   near(270, 700, [0x30, 0x50, 0x80]);
 });
 
+test("thin coloured overlay edges keep full chroma saturation and untouched footage stays lossless", async () => {
+  // A 1px bright yellow line on pure transparent over blue: naive 4:2:0 subsampling dilutes its chroma toward neutral grey (U~118),
+  // whereas alpha-weighted 4:2:0 preserves the exact 50/50 blend (U~89).
+  ffmpeg("-f", "lavfi", "-i", "color=black@0:s=540x960:r=30:d=0.2,format=rgba,drawbox=20:271:500:1:color=0xFFE600@1.0:t=fill:replace=1", "-c:v", "png", "-pix_fmt", "rgba", at("thin.mov"));
+  ffmpeg("-f", "lavfi", "-i", "color=0x305080:s=540x960:r=30:d=0.2,scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd,format=yuv420p,setparams=colorspace=bt709:range=tv", ...encode, at("solid-blue.mp4"));
+  const video = makeVideo([makeClip(at("solid-blue.mp4"), 0, 0.2, 0)], small);
+  const graph = await buildGraph(video, at("thin.mov"), { first: 0, frames: 2 }, 2);
+  const raw = ffmpeg("-filter_complex_threads", "2", ...graph.inputs, "-filter_complex", graph.chains.join(";"), "-map", "[picture]", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-");
+  const w = 540, h = 960;
+  const uAt = (cx: number, cy: number) => raw[w * h + cy * (w / 2) + cx]!;
+  const vAt = (cx: number, cy: number) => raw[w * h + (w * h) / 4 + cy * (w / 2) + cx]!;
+  // Row 271 (cy = 135) is 50% yellow (U~25, V~148) + 50% blue (U~153, V~113) -> U~89, V~130 (naive 4:2:0 gives U~118).
+  assert.ok(Math.abs(uAt(100, 135) - 89) <= 2, `1px yellow line U=${uAt(100, 135)}, expected ~89`);
+  assert.ok(Math.abs(vAt(100, 135) - 130) <= 2, `1px yellow line V=${vAt(100, 135)}, expected ~130`);
+  // Adjacent untouched row (cy = 134) keeps the exact source chroma with no ringing or shift.
+  assert.equal(uAt(100, 134), uAt(100, 50));
+  assert.equal(vAt(100, 134), vAt(100, 50));
+});
+
 test("a captured overlay covers its frames and rows exactly, and the footage around it stays as it was", async () => {
   const picture = (name: string, box: string): Buffer => {
     ffmpeg("-f", "lavfi", "-i", `color=black@0:s=540x960,format=rgba${box}`, "-frames:v", "1", at(name));
