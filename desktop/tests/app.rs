@@ -62,8 +62,9 @@ impl World {
                 ("GET", "/social/connections") => data(json!({ "connections": [
                     { "id": "demo", "provider": "youtube", "status": "active", "display_name": "Studio" }
                 ]})),
+                ("GET", "/social/posts") if a.path.contains("clip_id=") || !in_window(&a.path, &next_month()) => data(json!({ "posts": [] })),
                 ("GET", "/social/posts") => data(json!({ "posts": [
-                    { "id": "post", "provider": "youtube", "status": "scheduled", "title": "Inside the studio", "scheduled_for": "2032-02-20T11:30:00Z", "task_id": "p1", "clip_id": "clip-0" }
+                    { "id": "post", "provider": "youtube", "status": "scheduled", "title": "Inside the studio", "scheduled_for": next_month(), "task_id": "p1", "clip_id": "clip-0" }
                 ]})),
                 ("POST", "/social/posts") => data(json!({ "post": { "id": "new", "provider": "youtube", "status": "queued" } })),
                 ("GET", "/social/performance") => data(json!({ "total_published": 5, "measured_posts": 3, "by_provider": [
@@ -109,6 +110,16 @@ impl World {
             }
         })
     }
+}
+/// The middle of the month after this one: never among the days that this month shows, whenever the tests run.
+fn next_month() -> String {
+    let day = hayai::kit::Date::today().plus_months(1);
+    format!("{:04}-{:02}-15T11:30:00.000000Z", day.year(), day.month())
+}
+/// Both are written the same way, so they compare as text.
+fn in_window(path: &str, at: &str) -> bool {
+    let of = |name: &str| path.split(['?', '&']).find_map(|p| p.strip_prefix(name));
+    of("starts_at=").is_none_or(|from| from <= at) && of("ends_at=").is_none_or(|to| at < to)
 }
 /// `SUPOCLIP_DEMO` is a folder with `clip-0.webp` and so on, for pictures that show something.
 fn picture(clip: &str) -> Vec<u8> {
@@ -169,6 +180,14 @@ impl Test {
         self.app.settle();
         self.app.click(el);
         self.app.settle();
+    }
+    /// Closes the message that says this. On Windows the window has a "Close" of its own, which comes first.
+    fn dismiss(&mut self, words: &str) {
+        let all = self.app.elements();
+        let says = all.iter().rposition(|e| e.text.as_ref().is_some_and(|t| t.contains(words))).unwrap_or_else(|| panic!("no message says \"{words}\"\n{}", self.app.tree()));
+        let close = all[says..].iter().find(|e| e.role == Role::Button && e.name == "Close").expect("the message has a button to close it").el;
+        self.app.click(close);
+        self.wait("the message to go", |t| t.app.find(words).is_none());
     }
     fn shot(&mut self, name: &str) {
         // Pictures are read in the background.
@@ -456,7 +475,7 @@ fn clips_are_shown_saved_and_deleted() {
     assert_eq!(told[0], json!({ "action": "opened", "task_id": null, "clip_count": 1 }));
     assert_eq!(told[1], json!({ "action": "saved", "task_id": "p1", "clip_count": 6 }));
     assert!(t.f.log.lock().unwrap().iter().all(|a| !a.path.contains("download=true")));
-    t.press("Close");
+    t.dismiss("Saved 6 clips");
     t.press("Export for");
     let to = t.app.get("TikTok");
     t.app.click(to);
@@ -678,7 +697,7 @@ fn sharing_and_posting_are_explicit() {
     t.press("Create and copy link");
     t.wait_for("Public link copied");
     assert!(t.app.requests.iter().any(|r| matches!(r, Request::CopyText(a) if a == &format!("{}/share/demo-share", t.f.at))));
-    t.press("Close");
+    t.dismiss("Public link copied");
     t.press("Post");
     t.wait("connected accounts", |t| !t.s.publishing.accounts.peek().is_empty());
     t.shot("post");
@@ -758,4 +777,22 @@ fn publishing_and_tools_fit_the_small_window() {
     t.s.place.set(Place::Tools);
     t.wait_for("Social accounts");
     t.shot("tools");
+}
+
+#[test]
+fn the_calendar_asks_for_each_month_it_shows() {
+    let mut t = open(&World::new(), true, false);
+    t.s.place.set(Place::Calendar);
+    // This month is empty, but the way to the others is there.
+    t.wait_for("Next month");
+    t.wait("this month", |t| t.s.publishing.current.peek());
+    assert!(t.app.find("Inside the studio").is_none());
+    t.press("Next month");
+    t.wait("the post", |t| t.s.publishing.posts.with(|p| p.len() == 1));
+    t.wait_for("1 scheduled · 0 published");
+    t.shot("calendar-next-month");
+    t.click(Role::Radio, "List");
+    t.wait_for("Inside the studio");
+    t.press("Edit");
+    t.wait_for("Edit scheduled post");
 }

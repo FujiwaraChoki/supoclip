@@ -4,11 +4,11 @@ use crate::{
     api::{Api, Error, Result, safe_id},
     store::{Loaded, Place, Store},
 };
-use chrono::{DateTime, Local, NaiveDateTime, TimeZone, Utc};
-use hayai::{Signal, after, kit::{Mood, toast}, signal};
+use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, SecondsFormat, TimeZone, Utc};
+use hayai::{Signal, after, kit::{Date, Mood, toast}, signal};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
-use std::rc::Rc;
+use std::{collections::HashSet, rc::Rc};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Account {
@@ -65,6 +65,14 @@ pub struct Post {
     #[serde(default, deserialize_with = "web_link")]
     pub external_url: Option<String>,
     pub metrics: Option<Metrics>,
+}
+
+impl Post {
+    /// Its place on the calendar. The server cuts its windows by the same time, see `_CALENDAR_TIME` in
+    /// `backend/src/repositories/social_repository.py`.
+    pub fn time(&self) -> Option<&str> {
+        self.scheduled_for.as_deref().or(self.published_at.as_deref()).or(self.created_at.as_deref())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -149,6 +157,20 @@ pub fn local_time(stamp: &str) -> String {
     DateTime::parse_from_rfc3339(stamp).map(|t| t.with_timezone(&Local).format(LOCAL_FORMAT).to_string()).unwrap_or_else(|_| stamp.to_string())
 }
 
+/// When a day begins on this computer. Where a clock change skips midnight it begins later.
+fn day_starts(day: NaiveDate) -> DateTime<Utc> {
+    let midnight = day.and_time(chrono::NaiveTime::MIN);
+    (0..8).find_map(|n| Local.from_local_datetime(&(midnight + chrono::Duration::minutes(30 * n))).earliest())
+        .map_or_else(|| midnight.and_utc(), |t| t.to_utc())
+}
+
+/// A month with the days of its neighbors that share a week with it, whichever day a week begins with.
+fn window(month: Date) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
+    let first = |d: Date| NaiveDate::from_ymd_opt(d.year(), d.month(), 1);
+    let week = chrono::Duration::days(6);
+    Some((day_starts(first(month)? - week), day_starts(first(month.plus_months(1))? + week)))
+}
+
 fn schedule(input: &str) -> Result<String> {
     let time = NaiveDateTime::parse_from_str(input.trim(), LOCAL_FORMAT)
         .map_err(|_| Error::Here("Enter a date and local time as YYYY-MM-DD HH:MM.".into()))?;
@@ -200,17 +222,87 @@ struct Connection {
 struct Calendar {
     accounts: Vec<Account>,
     can_schedule: bool,
-    posts: Vec<Post>,
+    found: Found,
 }
 
+/// Which posts the calendar shows. It never has all of them: the server gives 500 at a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    Month(Date),
+    /// The newest ones, and all that are scheduled.
+    List,
+}
+impl Shown {
+    fn now() -> Shown {
+        let today = Date::today();
+        Shown::Month(today.plus_days(1 - i64::from(today.day())))
+    }
+}
+
+struct Found {
+    posts: Vec<Post>,
+    /// There are more than these.
+    capped: bool,
+    /// Whether there are any posts at all, also at another time.
+    any: bool,
+}
+
+/// The most the server gives at once, and how often it is asked for more.
+const PAGE: usize = 500;
+const PAGES: usize = 10;
+
 impl Api {
-    fn social_posts(&self) -> Result<Vec<Post>> {
+    fn social_posts(&self, query: &str) -> Result<Vec<Post>> {
         #[derive(Deserialize)]
         struct Posts { posts: Vec<Post> }
-        self.get::<Posts>("/social/posts?limit=500").map(|p| p.posts)
+        self.get::<Posts>(&format!("/social/posts?{query}")).map(|p| p.posts)
     }
 
-    fn calendar(&self) -> Result<Calendar> {
+    /// Posts in the order of the calendar, page after page. Each page starts at the time of the last post before it, as others may
+    /// have the same time. Also says whether some are missing.
+    fn posts_between(&self, filter: &str, mut from: DateTime<Utc>, to: Option<DateTime<Utc>>) -> Result<(Vec<Post>, bool)> {
+        let stamp = |t: DateTime<Utc>| t.to_rfc3339_opts(SecondsFormat::Micros, true);
+        let end = to.map_or(String::new(), |t| format!("&ends_at={}", stamp(t)));
+        let (mut all, mut seen) = (vec![], HashSet::new());
+        for _ in 0..PAGES {
+            let page = self.social_posts(&format!("limit={PAGE}{filter}&starts_at={}{end}", stamp(from)))?;
+            let full = page.len() >= PAGE;
+            let last = page.last().and_then(|p| DateTime::parse_from_rfc3339(p.time()?).ok()).map(|t| t.to_utc());
+            all.extend(page.into_iter().filter(|p| seen.insert(p.id.clone())));
+            if !full {
+                return Ok((all, false));
+            }
+            match last {
+                Some(t) if t > from && to.is_none_or(|to| t < to) => from = t,
+                _ => break,
+            }
+        }
+        Ok((all, true))
+    }
+
+    fn shown(&self, view: Shown) -> Result<Found> {
+        let (posts, capped) = match view {
+            Shown::Month(month) => {
+                let (from, to) = window(month).ok_or_else(|| Error::Here("Choose another month.".into()))?;
+                self.posts_between("", from, Some(to))?
+            }
+            Shown::List => {
+                let mut posts = self.social_posts(&format!("limit={PAGE}"))?;
+                let capped = posts.len() >= PAGE;
+                if capped {
+                    // What still goes out must not be missing because it was planned long ago.
+                    let known: HashSet<_> = posts.iter().map(|p| p.id.clone()).collect();
+                    let planned = self.posts_between("&status=scheduled", DateTime::UNIX_EPOCH, None)?.0;
+                    posts.extend(planned.into_iter().filter(|p| !known.contains(&p.id)));
+                }
+                (posts, capped)
+            }
+        };
+        let any = !posts.is_empty() || view != Shown::List && !self.social_posts("limit=1")?.is_empty();
+        Ok(Found { posts, capped, any })
+    }
+
+    fn calendar(&self, view: Shown) -> Result<Calendar> {
         #[derive(Deserialize)]
         struct Connections { connections: Vec<Connection> }
         #[derive(Deserialize)]
@@ -240,7 +332,7 @@ impl Api {
                 accounts.push(Account { id: c.id, provider: c.provider, label: c.profile.label(), privacy });
             }
         }
-        Ok(Calendar { accounts, can_schedule: platforms.can_schedule, posts: self.social_posts()? })
+        Ok(Calendar { accounts, can_schedule: platforms.can_schedule, found: self.shown(view)? })
     }
 
     pub fn performance(&self) -> Result<Performance> {
@@ -291,7 +383,19 @@ pub struct Publishing {
     pub calendar: Signal<Loaded>,
     pub accounts: Signal<Rc<Vec<Account>>>,
     pub can_schedule: Signal<bool>,
+    /// Those of `view`, once `current`.
     pub posts: Signal<Rc<Vec<Post>>>,
+    pub view: Signal<Shown>,
+    pub current: Signal<bool>,
+    pub capped: Signal<bool>,
+    pub any: Signal<bool>,
+    /// The posts of the clip somebody is about to publish.
+    pub clip_posts: Signal<Rc<Vec<Post>>>,
+    pub clip_checked: Signal<Loaded>,
+    clip: Signal<String>,
+    clip_request: Signal<u64>,
+    /// The accounts were asked for and are not here yet.
+    accounts_due: Signal<bool>,
     pub analytics: Signal<Loaded>,
     pub performance: Signal<Rc<Performance>>,
     pub busy: Signal<bool>,
@@ -303,6 +407,8 @@ impl Publishing {
     pub(crate) fn new() -> Self {
         Self {
             calendar: signal(Loaded::Not), accounts: signal(Rc::default()), can_schedule: signal(false),
+            view: signal(Shown::now()), current: signal(false), capped: signal(false), any: signal(false),
+            clip_posts: signal(Rc::default()), clip_checked: signal(Loaded::Not), clip: signal(String::new()), clip_request: signal(0), accounts_due: signal(false),
             posts: signal(Rc::default()), analytics: signal(Loaded::Not), performance: signal(Rc::default()),
             busy: signal(false), calendar_request: signal(0), analytics_request: signal(0),
         }
@@ -313,6 +419,14 @@ impl Publishing {
         self.accounts.set(Rc::default());
         self.can_schedule.set(false);
         self.posts.set(Rc::default());
+        self.view.set(Shown::now());
+        self.current.set(false);
+        self.capped.set(false);
+        self.any.set(false);
+        self.clip_posts.set(Rc::default());
+        self.clip_checked.set(Loaded::Not);
+        self.clip.set(String::new());
+        self.accounts_due.set(false);
         self.analytics.set(Loaded::Not);
         self.performance.set(Rc::default());
         self.busy.set(false);
@@ -333,37 +447,86 @@ impl Store {
     pub fn load_calendar(self) {
         let p = self.publishing;
         let id = next(p.calendar_request, p.calendar);
-        self.ask(Api::calendar, move |r| {
+        let view = p.view.peek();
+        p.accounts_due.set(true);
+        self.ask(move |a| a.calendar(view), move |r| {
             if p.calendar_request.peek() != id { return }
             match r {
                 Ok(data) => {
+                    p.accounts_due.set(false);
                     p.accounts.set(Rc::new(data.accounts));
                     p.can_schedule.set(data.can_schedule);
-                    self.calendar_posts(id, data.posts);
+                    self.calendar_posts(id, data.found);
                 }
                 Err(e) => p.calendar.set(Loaded::Failed(e.to_string())),
             }
         });
     }
 
+    /// Another month, or the list. An answer for the one before is dropped.
+    pub fn show_posts(self, view: Shown) {
+        let p = self.publishing;
+        if p.view.peek() == view { return }
+        p.view.set(view);
+        p.current.set(false);
+        p.capped.set(false);
+        p.posts.set(Rc::default());
+        if self.api().is_none() { return }
+        if p.calendar.peek() != Loaded::Yes || p.accounts_due.peek() {
+            return self.load_calendar();
+        }
+        let id = next(p.calendar_request, p.calendar);
+        self.load_posts(id);
+    }
+
+    fn load_posts(self, id: u64) {
+        let p = self.publishing;
+        let view = p.view.peek();
+        self.ask(move |a| a.shown(view), move |r| {
+            if p.calendar_request.peek() != id { return }
+            match r {
+                Ok(found) => self.calendar_posts(id, found),
+                Err(e) => p.calendar.set(Loaded::Failed(e.to_string())),
+            }
+        });
+    }
+
+    /// Looks for earlier posts of a clip, however long ago they were made.
+    pub fn check_clip(self, clip: String) {
+        let p = self.publishing;
+        if p.clip.peek() != clip {
+            p.clip.set(clip.clone());
+            p.clip_posts.set(Rc::default());
+            p.clip_checked.set(Loaded::Not);
+        }
+        let id = next(p.clip_request, p.clip_checked);
+        self.ask(move |a| a.social_posts(&format!("limit=100&clip_id={}", safe_id(&clip)?)), move |r| {
+            if p.clip_request.peek() != id { return }
+            match r {
+                Ok(posts) => {
+                    p.clip_posts.set(Rc::new(posts));
+                    p.clip_checked.set(Loaded::Yes);
+                }
+                Err(e) => p.clip_checked.set(Loaded::Failed(e.to_string())),
+            }
+        });
+    }
+
     /// Follow posts in flight without repeatedly querying each platform's privacy options.
-    fn calendar_posts(self, id: u64, posts: Vec<Post>) {
+    fn calendar_posts(self, id: u64, Found { posts, capped, any }: Found) {
         let p = self.publishing;
         let pending = posts.iter().any(|post| matches!(post.status.as_str(), "queued" | "publishing"));
         let scheduled = posts.iter().any(|post| post.status == "scheduled");
         p.posts.set(Rc::new(posts));
+        p.capped.set(capped);
+        p.any.set(any);
+        p.current.set(true);
         p.calendar.set(Loaded::Yes);
         if (pending || scheduled) && self.place.peek() == Place::Calendar {
             after(std::time::Duration::from_secs(if pending { 6 } else { 30 }), move || {
-                let current = move || self.place.peek() == Place::Calendar && p.calendar_request.peek() == id;
-                if !current() { return }
-                self.ask(Api::social_posts, move |r| {
-                    if !current() { return }
-                    match r {
-                        Ok(posts) => self.calendar_posts(id, posts),
-                        Err(e) => p.calendar.set(Loaded::Failed(e.to_string())),
-                    }
-                });
+                if self.place.peek() == Place::Calendar && p.calendar_request.peek() == id {
+                    self.load_posts(id);
+                }
             });
         }
     }
@@ -393,6 +556,9 @@ impl Store {
             busy.set(false);
             if writing {
                 self.load_calendar();
+                if matches!(self.place.peek(), Place::Project(_)) && self.publishing.clip.with(|c| !c.is_empty()) {
+                    self.check_clip(self.publishing.clip.peek());
+                }
                 if self.place.peek() == Place::Analytics {
                     self.load_analytics();
                 }

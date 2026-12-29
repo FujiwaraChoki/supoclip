@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     api::Clip,
-    publishing::{Account, Draft, Performance, Platform, Post, PostAction, local_time},
+    publishing::{Account, Draft, Performance, Platform, Post, PostAction, Shown, local_time},
     store::Loaded,
 };
 use std::{cell::{Cell, RefCell}, collections::BTreeMap, rc::Rc};
@@ -83,10 +83,9 @@ fn moment(stamp: &str) -> Option<(Date, Time)> {
     let part = |from: usize, to: usize| local.get(from..to)?.parse::<u32>().ok();
     Some((Date::new(part(0, 4)? as i32, part(5, 7)?, part(8, 10)?)?, Time::new(part(11, 13)?, part(14, 16)?)?))
 }
-/// When it went out, or was going to.
+/// Its place on the calendar, the same as on the web.
 fn when(p: &Post) -> Option<(Date, Time)> {
-    let first = if p.status == "published" { &p.published_at } else { &p.scheduled_for };
-    [first, &p.scheduled_for, &p.created_at].into_iter().flatten().find_map(|t| moment(t))
+    moment(p.time()?)
 }
 fn short_date(d: Date) -> String {
     let month: String = theme().names.months[d.month() as usize - 1].chars().take(3).collect();
@@ -214,13 +213,13 @@ enum Now {
 pub fn calendar(s: Store) -> El {
     let p = s.publishing;
     let only = signal(String::new());
+    // What is chosen stays while another month has no post there.
     let kinds = memo(move || p.posts.with(|a| {
-        let mut all: Vec<String> = a.iter().map(|p| p.provider.clone()).collect();
+        let mut all: Vec<String> = a.iter().map(|p| p.provider.clone()).chain(p.accounts.get().iter().map(|a| a.provider.clone())).chain(Some(only.get()).filter(|o| !o.is_empty())).collect();
         all.sort();
         all.dedup();
         all
     }));
-    effect(move || if only.with(|o| !o.is_empty()) && !kinds.with(|k| only.with(|o| k.contains(o))) { only.set(String::new()) });
     let shown = memo(move || p.posts.with(|a| only.with(|o| Rc::new(a.iter().filter(|p| o.is_empty() || p.provider == *o).cloned().collect::<Vec<_>>()))));
     let days: Signal<Days> = memo(move || shown.with(|a| {
         let mut all = BTreeMap::<Date, Vec<(Time, Post)>>::new();
@@ -238,17 +237,26 @@ pub fn calendar(s: Store) -> El {
     let as_list = signal(false);
     let day = signal(Date::today());
     let month = signal(first_of(Date::today()));
+    effect(move || {
+        let view = if as_list.get() { Shown::List } else { Shown::Month(month.get()) };
+        untrack(|| s.show_posts(view));
+    });
     let now = memo(move || match p.calendar.get() {
-        // A refresh that fails does not take away what is there.
-        _ if p.posts.with(|a| !a.is_empty()) => Now::Some,
+        // A refresh that fails does not take away what is there, and an empty month not the way to the others.
+        _ if p.any.get() => Now::Some,
         Loaded::Not => Now::Waiting,
         Loaded::Failed(e) => Now::Failed(e),
         Loaded::Yes => Now::Nothing,
     });
-    let stale = move || p.posts.with(|a| !a.is_empty()) && matches!(p.calendar.get(), Loaded::Failed(_));
+    let stale = move || p.any.get() && matches!(p.calendar.get(), Loaded::Failed(_));
     let some = move || now.get() == Now::Some;
     let sum = move || shown.with(|a| {
-        let of = |state: &str| a.iter().filter(|p| p.status == state).count() as u64;
+        if !p.current.get() {
+            return if stale() { String::new() } else { "Loading your posts…".into() };
+        }
+        // Days of the months next to it are shown as well.
+        let here = |p: &Post| as_list.get() || when(p).is_some_and(|(d, _)| first_of(d) == month.get());
+        let of = |state: &str| a.iter().filter(|p| p.status == state && here(p)).count() as u64;
         let mut words = vec![format!("{} scheduled", number(of("scheduled"))), format!("{} published", number(of("published")))];
         if of("failed") > 0 {
             words.push(format!("{} failed", number(of("failed"))));
@@ -276,7 +284,9 @@ pub fn calendar(s: Store) -> El {
     });
     col().scroll().align(Align::Center).pad_each(24.0, 6.0, 24.0, 28.0).child(col().align(Align::Stretch).gap(16.0).w(Len::Part(1.0)).max_w(1180.0).children([
         head,
-        row().align(Align::Center).gap(10.0).children([note("This may be out of date: the last refresh didn’t get through.").grow().w(0.0), button("Try again", move || s.load_calendar()).small()]).live(Say::Polite).visible(stale),
+        row().align(Align::Center).gap(10.0).children([note(move || if p.current.get() { "This may be out of date: the last refresh didn’t get through." } else { "These posts didn’t load." }.to_string()).grow().w(0.0), button("Try again", move || s.load_calendar()).small()]).live(Say::Polite).visible(stale),
+        note(move || if as_list.get() { "This list has your newest posts and those that are scheduled. Choose Month to find older ones." } else { "There are more posts around this month than can be shown here. The latest ones are missing." }.to_string())
+            .live(Say::Polite).visible(move || some() && p.capped.get()),
         content,
     ]))
 }
@@ -320,13 +330,16 @@ fn month_view(s: Store, month: Signal<Date>, day: Signal<Date>, days: Signal<Day
     };
     let left = move || col().gap(8.0).children([
         bar(), names(),
-        col().swap(month, move |m| grid(7).gap(4.0).arrow_keys(Arrows::Grid).role(Role::Group).label("Days").children(weeks(m).into_iter().map(|d| day_cell(d, d.month() == m.month(), day, days)).collect::<Vec<_>>())),
+        col().swap(month, move |m| grid(7).gap(4.0).arrow_keys(Arrows::Grid).role(Role::Group).label("Days").children(weeks(m).into_iter().map(|d| day_cell(s, d, d.month() == m.month(), day, days)).collect::<Vec<_>>())),
     ]);
     let of_day = move || col().gap(10.0).children([
         heading(move || long_date(day.get())),
         col().gap(10.0).live(Say::Polite).dynamic(move || {
             let d = day.get();
             let all = days.with(|m| m.get(&d).cloned().unwrap_or_default());
+            if all.is_empty() && !s.publishing.current.get() {
+                return vec![note(if matches!(s.publishing.calendar.get(), Loaded::Failed(_)) { "The posts of this day didn’t load." } else { "Loading…" })];
+            }
             if all.is_empty() {
                 return vec![note(if d < Date::today() { "Nothing went out on this day." } else { "Nothing is planned for this day. Open a clip in a project and choose Publish to schedule it." })];
             }
@@ -343,7 +356,8 @@ fn month_view(s: Store, month: Signal<Date>, day: Signal<Date>, days: Signal<Day
         col().gap(20.0).children([left(), of_day()])
     })
 }
-fn day_cell(d: Date, inside: bool, day: Signal<Date>, days: Signal<Days>) -> El {
+fn day_cell(s: Store, d: Date, inside: bool, day: Signal<Date>, days: Signal<Days>) -> El {
+    let p = s.publishing;
     let today = d == Date::today();
     let here = memo(move || days.with(|m| m.get(&d).cloned().unwrap_or_default()));
     let on = memo(move || day.get() == d);
@@ -352,7 +366,7 @@ fn day_cell(d: Date, inside: bool, day: Signal<Date>, days: Signal<Days>) -> El 
         if today {
             words.insert(0, "Today".into());
         }
-        words.push(if h.is_empty() { "no posts".into() } else { words::count(h.len(), "post") });
+        words.push(if h.is_empty() && !p.current.get() { "posts not loaded".into() } else if h.is_empty() { "no posts".into() } else { words::count(h.len(), "post") });
         words.join(", ")
     });
     let el = col().align(Align::Stretch).w(Len::Part(1.0)).min_w(0.0).min_h(84.0).gap(3.0).pad(6.0, 6.0).radius(9.0).smooth(0.6).cursor(Cursor::Hand).role(Role::Button).label(spoken).selected(on).on_click(move || day.set(d));
@@ -612,6 +626,7 @@ fn closes_with_session(s: Store, desk: &Desk) {
 pub fn compose(s: Store, project: String, clip: Clip) {
     // What an account allows can change at any time, TikTok above all.
     s.load_calendar();
+    s.check_clip(clip.id.clone());
     Desk::open(move |desk| {
         closes_with_session(s, &desk);
         let p = s.publishing;
@@ -642,6 +657,7 @@ pub fn compose(s: Store, project: String, clip: Clip) {
         #[derive(Clone, PartialEq, Eq, Hash)]
         enum Way { Waiting, Failed(String), NoAccount, Ready }
         let way = memo(move || match p.calendar.get() {
+            _ if p.clip_checked.get() == Loaded::Not => Way::Waiting,
             Loaded::Not => Way::Waiting,
             Loaded::Failed(e) => Way::Failed(e),
             Loaded::Yes if p.accounts.with(|a| a.is_empty()) => Way::NoAccount,
@@ -687,14 +703,14 @@ pub fn compose(s: Store, project: String, clip: Clip) {
             col().w(40.0).h(71.0).shrink(0.0).radius(7.0).smooth(0.6).clip().themed(|e, t| _ = e.bg(t.well)).child(poster(s, &project, &clip.id, &clip.filename)),
             col().grow().w(0.0).gap(2.0).children([heading("Publish clip"), body(name).one_line(), note(words::length(clip.duration)).tabular()]),
         ]);
-        let (own, source, plans) = (clip.id.clone(), (project, clip.id.clone()), desk.clone());
+        let (source, plans) = ((project, clip.id.clone()), desk.clone());
         let inside = col().swap(way, move |w| match w {
             Way::Waiting => col().center().min_h(240.0).gap(12.0).children([spinner(), note("Getting your accounts")]),
             Way::Failed(e) => col().center().min_h(240.0).child(empty(icons::ALERT, "Your accounts didn’t load", e).child(button("Try again", move || s.load_calendar()))),
             Way::NoAccount => col().center().min_h(240.0).child(empty(icons::large::PUBLISH, "No account to publish to", "Connect YouTube, TikTok or Instagram on the web, or reconnect an account there. Then come back.")
                 .child(row().gap(8.0).children([button("Check again", move || s.load_calendar()), button("Connect an account", move || s.web(ACCOUNTS)).icon(icons::EXTERNAL).primary()]))),
             Way::Ready => col().gap(20.0).children([
-                already(s, own.clone()),
+                already(s),
                 account_group(s, form, chosen, seen_by),
                 col().child_if(move || account.with(|a| a.is_some()), move || visibility(s, form, account, seen_by)).visible(move || account.with(|a| a.is_some())),
                 form.fields(s, &plans, Some(source.clone()), provider),
@@ -719,9 +735,10 @@ pub fn compose(s: Store, project: String, clip: Clip) {
     });
 }
 /// Nobody wants to post the same thing twice.
-fn already(s: Store, clip: String) -> El {
-    let words = memo(move || s.publishing.posts.with(|a| {
-        let mut these: Vec<String> = a.iter().filter(|p| p.clip_id.as_ref() == Some(&clip) && !matches!(p.status.as_str(), "failed" | "cancelled")).map(|p| {
+fn already(s: Store) -> El {
+    let unknown = memo(move || matches!(s.publishing.clip_checked.get(), Loaded::Failed(_)));
+    let words = memo(move || s.publishing.clip_posts.with(|a| {
+        let mut these: Vec<String> = a.iter().filter(|p| !matches!(p.status.as_str(), "failed" | "cancelled")).map(|p| {
             let at = when(p).filter(|_| !going_out(p)).map_or(String::new(), |(d, t)| format!(", {} {t}", near_date(d)));
             format!("{}: {}{at}", platform(&p.provider), status(p).to_lowercase())
         }).collect();
@@ -730,8 +747,11 @@ fn already(s: Store, clip: String) -> El {
     }));
     row().align(Align::Start).gap(10.0).pad(12.0, 10.0).radius(9.0).smooth(0.6).themed(|e, t| _ = e.bg(t.well)).children([
         icon(icons::INFO).size(18.0, 18.0).shrink(0.0).themed(|e, t| _ = e.color(t.ink)),
-        col().grow().w(0.0).gap(2.0).children([body("You already have posts of this clip"), note(words)]),
-    ]).visible(move || words.with(|w| !w.is_empty()))
+        col().grow().w(0.0).gap(2.0).children([
+            body(move || if unknown.get() { "Earlier posts of this clip couldn’t be checked" } else { "You already have posts of this clip" }.to_string()),
+            note(move || if unknown.get() { "Look at your calendar or your account first, so it isn’t posted twice.".into() } else { words.get() }),
+        ]),
+    ]).visible(move || unknown.get() || words.with(|w| !w.is_empty()))
 }
 fn account_group(s: Store, form: Form, chosen: Signal<String>, seen_by: Signal<String>) -> El {
     let rows = col().gap(8.0).role(Role::RadioGroup).label("Account").disabled(move || form.sending(s)).dynamic(move || s.publishing.accounts.get().iter().map(|a| account_line(a, chosen, seen_by)).collect());
