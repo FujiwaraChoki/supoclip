@@ -8,6 +8,7 @@ together, and the patch becomes the soft box it used to be. Words on a plate of 
 from __future__ import annotations
 
 import subprocess
+from functools import cache
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -30,6 +31,21 @@ PLATE_LEVEL = 14.0              # between the letters of a plate all is one colo
 PLATE_OTHER = 26.0              # ... and around it is another
 REACH = 2.5                     # line heights of picture around the boxes that the fill may come from
 TIMEOUT = 600
+_DILATE_3X3 = np.ones((3, 3), np.uint8)
+# One thread each for the crop/overlay decoders and filtergraphs avoids spawning a team per side
+# while libx264 keeps its configured worker pool from build_intermediate_video_encode_args.
+_DECODE_THREADS = "1"
+_FILTER_THREADS = "1"
+
+
+@cache
+def _ellipse(size: int) -> np.ndarray:
+    return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
+
+
+def _gaussian_pad(sigma: float) -> int:
+    """Half-width (plus margin) of OpenCV's default float32 Gaussian kernel for ``sigma``."""
+    return (int(round(sigma * 8.0 + 1.0)) | 1) // 2 + 2
 
 
 def letters(part: np.ndarray, line: float) -> np.ndarray:
@@ -40,19 +56,20 @@ def letters(part: np.ndarray, line: float) -> np.ndarray:
         edge |= cv2.magnitude(cv2.Sobel(soft[..., channel], cv2.CV_32F, 1, 0), cv2.Sobel(soft[..., channel], cv2.CV_32F, 0, 1)) > least
 
     def round_(share: float) -> np.ndarray:
-        size = max(3, int(share * line)) | 1
-        return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
+        return _ellipse(max(3, int(share * line)) | 1)
 
     found = cv2.morphologyEx(edge.astype(np.uint8), cv2.MORPH_CLOSE, round_(STROKE))
     found = cv2.dilate(cv2.morphologyEx(found, cv2.MORPH_OPEN, round_(SPECK)), round_(AROUND))
     # The box has room around the line. A lock of hair that hangs into that is no letter.
     left, above = int((PAD_X - ROOM) * line), int((PAD_Y - ROOM) * line)
-    inside = found[max(0, above):max(1, len(found) - above), max(0, left):max(1, found.shape[1] - left)]
-    if inside.mean() > BUSY:
+    inner = (slice(max(0, above), max(1, len(found) - above)), slice(max(0, left), max(1, found.shape[1] - left)))
+    if found[inner].mean() > BUSY:
         return np.ones_like(found)
-    _, pieces = cv2.connectedComponents(found)
-    kept = np.unique(pieces[max(0, above):max(1, len(found) - above), max(0, left):max(1, found.shape[1] - left)])
-    return np.isin(pieces, kept[kept > 0]).astype(np.uint8)
+    count, pieces = cv2.connectedComponents(found)
+    keep = np.zeros(count, np.uint8)
+    keep[pieces[inner]] = 1
+    keep[0] = 0
+    return keep[pieces]
 
 
 def on_a_plate(area: np.ndarray, box: Tuple[int, int, int, int], mask: np.ndarray, line: float) -> bool:
@@ -69,27 +86,132 @@ def on_a_plate(area: np.ndarray, box: Tuple[int, int, int, int], mask: np.ndarra
     return bool(np.percentile(np.abs(between - colour).max(axis=1), 75) <= PLATE_LEVEL and np.abs(np.median(ring.astype(np.float32), axis=0) - colour).max() >= PLATE_OTHER)
 
 
-def filled(area: np.ndarray, mask: np.ndarray, line: float) -> Tuple[np.ndarray, np.ndarray]:
-    """``area`` with the picture beside it where ``mask`` is, and how much of that is laid over the original, 0 to 255."""
+class _FillScratch:
+    """Reusable flat float32 buffers so per-frame blur/resize calls avoid large mmap page faults."""
+
+    def __init__(self, max_pixels: int = 0) -> None:
+        self._cap = 0
+        self._f1 = (np.empty(0, np.float32), np.empty(0, np.float32), np.empty(0, np.float32))
+        self._f3 = (np.empty(0, np.float32), np.empty(0, np.float32), np.empty(0, np.float32), np.empty(0, np.float32))
+        if max_pixels > 0:
+            self._ensure(max_pixels)
+
+    def _ensure(self, pixels: int) -> None:
+        if pixels > self._cap:
+            self._cap = pixels
+            self._f1 = tuple(np.empty(pixels, np.float32) for _ in range(3))
+            self._f3 = tuple(np.empty(pixels * 3, np.float32) for _ in range(4))
+
+    def f1(self, slot: int, height: int, width: int) -> np.ndarray:
+        self._ensure(height * width)
+        return self._f1[slot][: height * width].reshape(height, width)
+
+    def f3(self, slot: int, height: int, width: int) -> np.ndarray:
+        self._ensure(height * width)
+        return self._f3[slot][: height * width * 3].reshape(height, width, 3)
+
+    def clear(self) -> None:
+        self._cap = 0
+        self._f1 = ()
+        self._f3 = ()
+
+
+def _filled_roi(
+    area: np.ndarray, mask: np.ndarray, line: float, scratch: _FillScratch
+) -> Tuple[Tuple[int, int, int, int], np.ndarray, np.ndarray]:
+    """Filled patch and alpha strictly on the active (``laid > 0``) bounding box, matching the full-area fill within 1/255 on all laid pixels."""
     height, width = mask.shape
-    out: Optional[np.ndarray] = None
+    m_rows, m_cols = np.nonzero(mask.any(axis=1))[0], np.nonzero(mask.any(axis=0))[0]
+    if m_rows.size == 0 or m_cols.size == 0:
+        return (0, 0, 0, 0), np.empty((0, 0, 3), np.uint8), np.empty((0, 0), np.uint8)
+
+    sigma_over = max(0.8, SOFT * line)
+    p_over = _gaussian_pad(sigma_over)
+    oy0, oy1 = max(0, int(m_rows[0]) - p_over), min(height, int(m_rows[-1]) + 1 + p_over)
+    ox0, ox1 = max(0, int(m_cols[0]) - p_over), min(width, int(m_cols[-1]) + 1 + p_over)
+    over_sub = cv2.GaussianBlur(
+        cv2.dilate(mask[oy0:oy1, ox0:ox1], _DILATE_3X3).astype(np.float32),
+        (0, 0),
+        sigma_over,
+    )
+    np.clip(over_sub, 0.0, 1.0, out=over_sub)
+    over_sub *= 255.0
+    laid_sub = over_sub.astype(np.uint8)
+
+    nz_y, nz_x = np.nonzero(laid_sub.any(axis=1))[0], np.nonzero(laid_sub.any(axis=0))[0]
+    if nz_y.size == 0 or nz_x.size == 0:
+        return (0, 0, 0, 0), np.empty((0, 0, 3), np.uint8), np.empty((0, 0), np.uint8)
+    ly0, ly1 = int(nz_y[0]), int(nz_y[-1]) + 1
+    lx0, lx1 = int(nz_x[0]), int(nz_x[-1]) + 1
+    my0, my1 = oy0 + ly0, oy0 + ly1
+    mx0, mx1 = ox0 + lx0, ox0 + lx1
+    ah, aw = my1 - my0, mx1 - mx0
+
+    keep_src = scratch.f1(0, height, width)
+    np.subtract(1.0, mask, out=keep_src, dtype=np.float32)
+    pic_src = scratch.f3(0, height, width)
+    np.copyto(pic_src, area)
+    pic_src *= keep_src[..., None]
+
+    up_pic = scratch.f3(1, height, width)
+    up_w = scratch.f1(1, height, width)
+    out = scratch.f3(2, ah, aw)
+    tmp = scratch.f3(3, ah, aw)
+    sure = scratch.f1(2, ah, aw)
+    first = True
+
     for share in FILLS:
         # A wide blur of a small copy is the same blur.
         small = max(1, int(share * line / 3))
         size = (max(2, width // small), max(2, height // small))
-        keep = cv2.resize(1.0 - mask.astype(np.float32), size, interpolation=cv2.INTER_AREA)
-        picture = cv2.resize(area.astype(np.float32) * (1.0 - mask[..., None].astype(np.float32)), size, interpolation=cv2.INTER_AREA)
         sigma = share * line / small
-        weight = cv2.GaussianBlur(keep, (0, 0), sigma)
-        near = cv2.GaussianBlur(picture, (0, 0), sigma) / np.maximum(weight, 1e-4)[..., None]
-        near, weight = (cv2.resize(x, (width, height), interpolation=cv2.INTER_LINEAR) for x in (near, weight))
-        if out is None:
-            out = near
+        if size == (width, height):
+            pad = _gaussian_pad(sigma)
+            py0, py1 = max(0, my0 - pad), min(height, my1 + pad)
+            px0, px1 = max(0, mx0 - pad), min(width, mx1 + pad)
+            ph, pw = py1 - py0, px1 - px0
+            weight_p = scratch.f1(1, ph, pw)
+            pic_p = scratch.f3(1, ph, pw)
+            cv2.GaussianBlur(keep_src[py0:py1, px0:px1], (0, 0), sigma, dst=weight_p)
+            cv2.GaussianBlur(pic_src[py0:py1, px0:px1], (0, 0), sigma, dst=pic_p)
+            sy0, sy1, sx0, sx1 = my0 - py0, my1 - py0, mx0 - px0, mx1 - px0
+            weight = weight_p[sy0:sy1, sx0:sx1]
+            near = pic_p[sy0:sy1, sx0:sx1] / np.maximum(weight, 1e-4)[..., None]
         else:
-            sure = np.clip(weight * ENOUGH, 0, 1)[..., None]
-            out = out * (1 - sure) + near * sure
-    over = cv2.GaussianBlur(cv2.dilate(mask, np.ones((3, 3), np.uint8)).astype(np.float32), (0, 0), max(0.8, SOFT * line))
-    return np.clip(out, 0, 255).astype(np.uint8), (np.clip(over, 0, 1) * 255).astype(np.uint8)
+            keep = cv2.resize(keep_src, size, interpolation=cv2.INTER_AREA)
+            picture = cv2.resize(pic_src, size, interpolation=cv2.INTER_AREA)
+            weight_s = cv2.GaussianBlur(keep, (0, 0), sigma)
+            near_s = cv2.GaussianBlur(picture, (0, 0), sigma) / np.maximum(weight_s, 1e-4)[..., None]
+            cv2.resize(near_s, (width, height), dst=up_pic, interpolation=cv2.INTER_LINEAR)
+            cv2.resize(weight_s, (width, height), dst=up_w, interpolation=cv2.INTER_LINEAR)
+            near = up_pic[my0:my1, mx0:mx1]
+            weight = up_w[my0:my1, mx0:mx1]
+        if first:
+            np.copyto(out, near)
+            first = False
+        else:
+            np.multiply(weight, ENOUGH, out=sure)
+            np.clip(sure, 0.0, 1.0, out=sure)
+            sure3 = sure[..., None]
+            np.multiply(near, sure3, out=tmp)
+            np.subtract(1.0, sure3, out=sure3)
+            out *= sure3
+            out += tmp
+
+    np.clip(out, 0.0, 255.0, out=out)
+    return (my0, my1, mx0, mx1), out.astype(np.uint8), laid_sub[ly0:ly1, lx0:lx1]
+
+
+def filled(area: np.ndarray, mask: np.ndarray, line: float) -> Tuple[np.ndarray, np.ndarray]:
+    """``area`` with the picture beside it where ``mask`` is, and how much of that is laid over the original, 0 to 255."""
+    height, width = mask.shape
+    (my0, my1, mx0, mx1), pic_roi, laid_roi = _filled_roi(area, mask, line, _FillScratch(height * width))
+    picture = np.zeros((height, width, 3), np.uint8)
+    laid = np.zeros((height, width), np.uint8)
+    if my1 > my0 and mx1 > mx0:
+        picture[my0:my1, mx0:mx1] = pic_roi
+        laid[my0:my1, mx0:mx1] = laid_roi
+    return picture, laid
 
 
 def _steady(video_path: Path) -> Optional[str]:
@@ -128,19 +250,35 @@ def paint_letters(video_path: Path, boxes: Sequence[PaintBox], width: int, heigh
     over, _, under = rate.partition("/")
     fps = float(over) / float(under or 1)
     # Brightness and colours as they are in the file: no matrix, no range, nothing that could shift them.
-    reader = subprocess.Popen(["ffmpeg", "-v", "error", "-nostdin", "-i", str(video_path), "-map", "0:v:0", "-vf", f"crop={wide}:{tall}:{left}:{top}",
-                               "-pix_fmt", "yuv444p", "-fps_mode", "passthrough", "-f", "rawvideo", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    writer = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-nostdin", "-i", str(video_path), "-f", "rawvideo", "-pix_fmt", "yuva444p", "-s", f"{wide}x{tall}",
-                               "-r", rate, "-i", "-", "-filter_complex", f"[0:v][1:v]overlay={left}:{top}:eof_action=pass:format=auto,format=yuv420p[painted]",
-                               "-map", "[painted]", "-map", "0:a?", *build_intermediate_video_encode_args(), "-c:a", "copy", str(target)],
-                              stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    reader = subprocess.Popen([
+        "ffmpeg", "-v", "error", "-nostdin", "-threads", _DECODE_THREADS, "-i", str(video_path),
+        "-map", "0:v:0", "-filter_threads", _FILTER_THREADS,
+        "-vf", f"crop={wide}:{tall}:{left}:{top}",
+        "-pix_fmt", "yuv444p", "-fps_mode", "passthrough", "-f", "rawvideo", "-",
+    ], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    writer = subprocess.Popen([
+        "ffmpeg", "-v", "error", "-y", "-nostdin", "-threads", _DECODE_THREADS, "-i", str(video_path),
+        "-threads", _DECODE_THREADS, "-f", "rawvideo", "-pix_fmt", "yuva444p", "-s", f"{wide}x{tall}",
+        "-r", rate, "-i", "-", "-filter_threads", _FILTER_THREADS, "-filter_complex_threads", _FILTER_THREADS,
+        "-filter_complex", f"[0:v][1:v]overlay={left}:{top}:eof_action=pass:format=auto,format=yuv420p[painted]",
+        "-map", "[painted]", "-map", "0:a?", *build_intermediate_video_encode_args(), "-c:a", "copy", str(target),
+    ], stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
     size = wide * tall * 3
     plates: Dict[PaintBox, bool] = {}
     nothing = np.zeros((4, tall, wide), np.uint8)
+    nothing_view = memoryview(nothing)
+    patch = np.zeros((4, tall, wide), np.uint8)
+    patch_view = memoryview(patch)
+    dirty: Optional[Tuple[int, int, int, int]] = None
+    scratch = _FillScratch(wide * tall)
+    last_box_end = max(b.end for b in boxes)
 
     def read() -> Optional[np.ndarray]:
         raw = reader.stdout.read(size)
-        return np.frombuffer(raw, np.uint8).reshape(3, tall, wide).transpose(1, 2, 0) if len(raw) == size else None
+        if len(raw) != size:
+            return None
+        planes = np.frombuffer(raw, np.uint8).reshape(3, tall, wide)
+        return cv2.merge((planes[0], planes[1], planes[2]))
 
     def mask_of(frame: np.ndarray, number: int) -> Optional[np.ndarray]:
         found = None
@@ -160,30 +298,46 @@ def paint_letters(video_path: Path, boxes: Sequence[PaintBox], width: int, heigh
             found[y0:y1, x0:x1] |= np.ones_like(part) if plates.get(box) else part
         return found
 
+    stopped_early = False
     try:
         waiting: List[Tuple[np.ndarray, Optional[np.ndarray]]] = []
         before: Optional[np.ndarray] = None
         number = 0
 
         def write(frame: np.ndarray, masks: Sequence[Optional[np.ndarray]]) -> None:
+            nonlocal dirty
             there = [mask for mask in masks if mask is not None]
             if not there or masks[1] is None:
-                writer.stdin.write(nothing.tobytes())
+                writer.stdin.write(nothing_view)
                 return
             # A letter that flies in or fades is found in one frame and missed in the next.
             mask = np.maximum.reduce(there)
             if not mask.any():
-                writer.stdin.write(nothing.tobytes())
+                writer.stdin.write(nothing_view)
                 return
             rows, columns = np.nonzero(mask.any(axis=1))[0], np.nonzero(mask.any(axis=0))[0]
             y0, y1, x0, x1 = max(0, rows[0] - int(reach)), rows[-1] + int(reach), max(0, columns[0] - int(reach)), columns[-1] + int(reach)
-            picture, laid = filled(frame[y0:y1, x0:x1], mask[y0:y1, x0:x1], line)
-            patch = nothing.copy()
-            patch[:3, y0:y1, x0:x1], patch[3, y0:y1, x0:x1] = picture.transpose(2, 0, 1), laid
-            writer.stdin.write(patch.tobytes())
+            (my0, my1, mx0, mx1), pic_roi, laid_roi = _filled_roi(frame[y0:y1, x0:x1], mask[y0:y1, x0:x1], line, scratch)
+            if dirty is not None:
+                dy0, dy1, dx0, dx1 = dirty
+                patch[:, dy0:dy1, dx0:dx1] = 0
+            if my1 > my0 and mx1 > mx0:
+                py0, py1, px0, px1 = y0 + my0, y0 + my1, x0 + mx0, x0 + mx1
+                patch[0, py0:py1, px0:px1], patch[1, py0:py1, px0:px1], patch[2, py0:py1, px0:px1] = cv2.split(pic_roi)
+                patch[3, py0:py1, px0:px1] = laid_roi
+                dirty = (py0, py1, px0, px1)
+                writer.stdin.write(patch_view)
+            else:
+                dirty = None
+                writer.stdin.write(nothing_view)
 
         while True:
-            frame = read()
+            if number > 0 and number / fps > last_box_end + 0.5 / fps:
+                # Past the final box no more overlay pixels can be non-zero; overlay's eof_action=pass handles the tail.
+                frame = None
+                stopped_early = True
+            else:
+                frame = read()
             if frame is not None:
                 waiting.append((frame, mask_of(frame, number)))
                 number += 1
@@ -193,8 +347,24 @@ def paint_letters(video_path: Path, boxes: Sequence[PaintBox], width: int, heigh
                 before = mask
             if frame is None and not waiting:
                 break
+        if stopped_early:
+            # One trailing blank frame keeps the last painted patch active when video PTS lands slightly past the nominal frame grid.
+            writer.stdin.write(nothing_view)
         writer.stdin.close()
-        good = writer.wait(timeout=TIMEOUT) == 0 and reader.wait(timeout=30) == 0 and number > 0 and target.exists()
+        # Release per-frame buffers before waiting on the tail encode so concurrent jobs do not hold them.
+        scratch.clear()
+        nothing_view.release()
+        patch_view.release()
+        del write, patch, nothing, before, waiting
+        if stopped_early and reader.poll() is None:
+            reader.stdout.close()
+            reader.terminate()
+            try:
+                reader.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                reader.kill()
+                reader.wait()
+        good = writer.wait(timeout=TIMEOUT) == 0 and (stopped_early or reader.wait(timeout=30) == 0) and number > 0 and target.exists()
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         logger.warning("letter_paint_failed error=%s", type(exc).__name__)
         good = False
@@ -203,7 +373,8 @@ def paint_letters(video_path: Path, boxes: Sequence[PaintBox], width: int, heigh
             if process.poll() is None:
                 process.kill()
                 process.wait()
-        reader.stdout.close()
+        if not reader.stdout.closed:
+            reader.stdout.close()
     if not good:
         target.unlink(missing_ok=True)
         return False

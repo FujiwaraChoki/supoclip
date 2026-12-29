@@ -24,10 +24,11 @@ export async function contactSheet(frames: { path: string; label: string }[], ou
     const layout = frames.map((_, i) => `${(i % columns) * (w + gap)}_${Math.floor(i / columns) * (h + label)}`).join("|");
     const stack = frames.length > 1 ? `${frames.map((_, i) => `[f${i}]`).join("")}xstack=inputs=${frames.length}:layout=${layout}:fill=0x101014[sheet]` : "[f0]null[sheet]";
     await mkdir(dirname(resolve(out)), { recursive: true });
+    // Each input is a single still. Setting up a pool of threads per picture costs more than the resize.
     await runFfmpeg([
-      ...frames.flatMap((f) => ["-i", fileUrl(resolve(f.path))]),
-      "-filter_complex", [...cells, stack].join(";"),
-      "-map", "[sheet]", "-frames:v", "1", "-q:v", "3", "-f", "image2", "-update", "1", fileUrl(resolve(out)),
+      ...frames.flatMap((f) => ["-threads", "1", "-i", fileUrl(resolve(f.path))]),
+      "-filter_complex_threads", "1", "-filter_complex", [...cells, stack].join(";"),
+      "-map", "[sheet]", "-frames:v", "1", "-threads", "1", "-q:v", "3", "-f", "image2", "-update", "1", fileUrl(resolve(out)),
     ], { cwd: scratch, timeoutMs: 60_000 });
   });
 }

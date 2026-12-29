@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Callable, Optional, Sequence
 
 from ..context_pool import ContextPool
+from . import keyframes
 from .capture import key_picture
 
 logger = logging.getLogger(__name__)
@@ -28,10 +29,10 @@ MOST = 40                # moments offered: two sheets
 FEWEST = 5               # a camera that never moves has nothing to add
 APART_SECONDS = 4.0
 CLEAR_SECONDS = 3.0      # this close to the clip it is the clip
-CLOSE_LOOKS, CLOSE_APART = 140, 2.5     # when a clip needs many of them
+CLOSE_LOOKS, CLOSE_APART = keyframes.MAX_PICTURES, 2.5     # when a clip needs many of them
 SAME = 0.055             # mean difference of two small grey pictures that show the same thing
 SMALL_WIDTH = 480
-GRAB_SECONDS = 25.0
+GRAB_SECONDS = keyframes.GRAB_SECONDS
 REMEMBERED = 4           # recordings
 GRABBED_BYTES = 48 * 1024 * 1024        # single pictures kept, about 25 kB each
 
@@ -87,8 +88,17 @@ def _moment(path: Path, at: float, reach: float) -> Optional[Look]:
     if found is not None and len(found[1]) > 500:
         # Rounded down: a little earlier is still read as this picture, a little later may be the next one.
         return Look(math.floor(found[0] * 100) / 100, found[1])
+    return _at(path, at)
+
+
+def _at(path: Path, at: float) -> Optional[Look]:
     jpeg = _grab(path, at)
     return Look(round(at, 2), jpeg) if jpeg else None
+
+
+def _key_looks(path: Path, times: Sequence[float], reach: float, cancelled: Callable[[], bool]) -> dict[float, Optional[Look]]:
+    images = keyframes.read(path, times, reach, SMALL_WIDTH, cancelled=cancelled)
+    return {at: Look(*image) if image is not None else None for at, image in images.items()}
 
 
 def _different(looks: Sequence[Look]) -> list[Look]:
@@ -129,8 +139,18 @@ def looks(path: Path, cancelled: Callable[[], bool] = lambda: False, *, most: in
                 return _seen[key]
         count = min(most, int(duration / apart))
         times = [duration * (i + 0.5) / count for i in range(count)] if count >= FEWEST else []
+        reach = duration / count / 2 if times else 0.0
+        keys = _key_looks(path, times, reach, cancelled)
+
+        def moment(at: float) -> Optional[Look]:
+            if cancelled():
+                return None
+            if at not in keys:
+                return _moment(path, at, reach)
+            return keys[at] or _at(path, at)
+
         with ContextPool(max_workers=3, thread_name_prefix="recording") as pool:
-            grabbed = list(pool.map(lambda at: None if cancelled() else _moment(path, at, duration / count / 2), times))
+            grabbed = list(pool.map(moment, times))
         if cancelled():
             return []
         found = _different([look for look in grabbed if look])

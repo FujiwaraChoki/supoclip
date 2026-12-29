@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { mixSoundtrack, soundFile } from "../../src/audio/index.ts";
+import { LOUDNESS_METER, METER } from "../../src/audio/mix.ts";
+import { fileUrl, runFfmpeg } from "../../src/media/ffmpeg.ts";
 import { renderVideo } from "../../src/media/index.ts";
+import { probeDetails } from "../../src/media/probe.ts";
 import type { ResolvedVideo, SoundCue } from "../../src/types.ts";
 import { ffmpeg, ffprobe, makeClip, makeVideo, scratchDir } from "./media-helpers.ts";
 
@@ -164,4 +168,33 @@ test("every built-in sound, a sound file and music in one mix, then in the finis
 test("sound files are playable 48 kHz stereo", async () => {
   const [s] = ffprobe(await soundFile("ding", at("sounds")), "stream=sample_rate,channels").streams;
   assert.deepEqual([s.sample_rate, s.channels], ["48000", 2]);
+});
+
+test("ducking resampled and looped music is repeatable with and without pre-probed details", async () => {
+  const details = { [at("speech.mkv")]: await probeDetails(at("speech.mkv")), [at("music.wav")]: await probeDetails(at("music.wav")) };
+  for (const [seconds, fadeOut] of [[3, 0], [5, 0.5]] as const) {
+    // The music is a four-second 44.1 kHz file. Both cases end partway through a 1024-sample block.
+    const video = makeVideo([makeClip(at("speech.mkv"), 0, seconds, 0)], audio({ music: bed({ fadeIn: 0.2, fadeOut }) }));
+    const plain = await mixSoundtrack(video, at("plain.wav"), { cacheDir: at("sounds") });
+    const reused = await mixSoundtrack(video, at("reused.wav"), { cacheDir: at("sounds"), details });
+    assert.deepEqual(reused, plain);
+    assert.ok(readFileSync(at("reused.wav")).equals(readFileSync(at("plain.wav"))));
+    assert.equal(read(at("reused.wav")).length, seconds * RATE);
+    // The voice or silence padding can hide a truncated music track in a duration check.
+    if (!fadeOut) {
+      const tone = read(at("reused.wav"), "bandpass=f=3100:w=100,bandpass=f=3100:w=100");
+      assert.ok(rms(tone, 2.85, 2.98) > -50, "music reaches the final pause");
+    }
+  }
+});
+
+test("loudness-only stem meter matches full peak meter integrated loudness on stereo audio", async () => {
+  ffmpeg("-f", "lavfi", "-i", "aevalsrc='0.25*sin(2*PI*220*t)+0.15*sin(2*PI*660*t)|0.2*sin(2*PI*330*t)+0.1*sin(2*PI*880*t)':s=48000:d=3", "-c:a", "pcm_f32le", at("stereo.wav"));
+  const integrated = async (filter: string) => {
+    const { stderr } = await runFfmpeg(["-i", fileUrl(at("stereo.wav")), "-map", "0:a:0", "-af", filter, "-f", "null", "-"], { loglevel: "info" });
+    return /^.*lavfi\.r128\.I=(\S+)/s.exec(stderr)?.[1];
+  };
+  const [withPeak, withoutPeak] = [await integrated(METER), await integrated(LOUDNESS_METER)];
+  assert.ok(withPeak !== undefined && Number.isFinite(Number(withPeak)));
+  assert.equal(withoutPeak, withPeak);
 });

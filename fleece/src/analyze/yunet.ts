@@ -10,22 +10,30 @@ const MAX_OVERLAP = 0.3;
 /** Every grid cell of every stride proposes one box around itself. Returns pixels of the model's square input. */
 export function decodeFaces(outputs: Outputs, side: number, minScore: number): Face[] {
   const faces: Face[] = [];
+  // Slightly below minScore^2 so IEEE 754 rounding never rejects a cell whose exact sqrt meets minScore.
+  const minProd = minScore > 0 ? minScore * minScore * (1 - 1e-12) : 0;
   for (const stride of STRIDES) {
     const cls = outputs[`cls_${stride}`], obj = outputs[`obj_${stride}`], box = outputs[`bbox_${stride}`];
     if (!cls || !obj || !box) throw new Error(`YuNet output for stride ${stride} is missing`);
     const columns = side / stride;
-    for (let i = 0; i < cls.length; i++) {
-      const score = Math.sqrt(unit(cls[i]) * unit(obj[i]));
+    const len = cls.length;
+    for (let i = 0; i < len; i++) {
+      const c = cls[i] ?? 0;
+      if (minScore > 0 && !(c >= minProd)) continue;
+      const o = obj[i] ?? 0;
+      if (minScore > 0 && !(o >= minProd)) continue;
+      const prod = (c > 1 ? 1 : c < 0 ? 0 : c) * (o > 1 ? 1 : o < 0 ? 0 : o);
+      if (minScore > 0 && prod < minProd) continue;
+      const score = Math.sqrt(prod);
       if (score < minScore) continue;
-      const [dx = 0, dy = 0, lw = 0, lh = 0] = box.subarray(i * 4, i * 4 + 4);
+      const b = i * 4;
+      const dx = box[b] ?? 0, dy = box[b + 1] ?? 0, lw = box[b + 2] ?? 0, lh = box[b + 3] ?? 0;
       const w = Math.exp(lw) * stride, h = Math.exp(lh) * stride;
       faces.push({ x: ((i % columns) + dx) * stride - w / 2, y: (Math.floor(i / columns) + dy) * stride - h / 2, w, h, score });
     }
   }
-  return keepBest(faces);
+  return faces.length <= 1 ? faces : keepBest(faces);
 }
-
-const unit = (n = 0) => Math.min(1, Math.max(0, n));
 
 /** Many cells find the same face; keep the most certain one. */
 function keepBest(faces: Face[]): Face[] {

@@ -65,6 +65,10 @@ const runtime = String.raw`(() => {
         for (const a of [...layer.animations, ...css]) { if (a.playState !== "paused") a.pause(); a.currentTime = now - layer.start; }
       }
     },
+    step(seconds) {
+      this.seek(seconds);
+      return [1, Math.round(seconds * 1e6) / 1e3];
+    },
     inspect(seconds) {
       return [{ code: "seen", severity: "warning", layer: layers.find((l) => seconds * 1000 >= l.start && seconds * 1000 < l.end)?.box.dataset.id ?? "", message: "at " + seconds, fix: "none" }];
     },

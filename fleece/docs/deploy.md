@@ -90,7 +90,29 @@ try {
 
 ## Memory and threads
 
-28 seconds of 1080 x 1920 at 30 fps with a caption all the time and one scene, in a container with 4 processors on a machine with 32 threads. `threads` counts for each stage of FFmpeg.
+The default `threads` budget is four or the number of processors Node sees, whichever is smaller. Up to 1080p, decoding gets half, filtering and encoding get a quarter each, rounded up. Explicit presets and larger frames keep the per-stage cap. The `concurrency` setting limits Chrome processes across all jobs of one engine. Each engine has its own limit.
+
+In the Python worker, `FLEECE_MAX_RENDERS` limits concurrent clips in **one process** from analysis of the finished base (faces, subjects and text) through the final render, including retries. Other clips can still be cutting, reframing, reading source captions and planning.
+
+**Set a memory limit on the container.** Each process shares a 256 MiB frame cache among clips and can retain another 512 MiB of large frame packs during analysis. Those limits cover only retained frames. Allow for other frames in use, active decoders, model memory, Chrome and the file cache.
+
+In [one benchmark](https://github.com/FujiwaraChoki/supoclip/pull/792), four 1080 × 1920, 30 fps demo clips totalling 135 seconds took 98 CPU seconds for the Fleece layer on 32 logical CPUs. That figure sums the medians of four runs at CRF 21. Including the cut and base render brought the total to 204 CPU seconds.
+
+Peak container memory varied with the input and the number of clips in progress. These measurements include the file cache.
+
+| Work in one worker process | Logical CPUs | Peak |
+| --- | ---: | ---: |
+| One clip, Fleece layer only | 32 | 1.64 GiB |
+| One clip, including the cut and base render | 32 | 2.32 GiB |
+| Two renders alongside three clips in source analysis | 16 | 4.29 GiB |
+| Two renders alongside six clips in source analysis | 32 | 5.78 GiB |
+| Five clips from the same recording, up to two renders at once | 32 | 7.02 GiB |
+
+The five-clip peak came from a landscape screen recording. Test your own inputs with room for larger sources before raising concurrency.
+
+### Earlier per-stage settings
+
+These figures used the previous per-stage defaults on a 28-second test pattern at 1080 × 1920 and 30 fps with captions throughout and one scene. The container had four processors on a machine with 32 threads.
 
 | Footage | `concurrency` | `threads` | CPU | Time | Most memory |
 |---|---|---|---|---|---|
@@ -102,10 +124,43 @@ try {
 | 4K | 2 | 4 | 66 s | 19 s | 1.1 GB |
 | 4K | 2 | FFmpeg's choice | 76 s | 22 s | 1.9 GB |
 
-- **`threads`** is 4 unless set, or as many processors as Node sees when those are fewer. The rows without it show what FFmpeg does when it may choose: it counts the processors of the machine and not those the container may use, which was slower and took twice the memory.
-- **Set a memory limit on the container.** Fleece limits what a project may bring, but footage goes through FFmpeg's decoders, and a limit is what stops the one file nobody thought of.
-- Plan 1.5 GB and 4 processors per render, with `concurrency: 2, threads: 4`. The footage was a test pattern, so real footage will differ; measure before raising the number of renders per machine.
-- `concurrency` is the number of Chrome processes over all jobs of one engine. Separate processes do not know of each other.
+When FFmpeg chose its own thread count, it saw all 32 processors. These runs were slower and used more memory.
+
+### Comparing CPU use
+
+Run `node scripts/bench-cpu.ts cut.mp4 base.mp4 short 14` alone in a fresh Linux container with a private cgroup v2. The test image in `tests/Dockerfile.test` includes the script. Mount the same two demo files for each build. Choose `short`, `clean`, `pop` or `type` for the captions. The last argument is the length of both inputs in whole seconds. Try 14, 30 and 60 seconds.
+
+- Encode the planning cut in the source dimensions and frame rate with `-c:v libx264 -preset ultrafast -crf 16 -g 30 -pix_fmt yuv420p`. Keyframe spacing determines how much work an individual seek does. Include both 30 and 60 fps and try a 4K source.
+- Supply its reframed 1080 × 1920, 30 fps base with sound, encoded with `-c:v libx264 -preset ultrafast -crf 12 -g 60 -pix_fmt yuv420p`.
+
+The script measures planning up to a local substitute for the model, shot and face detection on the base, and a render at CRF 21 with two Chrome processes and a thread budget of four. It counts CPU seconds for the entire container, including Chrome's children. It excludes making the inputs and the final verification pass. Use the same Chrome, FFmpeg, fonts and hardware for each build. Alternate builds and compare medians across several runs. Check the hashes of the contact sheets, analysis and timed audio and video packets before comparing costs.
+
+`peakMiB` measures the whole cgroup including the file cache. To check memory with simultaneous jobs, start both in one fresh container. Read the larger peak and ignore the individual CPU figures because the jobs share a counter.
+
+### Measuring the worker's Fleece layer
+
+Use `backend/scripts/fx/bench_fleece.py` to include the worker's planning, recording scan, audio processing, text detection and framing decisions too. Put the same two inputs as above and a longer demo recording in a `demo` directory. The cut should be the first part of the recording. Include at least five different views more than three seconds after the cut ends. Give the length of the cut in whole seconds from 14 to 120.
+
+Run from the repository root with a worker image built with `BACKEND_CPU_ONLY=true` and `FLEECE=on`. Replace `worker-image` with its tag. The example uses a 31-second clip on CPUs 0–7. Adjust the CPU set for your machine. Mount the same script in both images, alternate builds and compare medians over several runs.
+
+```sh
+docker run --rm --init --network none --cgroupns private --memory 5g --cpuset-cpus 0-7 \
+  -v "$PWD/backend/scripts/fx/bench_fleece.py:/app/bench.py:ro" \
+  -v "$PWD/demo:/demo:ro" worker-image \
+  .venv/bin/python bench.py /demo/cut.mp4 /demo/base.mp4 /demo/recording.mp4 31
+```
+
+The script times one `render_layer` call with a fresh recording cache, a fixed transcript and local model replies. It uses the short caption style, a headline, automatic camera moves, sound effects and CRF 21. Later clips from the same recording can share the scan and model loading, so measure a warm cache separately when estimating batch costs.
+
+The base callback copies the supplied file. Making the cut and base, sourcing extra pictures, model latency and output verification are excluded. No picture is inserted and the final frame needs no hold, so test picture colour checks and holds separately. A retry, media warning or missing recording pictures invalidates the run.
+
+Compare the `sheets`, `project` and `frames` fields before comparing CPU seconds. The project hash includes faces, shots, text positions and caption timing. The audio and video hashes include packet timing and the FFmpeg library version. Use `--output` with a new file on a writable mount to keep a clip for decoded comparisons. Check frame timing and audio sync and measure both encodes against the same lossless reference.
+
+Check loudness and true peak on the decoded export. AAC can raise short peaks above the headroom left by the mixer. Compare the integrated loudness and true peak in the final summary for each build.
+
+```sh
+ffmpeg -hide_banner -nostats -i export.mp4 -vn -af ebur128=peak=true:framelog=verbose -f null -
+```
 
 ## Chrome's sandbox
 

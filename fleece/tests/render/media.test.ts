@@ -5,6 +5,7 @@ import { PngMovie } from "../../src/capture/mov.ts";
 import { usedRows } from "../../src/capture/png.ts";
 import type { RenderOptions } from "../../src/media/index.ts";
 import { FleeceError } from "../../src/errors.ts";
+import { createFleece } from "../../src/engine/engine.ts";
 import { contactSheet, footageFrame, probe, renderVideo, runFfmpeg } from "../../src/media/index.ts";
 import { buildGraph } from "../../src/media/graph.ts";
 import { focusTrack, sample } from "../../src/media/motion.ts";
@@ -91,6 +92,31 @@ test("the file is what upload pages expect", async () => {
   assert.ok(head.indexOf("moov") < head.indexOf("mdat"), "faststart");
 });
 
+test("the default encoder keeps detail and frame timing across hard cuts at upload quality", async () => {
+  const src = at("detail.mp4");
+  ffmpeg("-f", "lavfi", "-i", "testsrc2=s=540x960:r=30:d=3,negate=enable='between(n,31,62)'",
+    ...encode, "-colorspace", "bt709", "-color_range", "tv", src);
+  const out = await render(makeVideo([makeClip(src, 0, 3, 0)], small), undefined, { crf: 21 });
+  const frames = ffprobe(out, "frame=media_type,key_frame,pict_type").frames
+    .filter((frame: { media_type: string }) => frame.media_type === "video");
+  assert.equal(frames.length, 90);
+  assert.ok(frames[0].key_frame && frames.slice(1, 61).some((frame: { key_frame: number }) => frame.key_frame));
+  assert.ok(frames.every((frame: { pict_type: string }) => ["I", "P"].includes(frame.pict_type)));
+  const stats = ffmpeg("-i", src, "-i", out, "-filter_complex", "[0:v][1:v]ssim=stats_file=-", "-an", "-f", "null", "-").toString();
+  const scores = Array.from(stats.matchAll(/All:([\d.]+)/g), (match) => Number(match[1]));
+  assert.equal(scores.length, frames.length);
+  assert.ok(Math.min(...scores) > 0.98, `lowest frame SSIM ${Math.min(...scores)}`);
+});
+
+test("an explicit preset and higher compression keep bidirectional prediction", async () => {
+  for (const options of [{ preset: "superfast" }, { crf: 28 }] as const) {
+    const out = await render(makeVideo([fit(at("counter.mp4"), 0, 1.5)], small), undefined, options);
+    const frames = ffprobe(out, "frame=pict_type").frames;
+    assert.ok(frames.some((frame: { pict_type: string }) => frame.pict_type === "B"));
+    assert.deepEqual(readCounter(out, FIT_CROP), range(0, 45));
+  }
+});
+
 test("rotated, anamorphic and odd-sized sources keep their shape", async () => {
   // A white square on black in each source must stay square.
   const square = (w: number, h: number, sar = 1) => `color=black:s=${w}x${h}:r=30:d=0.5,drawbox=x=${w / 2 - 60 / sar}:y=${h / 2 - 60}:w=${120 / sar}:h=120:t=fill:color=white,setsar=${sar}`;
@@ -137,6 +163,31 @@ test("moving crops are smooth to a small fraction of a pixel", async () => {
   }
 });
 
+test("zooming a native-size SDR frame keeps motion smooth and midtones steady", async () => {
+  const path = at("native.mp4");
+  const { width, height } = small;
+  ffmpeg("-f", "lavfi", "-i", `color=gray:s=${width}x${height}:r=30:d=2,geq=lum='110+100*exp(-((X-270)^2+(Y-480)^2)/360)':cb=128:cr=128`,
+    ...encode, "-colorspace", "bt709", "-color_range", "tv", path);
+  const keys: FocusKey[] = [{ t: 0, x: 0.5, y: 0.5 }, { t: 2, x: 0.54, y: 0.5, zoom: 1.16 }];
+  const out = await render(makeVideo([makeClip(path, 0, 2, 0, { focus: keys })], small), undefined, { ...quick, crf: 4 });
+  const raw = ffmpeg("-i", out, "-vf", "extractplanes=y", "-f", "rawvideo", "-");
+  const cx = focusTrack(keys, 0, 30, (k) => k.x);
+  const zoom = focusTrack(keys, 0, 30, (k) => k.zoom ?? 1);
+  assert.equal(raw.length, 60 * width * height);
+  for (let f = 0; f < 60; f++) {
+    const start = f * height * width;
+    assert.ok(Math.abs(raw[start + 100 * width + 100]! - 110) <= 1, `grey level on frame ${f}`);
+    let weight = 0, sx = 0;
+    for (let y = 400; y < 560; y++) for (let x = 160; x < 380; x++) {
+      const v = Math.max(0, raw[start + y * width + x]! - 116);
+      weight += v;
+      sx += v * (x + 0.5);
+    }
+    const expected = width / 2 + (270.5 - sample(cx, f) * width) * sample(zoom, f);
+    assert.ok(Math.abs(sx / weight - expected) < 0.1, `motion on frame ${f} off by ${sx / weight - expected} px`);
+  }
+});
+
 test("a crop at the very edge of the source never shows black", async () => {
   ffmpeg("-f", "lavfi", "-i", "color=0xD0D0D0:s=640x360:r=30:d=1", ...encode, at("grey.mp4"));
   const focus: FocusKey[] = [{ t: 0, x: 0, y: 0 }, { t: 0.5, x: 1, y: 1, zoom: 1.1, ease: "smooth" }];
@@ -144,6 +195,41 @@ test("a crop at the very edge of the source never shows black", async () => {
   for (const f of [0, 7, 14]) {
     const rgb = rgbFrame(out, f);
     assert.ok(rgb.every((v) => v > 200), `frame ${f}`);
+  }
+});
+
+test("single-resize and two-resize camera frames stay smooth and steady across zoom cuts", async () => {
+  const path = at("rhythm-dot.mp4");
+  const { width, height } = small;
+  ffmpeg("-f", "lavfi", "-i", `color=gray:s=${width}x${height}:r=30:d=2,geq=lum='110+100*exp(-((X-270)^2+(Y-480)^2)/360)':cb=128:cr=128`,
+    ...encode, "-colorspace", "bt709", "-color_range", "tv", path);
+  // First second crosses near-1:1 (two-resize) into smooth zoom; second jumps to 1.35x creep (single-resize).
+  const keys: FocusKey[] = [
+    { t: 0, x: 0.5, y: 0.5, zoom: 1, ease: "cut" },
+    { t: 0.967, x: 0.52, y: 0.49, zoom: 1.08, ease: "smooth" },
+    { t: 1, x: 0.48, y: 0.51, zoom: 1.35, ease: "cut" },
+    { t: 1.967, x: 0.51, y: 0.49, zoom: 1.42, ease: "smooth" },
+  ];
+  const out = await render(makeVideo([makeClip(path, 0, 2, 0, { focus: keys })], small), undefined, { ...quick, crf: 4 });
+  const raw = ffmpeg("-i", out, "-vf", "extractplanes=y", "-f", "rawvideo", "-");
+  const cx = focusTrack(keys, 0, 30, (k) => k.x);
+  const cy = focusTrack(keys, 0, 30, (k) => k.y);
+  const zoom = focusTrack(keys, 0, 30, (k) => k.zoom ?? 1);
+  const clamp = (c: number, half: number) => Math.min(Math.max(c, half), Math.max(half, 1 - half));
+  assert.equal(raw.length, 60 * width * height);
+  for (let f = 0; f < 60; f++) {
+    const start = f * height * width;
+    assert.ok(Math.abs(raw[start + 80 * width + 80]! - 110) <= 1, `grey level on frame ${f}`);
+    let weight = 0, sx = 0, sy = 0;
+    for (let y = 320; y < 640; y++) for (let x = 120; x < 420; x++) {
+      const v = Math.max(0, raw[start + y * width + x]! - 116);
+      weight += v; sx += v * (x + 0.5); sy += v * (y + 0.5);
+    }
+    const z = sample(zoom, f);
+    const expX = width / 2 + (270.5 - clamp(sample(cx, f), 0.5 / z) * width) * z;
+    const expY = height / 2 + (480.5 - clamp(sample(cy, f), 0.5 / z) * height) * z;
+    assert.ok(Math.abs(sx / weight - expX) < 0.1, `x motion on frame ${f} off by ${(sx / weight - expX).toFixed(4)} px`);
+    assert.ok(Math.abs(sy / weight - expY) < 0.1, `y motion on frame ${f} off by ${(sy / weight - expY).toFixed(4)} px`);
   }
 });
 
@@ -162,6 +248,154 @@ test("overlay colours come out exactly, over footage and only where the overlay 
   near(400, 100, [255, 255, 255]);
   near(270, 300, [0x97, 0xa7, 0xbf]);
   near(270, 700, [0x30, 0x50, 0x80]);
+});
+
+test("the export logo covers the graphics, cycles on the output clock and leaves the audio in place", async () => {
+  const path = at("logo.png");
+  ffmpeg("-f", "lavfi", "-i", "color=red@0.5:s=100x50,format=rgba", "-frames:v", "1", path);
+  const overlay = at("white.mov");
+  ffmpeg("-f", "lavfi", "-i", "color=white:s=540x960:r=30:d=2.2,format=rgba", "-c:v", "png", overlay);
+  const video = makeVideo([makeClip(at("counter.mp4"), 0, 2.2, 0)], small);
+  const logo = { path, x: 440, y: 50, cycle: { show: 1, hide: 1 } };
+  const out = await render(video, overlay, { ...quick, logo });
+  const { streams } = ffprobe(out, "stream=codec_type,nb_read_frames");
+  assert.deepEqual(streams.map((s: { codec_type: string }) => s.codec_type), ["video", "audio"]);
+  assert.equal(Number(streams[0].nb_read_frames), 66);
+  for (const f of [0, 29, 30, 59, 60, 65]) {
+    const rgb = rgbFrame(out, f);
+    const i = (75 * 540 + 490) * 3;
+    const visible = f < 30 || f >= 60;
+    assert.ok(rgb[i]! > 246 && Math.abs(rgb[i + 1]! - (visible ? 128 : 255)) < 8, `frame ${f}`);
+    assert.ok(rgb[i - 300 + 1]! > 246);
+  }
+  await assert.rejects(render(video, overlay, { ...quick, logo: { ...logo, x: 441 } }), /logo/i);
+  await assert.rejects(render(video, overlay, { ...quick, logo: { ...logo, cycle: { show: 0, hide: 1 } } }), /logo/i);
+});
+
+test("an export logo follows the same root and overwrite checks as source footage", async () => {
+  const other = scratchDir("other");
+  const engine = await createFleece({ mediaRoots: [at(".")] });
+  const project = { fleece: 1 as const, sources: { main: { path: at("counter.mp4") } }, clips: [{ from: 0, to: 1 }], captions: false as const };
+  try {
+    const logo = { path: other.path("outside.png"), x: 0, y: 0 };
+    writeFileSync(logo.path, "outside");
+    await assert.rejects(engine.render(project, at("final.mp4"), { logo }), /outside/i);
+    const path = at("untouched.png");
+    writeFileSync(path, "original");
+    await assert.rejects(engine.render(project, path, { logo: { ...logo, path } }), /replace/i);
+    assert.equal(readFileSync(path, "utf8"), "original");
+  } finally {
+    await engine.close();
+    other.remove();
+  }
+});
+
+test("thin coloured overlay edges keep full chroma saturation and untouched footage stays lossless", async () => {
+  // A 1px bright yellow line on pure transparent over blue: naive 4:2:0 subsampling dilutes its chroma toward neutral grey (U~118),
+  // whereas alpha-weighted 4:2:0 preserves the exact 50/50 blend (U~89). Also verify BT.709 limited-range white/black luma (235/16)
+  // and exact 2x2 box isolation between adjacent contrasting strokes (rows 300..301 green vs row 302 pink).
+  ffmpeg("-f", "lavfi", "-i",
+    "color=black@0:s=540x960:r=30:d=0.2,format=rgba,"
+    + "drawbox=20:160:200:40:color=white@1.0:t=fill:replace=1,"
+    + "drawbox=260:160:200:40:color=black@1.0:t=fill:replace=1,"
+    + "drawbox=20:271:500:1:color=0xFFE600@1.0:t=fill:replace=1,"
+    + "drawbox=20:300:500:2:color=0x00FF80@0.3:t=fill:replace=1,"
+    + "drawbox=20:302:500:1:color=0xFF00AA@0.7:t=fill:replace=1",
+    "-c:v", "png", "-pix_fmt", "rgba", at("thin.mov"));
+  ffmpeg("-f", "lavfi", "-i", "color=0x305080:s=540x960:r=30:d=0.2,scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd,format=yuv420p,setparams=colorspace=bt709:range=tv", ...encode, at("solid-blue.mp4"));
+  const video = makeVideo([makeClip(at("solid-blue.mp4"), 0, 0.2, 0)], small);
+  const graph = await buildGraph(video, at("thin.mov"), { first: 0, frames: 2 }, 2);
+  const raw = ffmpeg("-filter_complex_threads", "2", ...graph.inputs, "-filter_complex", graph.chains.join(";"), "-map", "[picture]", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-");
+  const w = 540, h = 960;
+  const yAt = (x: number, y: number) => raw[y * w + x]!;
+  const uAt = (cx: number, cy: number) => raw[w * h + cy * (w / 2) + cx]!;
+  const vAt = (cx: number, cy: number) => raw[w * h + (w * h) / 4 + cy * (w / 2) + cx]!;
+  // Pure white and black stay in BT.709 limited range (235 and 16, not full-range 255/0).
+  assert.equal(yAt(100, 180), 235, `white Y=${yAt(100, 180)}, expected 235`);
+  assert.equal(yAt(360, 180), 16, `black Y=${yAt(360, 180)}, expected 16`);
+  // Row 271 (cy = 135) is 50% yellow (U~25, V~148) + 50% blue (U~153, V~113) -> U~89, V~130 (naive 4:2:0 gives U~118).
+  assert.ok(Math.abs(uAt(100, 135) - 89) <= 2, `1px yellow line U=${uAt(100, 135)}, expected ~89`);
+  assert.ok(Math.abs(vAt(100, 135) - 130) <= 2, `1px yellow line V=${vAt(100, 135)}, expected ~130`);
+  // Row 302 (cy = 151) is 1px pink@0.7 adjacent to green@0.3 on rows 300..301: 2x2 box keeps pink chroma isolated (U~161, V~155; 4-tap bilinear bleeds to V~145).
+  assert.ok(Math.abs(uAt(100, 151) - 161) <= 2, `adjacent 1px pink U=${uAt(100, 151)}, expected ~161`);
+  assert.ok(Math.abs(vAt(100, 151) - 155) <= 2, `adjacent 1px pink V=${vAt(100, 151)}, expected ~155`);
+  // Adjacent untouched row (cy = 134) keeps the exact source chroma with no ringing or shift.
+  assert.equal(uAt(100, 134), uAt(100, 50));
+  assert.equal(vAt(100, 134), vAt(100, 50));
+});
+
+test("a one-frame overlay appears exactly once even at the end of a hold", async () => {
+  const video = makeVideo([fit(at("counter.mp4"), 0, 1)], small);
+  const path = at("one-frame.mov");
+  ffmpeg("-f", "lavfi", "-i", "color=white:s=540x960:r=30,format=rgba", "-frames:v", "1", "-c:v", "png", path);
+  const first = await render(video, path);
+  // White lights up all ten bits of the counter.
+  assert.deepEqual(readCounter(first, FIT_CROP), [1023, ...range(1, 29)]);
+
+  const held = await PngMovie.create(at("last-frame.mov"));
+  const store = async (colour: string) => {
+    const png = ffmpeg("-f", "lavfi", "-i", `color=${colour}:s=540x960,format=rgba`, "-frames:v", "1", "-c:v", "png", "-f", "image2pipe", "-");
+    return held.store(png, await usedRows(png));
+  };
+  const blank = await store("black@0"), white = await store("white");
+  await held.finish([...Array(29).fill(blank), white], 540, 960, 30);
+  const last = await render(video, at("last-frame.mov"));
+  assert.deepEqual(readCounter(last, FIT_CROP), [...range(0, 29), 1023]);
+});
+
+test("dual-track coalesced active holds preserve exact switch and final-frame timing", async () => {
+  const picture = (name: string, size: string, box: string): Buffer => {
+    ffmpeg("-f", "lavfi", "-i", `color=black@0:s=${size},format=rgba${box}`, "-frames:v", "1", at(name));
+    return readFileSync(at(name));
+  };
+  const movie = await PngMovie.create(at("dual-holds.mov"));
+  const blank = await movie.store(picture("dh-blank.png", "540x960", ""), { top: 960, bottom: 0 });
+  const topFull = await movie.store(picture("dh-top.png", "540x960", ",drawbox=0:120:540:80:color=0xFF7A00:t=fill:replace=1"), { top: 120, bottom: 200 });
+  const strip = { top: 680, height: 160 };
+  const capA = await movie.store(picture("dh-capa.png", "540x160", ",drawbox=0:40:540:80:color=0x00A0FF:t=fill:replace=1"), { top: 720, bottom: 800 });
+  const capB = await movie.store(picture("dh-capb.png", "540x160", ",drawbox=0:40:540:80:color=0x00E060:t=fill:replace=1"), { top: 720, bottom: 800 });
+  capA.narrow = true;
+  capB.narrow = true;
+  // 40f full-track hold (0..39), 49f strip-track hold (40..88), 1f final frame (89).
+  await movie.finish(
+    [...Array(40).fill(topFull), ...Array(49).fill(capA), capB],
+    540, 960, 30,
+    { strip, blank },
+  );
+  const out = await render(makeVideo([fit(at("counter.mp4"), 0, 3)], small), at("dual-holds.mov"));
+  const seen = (frame: number) => {
+    const rgb = rgbFrame(out, frame);
+    const label = (y: number) => {
+      const [r, g, b] = rgb.subarray((y * 540 + 270) * 3);
+      return r! > 200 && b! < 60 ? "top" : b! > 200 && r! < 60 ? "capA" : g! > 190 && r! < 60 ? "capB" : "-";
+    };
+    return `${label(160)} ${label(760)}`;
+  };
+  assert.deepEqual([0, 39, 40, 88, 89].map(seen), ["top -", "top -", "- capA", "- capA", "- capB"]);
+});
+
+test("distant bands on one track are time-trimmed and cropped independently without leaking across gaps", async () => {
+  const picture = (name: string, box: string): Buffer => {
+    ffmpeg("-f", "lavfi", "-i", `color=black@0:s=540x960,format=rgba${box}`, "-frames:v", "1", at(name));
+    return readFileSync(at(name));
+  };
+  const movie = await PngMovie.create(at("distant.mov"));
+  const [blank, top, bottom] = await Promise.all([
+    picture("d-blank.png", ""),
+    picture("d-top.png", ",drawbox=0:120:540:80:color=0xFF7A00:t=fill:replace=1"),
+    picture("d-bot.png", ",drawbox=0:720:540:80:color=0x00A0FF:t=fill:replace=1"),
+  ].map(async (png) => movie.store(png, await usedRows(png))));
+  // Band 0 at frames 0..30 (top), blank gap 30..60, band 1 at frames 60..90 (bottom).
+  await movie.finish([...Array(30).fill(top), ...Array(30).fill(blank), ...Array(30).fill(bottom)], 540, 960, 30);
+  const out = await render(makeVideo([fit(at("counter.mp4"), 0, 3)], small), at("distant.mov"));
+  const seen = (frame: number) => {
+    const rgb = rgbFrame(out, frame);
+    return [160, 480, 760].map((y) => {
+      const [r, , b] = rgb.subarray((y * 540 + 270) * 3);
+      return r! > 200 && b! < 60 ? "top" : b! > 200 && r! < 60 ? "bot" : "-";
+    }).join(" ");
+  };
+  assert.deepEqual([0, 29, 30, 59, 60, 89].map(seen), ["top - -", "top - -", "- - -", "- - -", "- - bot", "- - bot"]);
 });
 
 test("a captured overlay covers its frames and rows exactly, and the footage around it stays as it was", async () => {

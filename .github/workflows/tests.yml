@@ -75,7 +75,7 @@ jobs:
       - name: Install fx runtime dependencies
         run: cd backend/src/fx_runtime && deno install --frozen
       - name: Install backend dependencies
-        run: cd backend && uv sync --frozen --all-groups
+        run: cd backend && uv sync --frozen --all-groups --extra fleece
       - name: Run backend tests
         run: cd backend && .venv/bin/pytest
       - name: Run fx runtime tests
@@ -128,10 +128,14 @@ jobs:
       - name: Run frontend unit tests
         run: cd frontend && pnpm run test:coverage
 
-  # Fleece, the engine behind animated graphics. Its render tests need chrome-headless-shell: image-security.yml runs
-  # `fleece doctor`, which draws and encodes a video, in the image itself.
+  # Overlay timing differs between FFmpeg 6.1 and 7.1+. Exercise both filter orders.
+  # The worker image check also draws and encodes a clip with Chrome.
   fleece:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -143,11 +147,21 @@ jobs:
           cache: pnpm
           cache-dependency-path: fleece/pnpm-lock.yaml
       - name: Install ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -version
       - name: Install Fleece dependencies
         run: cd fleece && pnpm install --frozen-lockfile
       - name: Type-check and test Fleece
         run: cd fleece && pnpm run check
+      - name: Check planning, analysis, compositing and audio with FFmpeg
+        working-directory: fleece
+        run: >-
+          node --test --test-concurrency=1
+          tests/render/planning-frames.test.ts tests/render/prepare-reuse.test.ts
+          tests/render/analyze.test.ts tests/render/frames.test.ts
+          tests/render/media.test.ts tests/render/audio.test.ts
 
   mcp:
     runs-on: ubuntu-latest

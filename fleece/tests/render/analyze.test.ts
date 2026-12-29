@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { detectFaces, detectShotsAndFaces } from "../../src/analyze/faces.ts";
 import { detectShots } from "../../src/analyze/shots.ts";
+import { analyze } from "../../src/cli/media-commands.ts";
 import { FleeceError } from "../../src/errors.ts";
+import { ffmpeg } from "./media-helpers.ts";
 
 const W = 160, H = 90, FPS = 30;
 let dir = "";
@@ -41,6 +43,27 @@ async function film(name: string, frames: number, look: (n: number) => Look): Pr
 
 const starts = async (path: string, options = {}) => (await detectShots(path, options)).map((s) => Math.round(s.start * FPS));
 
+test("text detection gets the same BGR frames as a separate seek, without changing shots or faces", async () => {
+  const path = await film("text", 155, (n) => ({ seed: n < 47 ? 1 : 4, pan: n * 2 }));
+  const signal = new AbortController().signal;
+  await analyze.run([path], { dir }, signal);
+  const read = (suffix: string) => readFile(join(dir, "text." + suffix));
+  const shots = await read("shots.json"), faces = await read("faces.json");
+  for (const step of [1, 1.5, 1.123]) {
+    const args = { dir, "writing-step": String(step) };
+    await analyze.run([path], args, signal);
+    const raw = ffmpeg("-threads", "2", "-ss", (step / 2).toFixed(3), "-i", path, "-an",
+      "-vf", `fps=${(1 / step).toFixed(6)}:round=down:start_time=0,scale=480:270`, "-pix_fmt", "bgr24", "-f", "rawvideo", "-");
+    assert.ok(raw.length >= 2 * 480 * 270 * 3);
+    assert.ok(raw.equals(await read("writing.bgr")), `interval ${step}`);
+    assert.ok(shots.equals(await read("shots.json")) && faces.equals(await read("faces.json")));
+    await assert.rejects(analyze.run([path], args, signal), { code: "EEXIST" });
+    assert.ok(raw.equals(await read("writing.bgr")));
+    await rm(join(dir, "text.writing.bgr"));
+  }
+  await assert.rejects(analyze.run([path], { dir, "writing-step": "0" }, signal), FleeceError);
+});
+
 test("hard cuts are found on the exact frame, and shots cover the whole file", async () => {
   const path = await film("cuts", 90, (n) => ({ seed: n < 25 ? 1 : n < 61 ? 2 : 5 }));
   const shots = await detectShots(path);
@@ -52,6 +75,25 @@ test("hard cuts are found on the exact frame, and shots cover the whole file", a
 test("a range is analysed in source seconds", async () => {
   const path = await film("range", 90, (n) => ({ seed: n < 25 ? 1 : n < 61 ? 2 : 5 }));
   assert.deepEqual(await starts(path, { from: 1, to: 2.5 }), [30, 61]);
+});
+
+test("a thumbnail scan preserves both shot times and the worker's individual JPEGs", async () => {
+  const path = await film("strip", 93, (n) => ({ seed: n < 21 ? 3 : n < 63 ? 6 : 2, pan: n * 0.5 }));
+  const signal = new AbortController().signal;
+  const options = { dir, "no-faces": true, thumbnails: true };
+  const result = await analyze.run([path], options, signal);
+  const strip = join(dir, "strip.thumbnails.mjpeg");
+  assert.equal(result.data.thumbnails, strip);
+  assert.deepEqual(JSON.parse(await readFile(join(dir, "strip.shots.json"), "utf8")), await detectShots(path));
+  const reference = execFileSync("ffmpeg", [
+    "-nostdin", "-v", "error", "-threads", "3", "-i", path, "-an", "-sn",
+    "-vf", "fps=2:start_time=0,scale=480:-2", "-q:v", "4", "-threads", "1", "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1",
+  ]);
+  assert.ok(reference.length > 0);
+  assert.ok(reference.equals(await readFile(strip)));
+  await assert.rejects(analyze.run([path], options, signal), { code: "EEXIST" });
+  assert.ok(reference.equals(await readFile(strip)));
+  await assert.rejects(analyze.run([path], { thumbnails: true }, signal), FleeceError);
 });
 
 test("flashes and strobes are not cuts, but a cut hidden by a flash is one", async () => {

@@ -233,7 +233,9 @@ Settings for a render worker:
   with rsync on deploy.
 - Fleece needs an image built with `FLEECE=on` and `OPENAI_API_KEY` in the same file
   ([dynamic-edits.md](dynamic-edits.md#fleece)). Check a machine with
-  `docker compose exec worker fleece doctor`. Plan about 1.5 GB more memory per clip being drawn.
+  `docker compose exec worker fleece doctor`. When [sizing the worker](../fleece/docs/deploy.md#memory-and-threads),
+  allow for up to the number of concurrent jobs multiplied by `CLIP_RENDER_CONCURRENCY` clips in progress.
+  The per-process `FLEECE_MAX_RENDERS` limit applies from analysis of the finished base through rendering.
 - Each render runs three processes (ffmpeg, deno, ffmpeg); the worker's
   `max_jobs` bounds how many run at once, still within the per-account render
   slots.

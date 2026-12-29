@@ -7,7 +7,8 @@
 (function (/** @type {{ in: Record<string, number>, out: Record<string, number>, loop: Record<string, number>, stagger: Record<string, number>, keyframes: number, count: number, tween: number, layerFade: number }} */ MS) {
   /** @typedef {{ code: string, severity: "error" | "warning", layer: string, message: string, fix: string }} RuntimeProblem */
   /** @typedef {{ el: Element, from: number, to: number }} Span  while an element moves too much to be judged */
-  /** @typedef {{ animation: Animation, from: number, to: number, end: number, now: number | null }} Motion  it changes the element from `from` until just before `to` */
+  /** @typedef {{ animation: Animation, from: number, delay: number, to: number, end: number, constant: boolean, now: number | null }} Motion  it changes the element from `from` until just before `to` */
+  /** @typedef {(ms: number) => { changed: boolean, next: number }} Tick */
   /**
    * @typedef {object} Layer
    * @property {HTMLElement} host
@@ -16,8 +17,10 @@
    * @property {number} start
    * @property {number} end
    * @property {Motion[]} motions
-   * @property {((ms: number) => void)[]} ticks
+   * @property {Tick[]} ticks
    * @property {boolean} hasCss  its CSS may start animations of its own
+   * @property {boolean} conditionalCss  seeking CSS can itself start or stop other animations
+   * @property {boolean} cssDirty  a change to the layer may have started or stopped CSS animations
    * @property {Set<Animation>} css  those animations, as far as they are known
    * @property {Set<string>} ownCss  the CSS animations that run without any `on` class
    * @property {Span[]} moving
@@ -121,13 +124,13 @@
   /**
    * "add" puts the movement on top of the transform or filter the template already gave the element, and on top of the
    * element's other movements.
-   * @param {Layer} layer @param {Element} el @param {Keyframe[]} frames @param {KeyframeEffectOptions} timing
+   * @param {Layer} layer @param {Element} el @param {Keyframe[]} frames @param {KeyframeEffectOptions} timing @param {boolean} [constant]
    */
-  function animate(layer, el, frames, timing) {
+  function animate(layer, el, frames, timing, constant = false) {
     const animation = new Animation(new KeyframeEffect(el, frames, timing));
     const { delay = 0, duration = 0, iterations = 1, fill } = timing;
     const end = delay + Number(duration) * iterations;
-    layer.motions.push({ animation, from: fill === "backwards" ? 0 : delay, to: fill === "forwards" ? Infinity : end, end, now: null });
+    layer.motions.push({ animation, from: fill === "backwards" ? 0 : delay, delay, to: fill === "forwards" ? Infinity : end, end, constant, now: null });
   }
 
   /** Milliseconds, a frame at 30 fps. */
@@ -137,7 +140,7 @@
 
   /** @param {Layer} layer @param {Element} el @param {string} name @param {number} at @param {number | undefined} dur */
   function enter(layer, el, name, at, dur) {
-    if (at > 0) animate(layer, el, [{ visibility: "hidden" }, { visibility: "hidden" }], { duration: at });
+    if (at > 0) animate(layer, el, [{ visibility: "hidden" }, { visibility: "hidden" }], { duration: at }, true);
     if (name === "type") return; // a tick, see typing()
 
     if (!(name in MS.in)) {
@@ -187,7 +190,7 @@
         if (pose) animate(layer, el, poses(pose, 20), { ...timing, composite: "add" });
       }
     }
-    if (until < layer.end - layer.start) animate(layer, el, [{ visibility: "hidden" }, { visibility: "hidden" }], { duration: 1, delay: until, fill: "forwards" });
+    if (until < layer.end - layer.start) animate(layer, el, [{ visibility: "hidden" }, { visibility: "hidden" }], { duration: 1, delay: until, fill: "forwards" }, true);
   }
 
   // ───────────────────────────── Text ─────────────────────────────
@@ -283,13 +286,16 @@
     });
     return (/** @type {number} */ ms) => {
       const typed = Math.min(total, Math.floor(((ms - at) / dur) * total) + 1);
+      let changed = false;
       for (const run of runs) {
         const shown = Math.min(run.letters.length, Math.max(0, typed - run.first));
         if (shown === run.shown) continue;
+        changed = true;
         run.shown = shown;
         run.node.data = run.letters.slice(0, shown).join("");
         run.rest.textContent = run.letters.slice(shown).join("");
       }
+      return { changed, next: ms < at ? at : ms < at + dur ? ms : Infinity };
     };
   }
 
@@ -325,7 +331,9 @@
     return (/** @type {number} */ ms) => {
       const p = Math.min(1, Math.max(0, (ms - at) / dur));
       const next = p === 1 ? original : original.replace(text, () => format(from + (target - from) * Math.min(1, ease(p))));
-      if (node.data !== next) node.data = next;
+      const changed = node.data !== next;
+      if (changed) node.data = next;
+      return { changed, next: ms < at ? at : ms < at + dur ? ms : Infinity };
     };
   }
 
@@ -395,8 +403,10 @@
     const root = /** @type {ShadowRoot} */ (host.shadowRoot);
     const { id = "", start, end } = host.dataset;
     const css = [...root.querySelectorAll("style")].at(-1)?.textContent ?? "";
-    const hasCss = /animation/.test(css) || !!root.querySelector('[style*="animation"]');
-    return { host, root, id, start: Number(start), end: Number(end), motions: [], ticks: [], hasCss, css: new Set(), ownCss: new Set(), moving: [], problems: [] };
+    const hasCss = /animation/i.test(css) || !!root.querySelector('[style*="animation" i]');
+    // Chrome omits custom properties from getKeyframes(). They can supply display via var().
+    const conditionalCss = /@container\b|--[\w-]+\s*:/i.test(css);
+    return { host, root, id, start: Number(start), end: Number(end), motions: [], ticks: [], hasCss, conditionalCss, cssDirty: hasCss, css: new Set(), ownCss: new Set(), moving: [], problems: [] };
   });
 
   /** @param {Animation} a */
@@ -455,7 +465,10 @@
         const on = Number(data.on);
         const off = Number(data.off ?? Infinity);
         layer.ticks.push((ms) => {
-          if (el.classList.contains("on") !== (ms >= on && ms < off)) el.classList.toggle("on");
+          const active = ms >= on && ms < off;
+          const changed = el.classList.contains("on") !== active;
+          if (changed) el.classList.toggle("on");
+          return { changed, next: ms < on ? on : ms < off ? off : Infinity };
         });
       }
       const ease = EASE[data.ease ?? "out"] ?? easeOut;
@@ -465,10 +478,13 @@
       }
       if (data.tween) {
         const [name = "", from, to] = data.tween.trim().split(/\s+/);
+        const tweenDur = dur ?? MS.tween;
         layer.ticks.push((ms) => {
-          const p = Math.min(1, Math.max(0, (ms - at) / (dur ?? MS.tween)));
+          const p = Math.min(1, Math.max(0, (ms - at) / tweenDur));
           const value = String(+(Number(from) + (Number(to) - Number(from)) * ease(p)).toFixed(5));
-          if (el.style.getPropertyValue(name) !== value) el.style.setProperty(name, value);
+          const changed = el.style.getPropertyValue(name) !== value;
+          if (changed) el.style.setProperty(name, value);
+          return { changed, next: ms < at ? at : ms < at + tweenDur ? ms : Infinity };
         });
       }
     }
@@ -477,58 +493,176 @@
     if (host.dataset.kind !== "caption")
       animate(layer, host, [{ opacity: 1 }, { opacity: 0 }], { duration: MS.layerFade, delay: Math.max(0, life - MS.layerFade), fill: "forwards" });
 
-    if (layer.hasCss) for (const a of cssAnimations(layer)) layer.ownCss.add(numberOf(cssKey(a).target) + cssKey(a).key);
+    if (layer.hasCss) {
+      for (const a of cssAnimations(layer, true)) layer.ownCss.add(numberOf(cssKey(a).target) + cssKey(a).key);
+      layer.cssDirty = true;
+    }
     host.style.display = "none";
   }
 
   /**
-   * The browser creates CSS animations anew whenever their element appears, so they are looked up for every frame.
-   * @param {Layer} layer
+   * Force layout and re-query `getAnimations()` only when the layer's CSS animation set may have changed.
+   * @param {Layer} layer @param {boolean} [force]
    */
-  function cssAnimations(layer) {
-    void layer.host.offsetHeight; // getAnimations() misses the animations of a layer that was only just displayed
-    for (const a of layer.root.getAnimations()) if (a instanceof CSSAnimation) layer.css.add(a);
-    // It also leaves out finished ones, which a seek backwards needs again. Idle ones lost their element or class.
-    for (const a of layer.css) if (a.playState === "idle") layer.css.delete(a);
+  function cssAnimations(layer, force = false) {
+    if (force || layer.cssDirty) {
+      void layer.host.offsetHeight; // getAnimations() misses the animations of a layer that was only just displayed
+      for (const a of layer.root.getAnimations()) {
+        if (!(a instanceof CSSAnimation) || layer.css.has(a)) continue;
+        if (!layer.conditionalCss && a.effect instanceof KeyframeEffect) {
+          layer.conditionalCss = a.effect.getKeyframes().some((frame) => "display" in frame || "contentVisibility" in frame);
+        }
+        layer.css.add(a);
+      }
+      // It also leaves out finished ones, which a seek backwards needs again. Idle ones lost their element or class.
+      for (const a of layer.css) if (a.playState === "idle") layer.css.delete(a);
+      layer.cssDirty = false;
+    }
     return layer.css;
   }
 
   /**
    * One that exists because of an `on` class starts when that class arrived, all others with the layer.
-   * @param {Layer} layer @param {number} ms
+   * @param {Layer} layer @param {number} ms @param {number} [depth]
+   * @returns {{ changed: boolean, next: number }}
    */
-  function seekCss(layer, ms) {
+  function seekCss(layer, ms, depth = 0) {
+    let changed = layer.cssDirty;
+    let next = Infinity;
     for (const a of cssAnimations(layer)) {
+      if (a.playState === "idle") continue;
       const { target, key } = cssKey(a);
       const by = layer.ownCss.has(numberOf(target) + key) ? null : /** @type {HTMLElement | null} */ (target.closest(".on[data-on]"));
-      const time = Math.min(ms - Number(by?.dataset.on ?? 0), Number(a.effect?.getComputedTiming().endTime));
-      if (a.playState !== "paused") a.pause();
-      if (a.currentTime !== time) a.currentTime = time;
+      const onOffset = Number(by?.dataset.on ?? 0);
+      const timing = a.effect?.getComputedTiming();
+      const delay = Number(timing?.delay ?? 0);
+      const end = Number(timing?.endTime);
+      const local = Math.round((ms - onOffset) * 1e3) / 1e3;
+      const time = local < delay && delay > 0 ? 0 : Math.min(local, end);
+      if (a.playState !== "paused") { a.pause(); changed = true; }
+      if (a.currentTime !== time) { a.currentTime = time; changed = true; }
+      if (local < delay) next = Math.min(next, onOffset + delay);
+      else if (!(local >= end)) next = Math.min(next, ms);
     }
+    if (changed && layer.conditionalCss) {
+      // A CSS keyframe can resize a container or reveal a subtree. Seek newly created
+      // animations before taking this picture, bounding the work even for a cyclic style.
+      const previous = new Set(layer.css);
+      const active = cssAnimations(layer, true);
+      if ([...active].some((a) => !previous.has(a))) {
+        next = depth < 8 ? seekCss(layer, ms, depth + 1).next : ms;
+      }
+    }
+    return { changed, next };
+  }
+
+  let dirty = true;
+
+  /** @param {number} seconds */
+  function seekAt(seconds) {
+    const time = Math.round(seconds * 1e6) / 1e3; // hides floating point noise such as 0.30000000000000004
+    let changed = false;
+    let next = Infinity;
+    /** @type {Set<HTMLElement> | null} */
+    let reset = null;
+    /** @type {Layer[] | null} */
+    let activeCss = null;
+
+    for (const layer of layers) {
+      const active = time >= layer.start && time < layer.end;
+      const display = active ? "flex" : "none";
+      if (layer.host.style.display !== display) {
+        layer.host.style.display = display;
+        changed = true;
+        if (layer.hasCss) layer.cssDirty = true;
+      }
+      if (!active) {
+        if (layer.start > time) next = Math.min(next, layer.start);
+        continue;
+      }
+      next = Math.min(next, layer.end);
+      const ms = Math.round((time - layer.start) * 1e3) / 1e3;
+      for (const tick of layer.ticks) {
+        const res = tick(ms);
+        if (res.changed) {
+          changed = true;
+          // Even a width tween can switch a descendant's animation through a container query.
+          if (layer.hasCss) layer.cssDirty = true;
+        }
+        if (res.next < Infinity) next = Math.min(next, layer.start + res.next);
+      }
+      for (const motion of layer.motions) {
+        // Without effect it is cancelled, not parked before or after: Chrome snaps an element with a parked animation to
+        // other pixels, but only if it was active before, and then a frame would depend on the ones drawn earlier.
+        const activeNow = ms >= motion.from && ms < motion.to;
+        const now = !activeNow ? null : motion.constant || ms < motion.delay ? motion.from : Math.min(ms, motion.end);
+        if (now !== motion.now) {
+          changed = true;
+          if (now === null) {
+            motion.animation.cancel();
+            // When a non-constant animation ends on an element that keeps painting, Blink can retain its prior
+            // raster/subpixel state; detaching just that element resets it without clearing the whole page every frame.
+            if (!motion.constant && motion.now !== null) {
+              const target = /** @type {KeyframeEffect | null} */ (motion.animation.effect)?.target;
+              const resetTarget = target instanceof HTMLElement ? target : layer.host;
+              (reset ??= new Set()).add(resetTarget);
+              if (layer.hasCss) layer.cssDirty = true;
+            }
+          } else {
+            motion.animation.currentTime = now;
+          }
+          motion.now = now;
+        }
+        if (ms < motion.from) next = Math.min(next, layer.start + motion.from);
+        else if (activeNow) {
+          if (motion.constant) next = Math.min(next, layer.start + motion.to);
+          else if (ms < motion.delay) next = Math.min(next, layer.start + motion.delay);
+          else if (ms < motion.end) next = Math.min(next, time);
+          else if (motion.to < Infinity) next = Math.min(next, layer.start + motion.to);
+        }
+      }
+      if (layer.hasCss) (activeCss ??= []).push(layer);
+    }
+
+    if (reset) {
+      for (const el of reset) el.style.contentVisibility = "hidden";
+      void document.body.offsetHeight;
+      for (const el of reset) el.style.contentVisibility = "";
+    }
+
+    if (activeCss) {
+      for (const layer of activeCss) {
+        const res = seekCss(layer, Math.round((time - layer.start) * 1e3) / 1e3);
+        if (res.changed) changed = true;
+        if (res.next < Infinity) next = Math.min(next, layer.start + res.next);
+      }
+    }
+
+    if (footage.length) {
+      seekFootage(seconds);
+      changed = true;
+      next = time;
+    }
+    if (changed) dirty = true;
+    return { changed, next: Number.isFinite(next) ? Math.round(next * 1e3) / 1e3 : Infinity };
   }
 
   /** @param {number} seconds */
   function seek(seconds) {
-    const time = Math.round(seconds * 1e6) / 1e3; // hides floating point noise such as 0.30000000000000004
-    for (const layer of layers) {
-      const active = time >= layer.start && time < layer.end;
-      const display = active ? "flex" : "none";
-      if (layer.host.style.display !== display) layer.host.style.display = display;
-      if (!active) continue;
-      const ms = time - layer.start;
-      for (const tick of layer.ticks) tick(ms);
-      for (const motion of layer.motions) {
-        // Without effect it is cancelled, not parked before or after: Chrome snaps an element with a parked animation to
-        // other pixels, but only if it was active before, and then a frame would depend on the ones drawn earlier.
-        const now = ms < motion.from || ms >= motion.to ? null : Math.min(ms, motion.end);
-        if (now === motion.now) continue; // no change, no damage, and Chrome can skip the frame
-        if (now === null) motion.animation.cancel();
-        else motion.animation.currentTime = now;
-        motion.now = now;
-      }
-      if (layer.hasCss) seekCss(layer, ms);
-    }
-    seekFootage(seconds);
+    seekAt(seconds);
+  }
+
+  /**
+   * Like seek(), for capture: reports whether anything visible changed since the last step and the earliest
+   * timestamp (in ms) when the page can next change.
+   * @param {number} seconds
+   * @returns {[number, number]}
+   */
+  function step(seconds) {
+    const { next } = seekAt(seconds);
+    const wasDirty = dirty;
+    dirty = false;
+    return [wasDirty ? 1 : 0, Number.isFinite(next) ? next : 1e15];
   }
 
   // ───────────────────────────── Footage (previews only) ─────────────────────────────
@@ -746,5 +880,5 @@
     return { problems: [...problems, ...layers.flatMap((layer) => layer.problems)] };
   }
 
-  /** @type {any} */ (globalThis).__fleece = { ready: () => (started ??= start()), seek, inspect };
+  /** @type {any} */ (globalThis).__fleece = { ready: () => (started ??= start()), seek, step, inspect };
 })

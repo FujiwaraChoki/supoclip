@@ -107,6 +107,10 @@ def detect_optimal_crop_region(
             new_width = round_to_even(original_width)
             new_height = round_to_even(int(original_width / target_ratio))
 
+        # Both offsets are clamped to zero when the crop fills the picture.
+        if new_width == original_width and new_height == original_height:
+            return (0, 0, new_width, new_height)
+
         # Try improved face detection
         face_centers = detect_faces_in_clip(video_path, start_time, end_time)
 
@@ -204,6 +208,107 @@ def detect_optimal_crop_region(
         return (x_offset, y_offset, new_width, new_height)
 
 
+_FACE_GRAB_MAX_FPS = 240.0
+# OpenCV's CAP_PROP_POS_MSEC seek decodes ~17 frames minimum even on all-intra streams;
+# capping the sequential step at <=16 frames keeps 24-30 fps 0.5 s sampling fast while
+# falling back on 50-120 fps streams where grabbing would decode more frames than seeking.
+_FACE_GRAB_MAX_GAP_FRAMES = 16
+# Staying within 0.35 frames of idx / fps leaves a 0.15-frame margin against OpenCV's
+# int(pts * fps + 0.5) rounding flips at keyframes while allowing 1 ms MKV rounding.
+_FACE_GRAB_TOLERANCE_FRAMES = 0.35
+_UNINDEXED_SEEK_SUFFIXES = frozenset(
+    {".ts", ".m2ts", ".mts", ".m2t", ".mpg", ".mpeg", ".vob"}
+)
+
+
+def _opencv_msec_frame_index(sample_time: float, fps: float) -> int:
+    """Frame index OpenCV's FFmpeg backend seeks to for ``CAP_PROP_POS_MSEC``."""
+    msec = max(0.0, float(sample_time)) * 1000.0
+    return int((msec / 1000.0) * fps + 0.5)
+
+
+def _is_opencv_capture(capture: Any) -> bool:
+    return isinstance(capture, cv2.VideoCapture)
+
+
+def _iter_face_sample_frames(
+    capture: Any,
+    video_path: Path,
+    sample_times: Sequence[float],
+):
+    """Yield ``(sample_indices, frame_bgr)`` matching ``set(CAP_PROP_POS_MSEC) + read()``.
+
+    On indexed CFR ``cv2.VideoCapture`` streams with consecutive sample gaps of at most
+    ``_FACE_GRAB_MAX_GAP_FRAMES`` frames, seeks once to the earliest sample and steps
+    with ``grab()`` while verifying ``CAP_PROP_POS_FRAMES`` and ``CAP_PROP_POS_MSEC``
+    on every grabbed frame. Any drift, VFR/dropped-frame step, EOF, wide gap,
+    unindexed container, or non-OpenCV capture falls back to per-sample
+    ``set(CAP_PROP_POS_MSEC) + read()`` for all unvisited samples.
+    """
+    visited: set[int] = set()
+    if (
+        _is_opencv_capture(capture)
+        and len(sample_times) >= 2
+        and Path(video_path).suffix.lower() not in _UNINDEXED_SEEK_SUFFIXES
+        and all(math.isfinite(t) for t in sample_times)
+    ):
+        try:
+            fps = float(capture.get(cv2.CAP_PROP_FPS) or 0.0)
+            if math.isfinite(fps) and 0.0 < fps <= _FACE_GRAB_MAX_FPS:
+                by_idx: Dict[int, List[int]] = {}
+                for i, t in enumerate(sample_times):
+                    by_idx.setdefault(_opencv_msec_frame_index(t, fps), []).append(i)
+                sorted_indices = sorted(by_idx)
+                first_idx, last_idx = sorted_indices[0], sorted_indices[-1]
+                dense = all(
+                    b - a <= _FACE_GRAB_MAX_GAP_FRAMES
+                    for a, b in zip(sorted_indices, sorted_indices[1:])
+                )
+                first_t_ms = max(0.0, float(sample_times[by_idx[first_idx][0]])) * 1000.0
+                if (
+                    dense
+                    and capture.set(cv2.CAP_PROP_POS_MSEC, first_t_ms)
+                    and abs(capture.get(cv2.CAP_PROP_POS_FRAMES) - first_idx) <= 0.01
+                ):
+                    frame_ms = 1000.0 / fps
+                    tol_ms = _FACE_GRAB_TOLERANCE_FRAMES * frame_ms
+                    prev_pm: Optional[float] = None
+                    idx = first_idx
+                    while idx <= last_idx and capture.grab():
+                        pf = float(capture.get(cv2.CAP_PROP_POS_FRAMES))
+                        pm = float(capture.get(cv2.CAP_PROP_POS_MSEC))
+                        if (
+                            not (math.isfinite(pf) and math.isfinite(pm))
+                            or abs(pf - (idx + 1)) > 0.01
+                            or abs(pm - idx * frame_ms) > tol_ms
+                            or (prev_pm is not None and abs((pm - prev_pm) - frame_ms) > tol_ms)
+                            or int((pm / 1000.0) * fps + 0.5) != idx
+                        ):
+                            break
+                        prev_pm = pm
+                        sample_indices = by_idx.get(idx)
+                        if sample_indices is not None:
+                            ok, frame_bgr = capture.retrieve()
+                            visited.update(sample_indices)
+                            if ok and frame_bgr is not None:
+                                yield sample_indices, frame_bgr
+                        idx += 1
+        except Exception as e:
+            logger.debug("Sequential face grab fell back to per-sample seek: %s", e)
+
+    for i, sample_time in enumerate(sample_times):
+        if i in visited:
+            continue
+        try:
+            capture.set(cv2.CAP_PROP_POS_MSEC, max(0.0, sample_time) * 1000.0)
+            ok, frame_bgr = capture.read()
+        except Exception as e:
+            logger.warning(f"Error detecting faces in frame at {sample_time}s: {e}")
+            continue
+        if ok and frame_bgr is not None:
+            yield (i,), frame_bgr
+
+
 def detect_faces_in_clip(
     video_path: Path, start_time: float, end_time: float
 ) -> List[Tuple[int, int, int, float]]:
@@ -212,6 +317,7 @@ def detect_faces_in_clip(
     Returns list of (x, y, area, confidence) tuples.
     """
     face_centers = []
+    capture = None
 
     try:
         # YuNet (most accurate) with Haar as the last-resort fallback
@@ -263,12 +369,12 @@ def detect_faces_in_clip(
             logger.warning("Unable to open video for face detection: %s", video_path)
             return []
 
-        for sample_time in sample_times:
+        per_sample_faces: Dict[int, List[Tuple[int, int, int, float]]] = {}
+        for sample_indices, frame_bgr in _iter_face_sample_frames(
+            capture, video_path, sample_times
+        ):
+            sample_time = sample_times[sample_indices[0]]
             try:
-                capture.set(cv2.CAP_PROP_POS_MSEC, max(0.0, sample_time) * 1000.0)
-                ok, frame_bgr = capture.read()
-                if not ok or frame_bgr is None:
-                    continue
                 height, width = frame_bgr.shape[:2]
                 detected_faces = []
 
@@ -341,6 +447,7 @@ def detect_faces_in_clip(
                         )
 
                 # Process detected faces
+                frame_centers: List[Tuple[int, int, int, float]] = []
                 for x, y, w, h, confidence in detected_faces:
                     face_center_x = x + w // 2
                     face_center_y = y + h // 2
@@ -353,15 +460,20 @@ def detect_faces_in_clip(
                     if (
                         0.005 < relative_area < 0.3
                     ):  # Face should be 0.5% to 30% of frame
-                        face_centers.append(
+                        frame_centers.append(
                             (face_center_x, face_center_y, face_area, confidence)
                         )
+
+                for sample_i in sample_indices:
+                    per_sample_faces[sample_i] = frame_centers
 
             except Exception as e:
                 logger.warning(f"Error detecting faces in frame at {sample_time}s: {e}")
                 continue
 
-        capture.release()
+        for i in range(len(sample_times)):
+            if i in per_sample_faces:
+                face_centers.extend(per_sample_faces[i])
 
         # Remove outliers (faces that are very far from the median position)
         if len(face_centers) > 2:
@@ -373,6 +485,9 @@ def detect_faces_in_clip(
     except Exception as e:
         logger.error(f"Error in face detection: {e}")
         return []
+    finally:
+        if capture is not None:
+            capture.release()
 
 
 def filter_face_outliers(

@@ -32,6 +32,8 @@ fleece preview video.html    # contact sheet
 fleece render video.html     # video.mp4
 ```
 
+To put a logo above the captions, use `fleece render video.html --logo mark.png --logo-at 40,60`. Supply a PNG at its final size and opacity. The coordinates are its top left in output pixels. Add `--logo-cycle 3,2` to alternate three seconds on and two seconds off. Branding applies only to that export.
+
 With an OpenAI key in `FLEECE_MODEL_KEY`, `fleece plan video.html --model gpt-6-luna --model-url https://api.openai.com/v1` has a model choose and time the scenes for well under a cent. SupoClip does it this way: `backend/src/media/fleece.py` hands Fleece a finished base picture and gets one layer of captions, title and scenes back.
 
 `fleece templates` lists the scenes, `fleece templates try versus@1` shows one, and `fleece new template wow` starts your own.

@@ -380,11 +380,11 @@ video worker, the AI worker and every [remote render worker](render-worker.md#dy
 | `FLEECE_PLAN_TIMEOUT_SECONDS` | `240` | The whole plan, one repair included |
 | `FLEECE_RENDER_TIMEOUT_SECONDS` | `420` | Drawing and encoding one clip |
 | `FLEECE_CONCURRENCY` | `2` | Chrome processes per clip |
-| `FLEECE_THREADS` | `4` | Threads for each FFmpeg stage |
+| `FLEECE_THREADS` | `4` | Default thread budget up to 1080p, split 2:1:1 across decoding, filtering and encoding (rounded up). Per-stage cap above 1080p. |
 | `FLEECE_PICTURES` | all | Where photos come from: a list of `pexels`, `wikimedia`, `openverse`, or `off` |
 | `PICTURES_USER_AGENT` | empty | Who is asking, for Wikimedia: `Name/1.0 (contact)`. Empty: no searches there, only article look-ups |
 | `OPENVERSE_CLIENT_ID`, `OPENVERSE_CLIENT_SECRET` | empty | Free registration with Openverse; without it about ten searches a day |
-| `FLEECE_MAX_RENDERS` | `2` | Layers one worker process draws at the same time, over all its clips. Each takes about 1.5 GB; the others wait |
+| `FLEECE_MAX_RENDERS` | `2` | Concurrent clips per process from analysis of the finished base through rendering. Other clips can still be in planning. |
 | `FLEECE_BIN` | empty | Another way to start the engine; empty finds `fleece` on the path |
 | `REACTIONS_PROVIDER` | `off` | `giphy` enables GIF reactions (hosted stays `off` until legal review) |
 | `GIPHY_API_KEY` | empty | Needed with `REACTIONS_PROVIDER=giphy` |
@@ -719,13 +719,15 @@ fewer cuts and no sounds.
 **Clip studio.** The studio does not show or export these graphics yet. It says so, and a clip saved from there has the
 studio's captions and title. Later edits of it do not bring the graphics back.
 
-**Cost** (December 2026, clips of 21 to 38 seconds on a busy desktop): 0.13 to 1.1 US cents for the model (the most where many
-pictures are compared), on top of the beat tagging, and 65 processor-seconds per 30 seconds of clip on top of the base render. About 1.5 GB of memory
-while a clip is drawn.
+**Cost.** In December 2026, model calls for clips of 21 to 38 seconds cost 0.13 to 1.1 US cents on top of beat tagging.
+Comparing many pictures cost the most. For CPU and memory, see [the worker measurements](../fleece/docs/deploy.md#memory-and-threads).
+Track CPU seconds per finished clip separately from elapsed time. Several cores work at once.
 
 **Installing.** The engine is part of the worker image when it is built with `--build-arg FLEECE=on` (`FLEECE=on` in
-the environment of `docker compose build`; linux/amd64 only, about 480 MB). Every image that renders or serves the API
-needs it: the API offers the switch only when its own image has the engine and an OpenAI key.
+the environment of `docker compose build`, linux/amd64 only, about 660 MB including the CPU text detector).
+The worker runs the existing text model with OpenVINO on the CPU for portrait frames. OpenCV handles other frame
+sizes and takes over if the runtime is unavailable. Build every render worker and the API with Fleece enabled.
+The API offers the switch only when its own image has the engine and an OpenAI key.
 `docker run --rm <image> fleece doctor` checks an image.
 
 **Who gets it.** Admins give Fleece to accounts one by one: "Give Fleece" on a user in `/admin` (`users.fleece_enabled_at`; "With Fleece"

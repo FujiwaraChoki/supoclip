@@ -1,13 +1,16 @@
+import type { Band } from "../capture/bands.ts";
 import { FleeceError } from "../errors.ts";
 import type { Box, FocusKey, Grade, ResolvedClip, ResolvedMedia, ResolvedVideo } from "../types.ts";
-import { fileUrl, MAX_PIXELS } from "./ffmpeg.ts";
+import { ffmpegVersion, fileUrl, MAX_PIXELS } from "./ffmpeg.ts";
 import { arrival, constant, focusTrack, number, punchTrack, ramp } from "./motion.ts";
 import { overlayBands, probeDetails } from "./probe.ts";
-import type { Band, MediaDetails } from "./probe.ts";
+import type { MediaDetails } from "./probe.ts";
 import { BT709, even, toBt709, viewFilters } from "./view.ts";
 import type { Camera } from "./view.ts";
 
 export interface Graph {
+  /** Probed once per source, including the native frame rate before any resampling. */
+  sources: Map<string, MediaDetails>;
   /** FFmpeg input arguments, ending with the overlay when there is one. */
   inputs: string[];
   /** The next free input index. */
@@ -17,23 +20,41 @@ export interface Graph {
 }
 
 /** Frames of the output to build, so a preview is one frame of exactly the graph that renders the video. */
-export interface Window { first: number; frames: number }
+export interface Window {
+  first: number;
+  frames: number;
+  /** For a single static view only: output frame numbers to keep before scaling. */
+  samples?: number[];
+  /** For a single static clip only: independent groups of output frame numbers, one decoder input per group. */
+  groups?: number[][];
+}
 
-export async function buildGraph(video: ResolvedVideo, overlay: string | undefined, window: Window, threads: number): Promise<Graph> {
-  const paths = new Set([...video.clips, ...video.media].map((item) => item.path));
-  const details = new Map(await Promise.all([...paths].map(async (path) => [path, await probeDetails(path)] as const)));
+export interface GraphOptions {
+  /** Already-probed media details, avoiding redundant ffprobe spawns. */
+  details?: Record<string, MediaDetails>;
+  /** Non-blank bands of `overlay`, avoiding ffprobe on the overlay file. */
+  overlayBands?: Band[];
+}
+
+export async function buildGraph(video: ResolvedVideo, overlay: string | undefined, window: Window, threads: number, options: GraphOptions = {}): Promise<Graph> {
+  const paths = new Set(
+    [...video.clips, ...video.media]
+      .filter((item) => span(item, video.fps, window).frames > 0)
+      .map((item) => item.path),
+  );
+  const details = new Map(await Promise.all([...paths].map(async (path) => [path, options.details?.[path] ?? await probeDetails(path)] as const)));
   for (const path of paths) {
     if (!details.get(path)!.hasVideo) {
       throw new FleeceError({ code: "media-no-picture", severity: "error", where: path, message: "The file has sound but no picture.", fix: "Use a video or an image here; put sound files under music or sounds." });
     }
   }
 
-  const takes = joinTakes(video, details, window);
-  const graph: Graph = { inputs: [], count: 0, chains: [] };
+  const takes = window.groups ? groupTakes(video, window.groups) : joinTakes(video, details, window);
+  const graph: Graph = { sources: details, inputs: [], count: 0, chains: [] };
   // One source is decoded at a time, but every open decoder keeps its threads' frames in memory.
-  const decoder = ["-threads", String(Math.min(threads, takes.length > 8 ? 2 : 4)), ...MAX_PIXELS];
-  const open = (args: string[], path: string): number => {
-    graph.inputs.push(...decoder, ...args, "-i", fileUrl(path));
+  const decoderThreads = Math.min(threads, takes.length > 8 ? 2 : 4);
+  const open = (args: string[], path: string, count = decoderThreads): number => {
+    graph.inputs.push("-threads", String(count), ...MAX_PIXELS, ...args, "-i", fileUrl(path));
     return graph.count++;
   };
 
@@ -44,9 +65,12 @@ export async function buildGraph(video: ResolvedVideo, overlay: string | undefin
     const input = open(args, path);
     const label = (i: number): string => `c${input}_${i}`;
     graph.chains.push(`[${input}:${source.videoStream}]split=${clips.length}${clips.map((_, i) => `[${label(i)}i]`).join("")}`);
-    clips.forEach(({ clip, at, span: { total, first, frames } }, i) => {
+    clips.forEach(({ clip, at, span: { total, first, frames }, samples: clipSamples }, i) => {
       const shown = `[${label(i)}i]${steady(video.fps, clip.speed, frames, lead + at - from)}`;
-      graph.chains.push(...clipChains(video, clip, source, shown, label(i), total, first));
+      // Sample on the output clock, so a held frame in variable-rate footage appears at every requested moment.
+      const pick = clipSamples ?? window.samples;
+      const select = pick && (pick.length > 1 || frames > 1) ? `,select='${pick.map((n) => `eq(n,${n - first})`).join("+")}',setpts=N` : "";
+      graph.chains.push(...clipChains(video, clip, source, shown + select, label(i), total, first));
       const graded = gradeFilters(clip.grade ?? [], clip.start + first / video.fps);
       if (graded) graph.chains.push(`[${label(i)}]${graded}[${label(i)}g]`);
       labels.push(graded ? `[${label(i)}g]` : `[${label(i)}]`);
@@ -88,45 +112,147 @@ export async function buildGraph(video: ResolvedVideo, overlay: string | undefin
   }
 
   if (overlay) {
-    const input = open([], overlay);
-    graph.chains.push(...overlayChains(video, picture, `[${input}:v:0]`, (await overlayBands(overlay)) ?? [{ from: 0, to: window.frames, top: 0, bottom: video.height }], window.frames));
+    // A threaded PNG decoder reads several variable-duration samples ahead of the other track.
+    const bands = options.overlayBands ?? await overlayBands(overlay) ?? [{ from: 0, to: window.frames, top: 0, bottom: video.height }];
+    const dual = bands.some((b) => b.strip) && bands.some((b) => !b.strip);
+    const input = open([], overlay, dual ? 1 : decoderThreads);
+    graph.chains.push(...overlayChains(video, picture, input, bands, window.frames, await ffmpegVersion()));
   } else graph.chains.push(`${picture}format=yuv420p,setparams=${BT709}[picture]`);
   return graph;
 }
 
 /**
- * Lays the scenes over the footage. Blending is done in RGB, because with halved chroma coloured letters get dull edges.
- * Going there and back costs as much as encoding, so only the rows and frames that have something on them do: the video
- * is cut into those stretches and the ones in between, and joined again.
+ * Lays the scenes over the footage. Normal bands convert each unique overlay picture once before `fps` into
+ * alpha-weighted `yuva420p` (via SIMD `zscale` for BT.709 matrix and exact 2x2 box-averaged premultiplied chroma)
+ * and blend directly onto the `yuv420p` footage, preserving coloured text edges and keeping untouched footage
+ * lossless without per-frame YUV<->RGB conversions. Bands with continuous per-frame animations (such as `wave@1`
+ * or `data-loop`) have no frame reuse, so they keep the original `scale` `gbrp` path instead.
  */
-function overlayChains({ width, fps }: ResolvedVideo, footage: string, overlay: string, bands: Band[], frames: number): string[] {
-  const parts: { from: number; to: number; band?: Band }[] = [];
+export function overlayChains({ width, height, fps, layers }: ResolvedVideo, footage: string, input: number, bands: Band[], frames: number, version = "unknown"): string[] {
+  const parts: { from: number; to: number; band?: Band; index?: number }[] = [];
   let done = 0;
-  for (const band of bands) {
+  bands.forEach((band, index) => {
     if (band.from > done) parts.push({ from: done, to: band.from });
-    parts.push({ from: band.from, to: band.to, band });
+    parts.push({ from: band.from, to: band.to, band, index });
     done = band.to;
-  }
+  });
   if (done < frames) parts.push({ from: done, to: frames });
 
   const labels = (name: string, count: number): string => Array.from({ length: count }, (_, i) => `[${name}${i}]`).join("");
-  const chains = [`${footage}format=yuv420p,split=${parts.length}${labels("part", parts.length)}`];
-  // A picture that stays for many frames is decoded once, and repeated here.
-  if (bands.length) chains.push(`${overlay}fps=${fps}:start_time=0,split=${bands.length}${labels("scene", bands.length)}`);
-  parts.forEach(({ from, to, band }, i) => {
+  const rects = bands.map((band) => bandRect(band, height));
+  const dual = bands.some((b) => b.strip) && bands.some((b) => !b.strip);
+  const chains = [
+    parts.length > 1
+      ? `${footage}format=yuv420p,split=${parts.length}${labels("part", parts.length)}`
+      : `${footage}format=yuv420p[part0]`,
+  ];
+
+  // Split each raw overlay track per active band before time-trimming, cropping and converting, so distant bands
+  // never convert their bounding union or pictures outside their time range.
+  const rawInput = new Map<number, string>();
+  let track = 0;
+  for (const narrow of [false, true]) {
+    const entries = bands.flatMap((band, index) => !!band.strip === narrow ? [{ index, rect: rects[index]! }] : []);
+    if (!entries.length) continue;
+    const active = entries.filter(({ rect }) => rect.bottom > rect.top);
+    if (active.length === 1) {
+      rawInput.set(active[0]!.index, `[${input}:v:${track}]`);
+    } else if (active.length > 1) {
+      chains.push(`[${input}:v:${track}]split=${active.length}${active.map(({ index }) => `[raw${index}]`).join("")}`);
+      for (const { index } of active) rawInput.set(index, `[raw${index}]`);
+    }
+    track++;
+  }
+
+  parts.forEach(({ from, to, band, index }, i) => {
     const cut = `trim=start_frame=${from}:end_frame=${to},${onFrames(fps)}`;
-    if (!band) return void chains.push(`[part${i}]${cut}[done${i}]`);
-    const rows = `crop=${width}:${band.bottom - band.top}:0:${band.top}`;
+    if (!band || index === undefined) return void chains.push(`[part${i}]${cut}[done${i}]`);
+    const rect = rects[index]!;
+    const bandHeight = rect.bottom - rect.top;
+    if (bandHeight <= 0) return void chains.push(`[part${i}]${cut}[done${i}]`);
+
+    const raw = rawInput.get(index)!;
+    // Dual-track movies cap held runs at 15 frames (mov.ts); keep 15 frames of lead when a band can start mid-hold.
+    const startFrame = dual ? Math.max(0, from - 15) : from;
+    const trimBounds = [
+      ...(startFrame > 0 ? [`start=${((startFrame - 0.5) / fps).toFixed(6)}`] : []),
+      ...(to < frames ? [`end=${((to + 0.5) / fps).toFixed(6)}`] : []),
+    ];
+    const preTrim = trimBounds.length ? `trim=${trimBounds.join(":")},` : "";
+    const padTop = Math.max(0, rect.srcTop - rect.top);
+    const padBottom = Math.max(0, rect.bottom - rect.srcBottom);
+    const cropY = Math.max(0, rect.top - rect.srcTop);
+    const srcHeight = rect.srcBottom - rect.srcTop;
+    const prep = padTop > 0 || padBottom > 0
+      ? `pad=${width}:${srcHeight + padTop + padBottom}:0:${padTop}:color=black@0,crop=${width}:${bandHeight}:0:${cropY},`
+      : cropY > 0 || bandHeight < srcHeight
+        ? `crop=${width}:${bandHeight}:0:${cropY},`
+        : "";
+
+    if (hasContinuousLayer(layers ?? [], from / fps, to / fps)) {
+      const above = `${raw}${preTrim}${prep}format=gbrap,fps=${fps}:start_time=0,${cut}[above${i}]`;
+      const toRgb = "scale=in_color_matrix=bt709:in_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,format=gbrp";
+      const toYuv = "scale=out_color_matrix=bt709:out_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,format=yuv420p";
+      if (rect.top === 0 && rect.bottom === height) {
+        chains.push(
+          `[part${i}]${cut},${toRgb}[below${i}]`,
+          above,
+          `[below${i}][above${i}]overlay=format=gbrp:alpha=straight:eof_action=pass,${toYuv}[done${i}]`,
+        );
+      } else {
+        chains.push(
+          `[part${i}]${cut},split[under${i}][rows${i}]`,
+          `[rows${i}]crop=${width}:${bandHeight}:0:${rect.top},${toRgb}[below${i}]`,
+          above,
+          `[below${i}][above${i}]overlay=format=gbrp:alpha=straight:eof_action=pass,${toYuv}[blended${i}]`,
+          `[under${i}][blended${i}]overlay=0:${rect.top}[done${i}]`,
+        );
+      }
+      return;
+    }
+
+    // On 7.1+ hold references to the merged picture instead of copying its planes on every
+    // frame. On 6.1 mergeplanes loses the last sample duration, so time each branch first.
+    // Use the conservative order for unrecognised versions and unverified 7.0 builds.
+    const afterMerge = Number.parseFloat(version) >= 7.1;
+    const clock = `fps=${fps}:start_time=0,${cut}`;
+    const before = afterMerge ? "" : `${clock},`;
+    const after = afterMerge ? `,${clock}` : "";
     chains.push(
-      `[part${i}]${cut},split[under${i}][rows${i}]`,
-      `[rows${i}]${rows},scale=in_color_matrix=bt709:in_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,format=gbrp[below${i}]`,
-      `[scene${bands.indexOf(band)}]${cut},${rows},format=gbrap[above${i}]`,
-      `[below${i}][above${i}]overlay=format=gbrp:alpha=straight:eof_action=pass,scale=out_color_matrix=bt709:out_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,format=yuv420p[blended${i}]`,
-      `[under${i}][blended${i}]overlay=0:${band.top}[done${i}]`,
+      `${raw}${preTrim}${prep}format=gbrap,split=3[b${index}a][b${index}b][b${index}c]`,
+      `[b${index}a]${before}extractplanes=a[b${index}al]`,
+      `[b${index}b]format=gbrp,zscale=matrix=709:range=limited,format=yuv444p,${before}extractplanes=y[b${index}y]`,
+      `[b${index}c]premultiply=inplace=1,scale=iw/2:ih/2:flags=area,unpremultiply=inplace=1,format=gbrp,zscale=matrix=709:range=limited,format=yuv444p,${before}extractplanes=u+v[b${index}u][b${index}v]`,
+      `[b${index}y][b${index}u][b${index}v][b${index}al]mergeplanes=map0s=0:map0p=0:map1s=1:map1p=0:map2s=2:map2p=0:map3s=3:map3p=0:format=yuva420p${after}[above${i}]`,
+      `[part${i}]${cut}[below${i}]`,
+      `[below${i}][above${i}]overlay=0:${rect.top}:format=yuv420:alpha=straight:eof_action=pass[done${i}]`,
     );
   });
   const join = parts.length > 1 ? `concat=n=${parts.length}:v=1:a=0,` : "";
   return [...chains, `${labels("done", parts.length)}${join}${onFrames(fps)},setparams=${BT709}[picture]`];
+}
+
+/** Layers that animate continuously every frame (`wave@1` or `data-loop`), yielding no frame reuse for pre-`fps` conversion. */
+function hasContinuousLayer(layers: ResolvedVideo["layers"], fromSec: number, toSec: number): boolean {
+  return layers.some((layer) =>
+    layer.start < toSec && layer.end > fromSec &&
+    (layer.template.id.startsWith("wave@") || layer.expanded.html.includes("data-loop="))
+  );
+}
+
+/**
+ * Even-aligned output row bounds for a band intersected with its source track (strip or full frame).
+ * Keeping both edges even aligns 2x2 chroma downsampling with the yuv420p chroma grid even when a strip starts on an odd row.
+ */
+function bandRect(band: Band, height: number): { top: number; bottom: number; srcTop: number; srcBottom: number } {
+  const srcTop = band.strip ? band.strip.top : 0;
+  const srcBottom = band.strip ? band.strip.top + band.strip.height : height;
+  const rawTop = Math.max(band.top, srcTop);
+  const rawBottom = Math.min(band.bottom, srcBottom);
+  if (rawBottom <= rawTop) return { top: 0, bottom: 0, srcTop, srcBottom };
+  const top = Math.max(0, rawTop - (rawTop % 2));
+  const bottom = Math.min(height - (height % 2), rawBottom + (rawBottom % 2));
+  return { top, bottom: bottom > top ? bottom : 0, srcTop, srcBottom };
 }
 
 /** Where an item is on the output: its first frame, its length, and the part of it inside the window. */
@@ -138,7 +264,17 @@ function span(item: { start: number; end: number }, fps: number, window: Window)
 }
 
 /** Clips that one decoder can serve in passing. `from` and `at` are seconds in the source. */
-interface Take { path: string; from: number; to: number; clips: { clip: ResolvedClip; at: number; span: ReturnType<typeof span> }[] }
+interface Take { path: string; from: number; to: number; clips: { clip: ResolvedClip; at: number; span: ReturnType<typeof span>; samples?: number[] }[] }
+
+function groupTakes(video: ResolvedVideo, groups: number[][]): Take[] {
+  const clip = video.clips[0]!;
+  return groups.map((group) => {
+    const first = group[0]!, frames = group.at(-1)! - first + 1;
+    const part = span(clip, video.fps, { first, frames });
+    const at = clip.from + (part.first / video.fps) * clip.speed;
+    return { path: clip.path, from: at, to: at + (part.frames / video.fps) * clip.speed, clips: [{ clip, at, span: part, samples: group }] };
+  });
+}
 
 /** Seeking decodes from the keyframe before, which is about this many seconds away. Smaller gaps are cheaper to play through. */
 const WORTH_A_SEEK = 3;

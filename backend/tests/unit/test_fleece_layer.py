@@ -288,12 +288,44 @@ def test_a_clip_is_planned_once_and_replayed_without_the_model(engine):
     assert engine.project["scenes"] == [HOOK, STAT]
 
 
+def test_only_the_final_encode_sees_the_logo_and_retries_keep_it(engine):
+    import io
+    from PIL import Image
+    from src.brand_logo import LogoOverlay, LogoTiming
+
+    mark = io.BytesIO()
+    Image.new("RGBA", (60, 30), (240, 120, 30, 255)).save(mark, "PNG")
+    logo = LogoOverlay(mark.getvalue(), 1, 0, 0.2, timing=LogoTiming(show_seconds=2, hide_seconds=3))
+    engine.behaviour["render"] = {"say": '{"ok":false}', "times": 1, "exit": 1}
+    result = engine.render(logo=logo)
+    assert [call["stage"] for call in engine.calls] == ["plan", "analyze", "render", "render"]
+    assert all("--logo" not in call["args"] for call in engine.calls[:2])
+    for call in engine.calls[2:]:
+        args = call["args"]
+        assert args[args.index("--logo-at") + 1] == "864,0"
+        assert args[args.index("--logo-cycle") + 1] == "2,3"
+        assert not Path(args[args.index("--logo") + 1]).exists()
+    assert "logo" not in engine.project and "logo" not in result.plan
+
+
 def test_the_key_and_nothing_else_of_ours_reaches_the_engine(engine):
     engine.render()
     plan, analyze, render = engine.calls
     assert plan["key"] == "test-key" and analyze["key"] is None and render["key"] is None
     assert all("AWS_SECRET_ACCESS_KEY" not in call["env"] for call in engine.calls)
     assert "test-key" not in json.dumps([call["args"] for call in engine.calls])
+
+
+@pytest.mark.parametrize("code", ["usage", "media-unreadable"])
+def test_text_samples_are_optional_on_older_engines_or_failed_writes(engine, code):
+    engine.render(zooms=False)
+    assert "--writing-step" not in engine.calls[1]["args"]
+    answer = {"ok": False, "problems": [{"code": code}]}
+    engine.behaviour["analyze"] = {"say": json.dumps(answer), "times": 2, "exit": 1}
+    engine.render()
+    attempts = [call["args"] for call in engine.calls if call["stage"] == "analyze"]
+    assert attempts[1][-3:-1] == ["--writing-step", "1.0"]
+    assert "--writing-step" not in attempts[2]
 
 
 WISH = {"id": "photo1", "start": "@w5", "end": "@w7 +0.2s", "from": 2.5, "to": 3.9, "shows": "cash", "named": False, "search": ["cash"]}
