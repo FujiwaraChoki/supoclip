@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import dynamic from "next/dynamic";
 import { useTranslations } from "next-intl";
 
 import { RedesignFilm } from "@/components/tours/redesign-film";
@@ -14,6 +15,11 @@ import { track } from "@/lib/datafast";
 import { crossesPages, dueTours, FEATURE_TOURS, TOUR_COOLDOWN_MS, TOUR_LAST_SHOWN_KEY, type FeatureTour, type TourFlag, type TourStep } from "@/lib/feature-tours";
 import type { Workflow } from "@/lib/workflows";
 import { WorkflowIcon } from "@/components/workflow-picker";
+
+const LearningStage = dynamic(() => import("@/components/tours/learning-stage").then((module) => module.LearningStage), {
+  ssr: false,
+  loading: () => <div className="aspect-[16/10] w-full bg-sidebar" />,
+});
 
 const SEEN_KEY = "supoclip.featureTour.seen";
 const HANDOFF_KEY = "supoclip.featureTour.handoff";
@@ -556,6 +562,7 @@ export function FeatureTourHost({ enabled, pathname, navigate, canStart = false,
           onOpenAutoFocus={(event) => { event.preventDefault(); showMe.current?.focus(); }}
         >
           {running.tour.media && <AnnouncementMedia media={running.tour.media} variantsUrl={running.preview ? running.tour.media.variants : undefined} />}
+          {running.tour.stage === "learning" && <LearningStage />}
           <div className="px-6 pb-6 pt-5">
             <span className="inline-flex rounded-full bg-brand/10 px-2 py-0.5 text-[11px] font-medium text-brand">{running.tour.audience === "new" ? t("welcomeBadge") : t("new")}</span>
             <DialogTitle className="mt-2 font-display text-xl tracking-tight">{t(`${keys}.title`)}</DialogTitle>

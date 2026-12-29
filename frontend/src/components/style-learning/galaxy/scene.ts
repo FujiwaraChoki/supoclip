@@ -100,10 +100,10 @@ const QUAD = DOTS + BALL + STARS;
  *
  * `host` is the whole screen, `box` the place for the words in it. The canvas reaches under whatever is left of the
  * screen, so the dust drifts out there. Answers null where the dots can't be drawn, and calls `onLost` when that
- * stops being possible.
+ * stops being possible. `contained`: it stays inside `host`, which may be growing into its place, like a dialog.
  */
-export function createGalaxy({ host, box, clips, onLost }: {
-  host: HTMLElement; box: HTMLElement; clips: GalaxyClip[]; onLost: (tooSlow: boolean) => void;
+export function createGalaxy({ host, box, clips, contained = false, onLost }: {
+  host: HTMLElement; box: HTMLElement; clips: GalaxyClip[]; contained?: boolean; onLost: (tooSlow: boolean) => void;
 }): Stage | null {
   const canvas = document.createElement("canvas");
   canvas.setAttribute("aria-hidden", "true");
@@ -155,10 +155,10 @@ export function createGalaxy({ host, box, clips, onLost }: {
     const outer = host.getBoundingClientRect();
     const inner = box.getBoundingClientRect();
     const before = JSON.stringify(size);
-    size.left = Math.max(0, outer.left);
-    size.width = outer.width;
-    size.height = outer.height;
-    size.foot = outer.bottom - inner.top;
+    size.left = contained ? 0 : Math.max(0, outer.left);
+    size.width = contained ? host.offsetWidth : outer.width;
+    size.height = contained ? host.offsetHeight : outer.height;
+    size.foot = contained ? box.offsetHeight : outer.bottom - inner.top;
     size.box = { x: inner.left - outer.left, y: inner.top - outer.top, width: inner.width, height: inner.height };
     if (JSON.stringify(size) === before) return;
     canvas.style.left = `${-size.left}px`;

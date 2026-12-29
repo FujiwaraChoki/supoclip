@@ -63,6 +63,8 @@ export type FeatureTour = {
     /** While choosing: candidate renders to compare in a preview (`?tour=<id>`), a JSON list of `{ slug, name }` beside `<slug>.webm|mp4|webp`. Remove once one is picked. */
     variants?: string;
   };
+  /** Drawn live over the opening announcement instead of a video (`components/tours/`). */
+  stage?: "learning";
   /** The opening is a dialog of its own instead of a title and two lines (`components/tours/`). */
   showcase?: "fleece" | "redesign";
   /** Other tours this one already explains, so nobody gets them again. */
@@ -239,6 +241,7 @@ export const FEATURE_TOURS: readonly FeatureTour[] = [
     audience: "granted",
     releasedAt: "2026-12-29T00:00:00Z",
     requiresFlag: "learn_from_clips",
+    stage: "learning",
     steps: [
       { target: "learn-presets", message: "intro", side: "bottom", intro: true },
       { target: "learn-from-clips", message: "add", side: "right", settingsSection: "presets" },
