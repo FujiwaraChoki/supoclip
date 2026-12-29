@@ -221,8 +221,8 @@ def local_orphan_candidates(storage: MediaStorage):
                 continue
             if path.is_file() and re.fullmatch(r"[A-Za-z0-9_-]{11}\.(?:mp4|webm|mkv|m4a|transcription\.mp3|assemblyai\.mp3|part)", path.name):
                 yield str(path), False
-            # Reclaim interrupted staging directories, including legacy providers.
-            elif path.is_dir() and path.name.startswith(("proxy-", "apify-", "rapidapi-", "oxy-", "videoscale-", "ytdl-")):
+            # Reclaim interrupted staging directories, including legacy providers, and clips of a learning that was killed.
+            elif path.is_dir() and path.name.startswith(("proxy-", "apify-", "rapidapi-", "oxy-", "videoscale-", "ytdl-", "learn-")):
                 if max((modified(p) for p in entries(path)), default=0) < cutoff:
                     yield str(path), True
     editor = root / "editor"

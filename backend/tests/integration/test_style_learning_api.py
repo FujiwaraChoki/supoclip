@@ -749,18 +749,13 @@ async def test_an_open_page_hears_everything_and_the_stream_ends_with_the_run(se
         assert (await send(client, run, films["3"])).status_code == 201
         [(clip_event, event, data)] = await heard(lines, 1)
         assert event == "clip" and data["clip"]["filename"] == "My clip.mp4"
-        assert await events.somebody_watches(run["id"])
+        # The stream may be open in a hidden tab: that is nobody watching.
+        assert not await events.somebody_watches(run["id"])
         assert database_engine.pool.checkedout() == 0
         await client.delete(f"{path}/clips/{data['clip']['id']}", headers=signed())
         await client.post(f"{path}/start", headers=signed())
         removed, started = await heard(lines, 2)
         assert removed[2] == {"removed": data["clip"]["id"]} and started[2]["run"]["status"] == "learning"
-    # The page is gone, and nobody is noted as watching.
-    for _ in range(100):
-        if not await events.somebody_watches(run["id"]):
-            break
-        await asyncio.sleep(0.05)
-    assert not await events.somebody_watches(run["id"])
 
     # Back again with the last id it saw, it misses nothing.
     async with server.stream("GET", f"{path}/events", headers={**signed(), "Last-Event-ID": clip_event}) as stream:
@@ -772,8 +767,6 @@ async def test_an_open_page_hears_everything_and_the_stream_ends_with_the_run(se
         # The server ends it: this returns although two more were asked for.
         rest = await asyncio.wait_for(heard(lines, 3), 10)
         assert [event[2]["run"]["status"] for event in rest] == ["ready"]
-    # Who saw the end needs no email about it.
-    assert await events.somebody_watches(run["id"])
     assert (await client.get(f"{path}/events", headers=signed())).status_code == 204
 
 
@@ -810,10 +803,15 @@ async def test_one_email_in_the_runs_language_unless_somebody_watches(client, le
     await new_run(client, locale="de-DE")
     run = await ready_run(client, films, db_session, names=("Ruhig <b>", "Laut"))
     row = await Repo.get_run(db_session, run["id"])
-    await events.watch(run["id"], "a page")
+    path, page = f"/style-learning/runs/{run['id']}/watching", {"watcher": "a-page-123"}
+    assert (await client.post(path, headers=signed("learner-other"), json=page)).status_code == 404
+    assert (await client.post(path, headers=signed(), json={"watcher": "a page"})).status_code == 422
+    assert not await events.somebody_watches(run["id"])
+    # A page that shows the run, also when it has just ended.
+    assert (await client.post(path, headers=signed(), json=page)).status_code == 204
     await notify.run_finished(db_session, row)
     assert outbox == []
-    await events.unwatch(run["id"], "a page")
+    assert (await client.post(path, headers=signed(), json={**page, "gone": True})).status_code == 204
 
     async def finished():
         async with AsyncSessionLocal() as db:

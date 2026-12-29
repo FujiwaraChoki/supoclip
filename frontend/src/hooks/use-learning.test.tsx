@@ -41,6 +41,32 @@ it("opens one stream however many listen, and closes it with the last one", asyn
   expect(FakeEventSource.all).toHaveLength(1);
 });
 
+it("says that somebody watches, only while the page can be seen and the run goes on", async () => {
+  vi.useFakeTimers();
+  const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const told = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url) === "/api/style-learning/runs/run/watching")
+    .map(([, init]) => JSON.parse(String(init?.body)) as { watcher: string; gone?: boolean });
+  const show = (visible: boolean) => { hidden.mockReturnValue(!visible); document.dispatchEvent(new Event("visibilitychange")); };
+  renderHook(() => useLiveLearning());
+  await pass(100);
+  expect(told()).toHaveLength(1);
+  expect(told()[0].watcher).toMatch(/^[A-Za-z0-9-]{8,64}$/);
+  await pass(15_000);
+  expect(told()).toHaveLength(2);
+  show(false);
+  expect(told()[2]).toEqual({ watcher: told()[0].watcher, gone: true });
+  await pass(60_000);
+  expect(told()).toHaveLength(3);
+  show(true);
+  expect(told()[3]).toEqual(told()[0]);
+  act(() => emit("run", { run: runOf([], { status: "ready" }) }));
+  await pass(60_000);
+  show(false);
+  expect(told()).toHaveLength(4);
+  hidden.mockRestore();
+});
+
 it("keeps what came in while an older answer was still on its way", async () => {
   const { result } = renderHook(() => { useLiveLearning(); return useLearning(); });
   await waitFor(() => expect(FakeEventSource.open).toHaveLength(1));

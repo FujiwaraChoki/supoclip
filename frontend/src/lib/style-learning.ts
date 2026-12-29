@@ -65,6 +65,9 @@ export const saveStyles = (run: string) => send<{ presets: ClipPreset[] }>(`/run
 /** What to say is changed, in plain words, on settings that aren't stored yet: the caller saves what comes back. */
 export const correctSettings = (body: { settings: ClipPreset["settings"]; instruction: string; locale: string }) =>
   send<{ settings: ClipPreset["settings"]; reply: string }>("/correct", json("POST", body));
+/** Tells the API that somebody sees this run in this tab, or with `gone` no longer: whoever just saw the end gets no email about it. */
+export const sayWatching = (run: string, watcher: string, gone = false) =>
+  send<void>(`/runs/${id(run)}/watching`, { ...json("POST", { watcher, ...(gone ? { gone } : {}) }), keepalive: true });
 export const posterUrl = (run: string, clip: string) => `${BASE}/runs/${id(run)}/clips/${id(clip)}/poster`;
 export const videoUrl = (run: string, clip: string) => `${BASE}/runs/${id(run)}/clips/${id(clip)}/video`;
 

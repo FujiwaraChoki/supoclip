@@ -11,9 +11,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
-from uuid import uuid4
 
-from anyio import CancelScope
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -296,37 +294,40 @@ async def stream_events(run_id: str, request: Request, db: AsyncSession = Depend
 
 
 async def _follow(run_id: str, cursor: str, request: Request):
-    watcher, over = uuid4().hex, False
-    await events.watch(run_id, watcher)
-    try:
-        # Something at once: the way to the browser holds the headers back until there is a body.
-        yield {"event": "ping", "data": "{}"}
-        async for event_id, event, data in events.listen(run_id, cursor):
-            if await request.is_disconnected():
-                return
-            await events.watch(run_id, watcher)
-            if event == "ping":
-                # The database has the last word, should the event that ended the run be lost.
-                ended = await _ended(run_id)
-                if ended is None:
-                    yield {"event": "ping", "data": "{}"}
-                    continue
-                event, data = "run", {"run": ended}
-            over = event == "run" and data["run"]["status"] not in LIVE_STATUSES
-            yield {**({"id": event_id} if event_id else {}), "event": event, "data": json.dumps(data, default=str)}
-            if over:
-                return
-    finally:
-        # Whoever saw the end stays noted until that runs out, so no email follows what they just saw.
-        if not over:
-            with CancelScope(shield=True):
-                await events.unwatch(run_id, watcher)
+    # Something at once: the way to the browser holds the headers back until there is a body.
+    yield {"event": "ping", "data": "{}"}
+    async for event_id, event, data in events.listen(run_id, cursor):
+        if await request.is_disconnected():
+            return
+        if event == "ping":
+            # The database has the last word, should the event that ended the run be lost.
+            ended = await _ended(run_id)
+            if ended is None:
+                yield {"event": "ping", "data": "{}"}
+                continue
+            event, data = "run", {"run": ended}
+        yield {**({"id": event_id} if event_id else {}), "event": event, "data": json.dumps(data, default=str)}
+        if event == "run" and data["run"]["status"] not in LIVE_STATUSES:
+            return
 
 
 async def _ended(run_id: str) -> Optional[dict[str, Any]]:
     async with AsyncSessionLocal() as db:
         run = await Repo.get_run(db, run_id)
         return await Repo.run_view(db, run) if run and run["status"] not in LIVE_STATUSES else None
+
+
+@router.post("/runs/{run_id}/watching", status_code=204)
+async def note_watching(run_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    """A page somebody can see says so every 15 s or so, and with ``gone`` that it is hidden now. No email follows what
+    somebody just saw. An open stream doesn't tell: it stays open in a hidden tab and on a closed laptop."""
+    run = await _own_run(run_id, request, db)
+    payload = await _read_json_object(request)
+    watcher = payload.get("watcher")
+    if not isinstance(watcher, str) or not re.fullmatch(r"[A-Za-z0-9-]{8,64}", watcher):
+        raise _no(422, "INVALID_WATCHER", "watcher must be 8 to 64 letters, digits or dashes")
+    await (events.unwatch if payload.get("gone") is True else events.watch)(run["id"], watcher)
+    return Response(status_code=204)
 
 
 @router.patch("/runs/{run_id}/styles/{style_id}")
