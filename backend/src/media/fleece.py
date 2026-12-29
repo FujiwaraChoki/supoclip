@@ -923,9 +923,13 @@ def _media(job: FleeceJob, chosen: Sequence[Mapping[str, Any]], work: Path) -> l
         wanted.append((picture, path, float(film) if is_film else None))
         if isinstance(picture.get("original"), (int, float)):
             # A moment of the recording. Another job may have a different part of it on its disk.
-            ready[index] = any(_own_film(job, float(picture["original"]) + later, path) and not _empty(path, picture.get("subject") or {})
-                               and not _slices_writing(path, picture.get("subject") or {})
-                               for later in ELSEWHERE_IN_IT)
+            subject = picture.get("subject") or {}
+            ready[index] = any(
+                _own_film(job, float(picture["original"]) + later, path)
+                and not _empty(path, subject, frames=(samples := _sample_film_frames(path)))
+                and not _slices_writing(path, subject, frames=samples)
+                for later in ELSEWHERE_IN_IT
+            )
     fetched = [i for i in range(len(wanted)) if i not in ready]
     saved = pictures.fetch_all([(str(wanted[i][0].get("url")), wanted[i][1], wanted[i][2]) for i in fetched]) if fetched else []
     ready.update((i, ok and not (wanted[i][2] is not None and pictures.subtitled(wanted[i][1]))) for i, ok in zip(fetched, saved))
@@ -943,25 +947,36 @@ EMPTY_LOOKS = (0.2, 0.5, 0.8)
 EMPTY_LEVELS = 11.0
 
 
-def _empty(film: Path, subject: Mapping[str, Any]) -> bool:
-    """Whether the upright part around ``subject`` shows next to nothing most of the time: a wall, a door, a blur."""
+def _sample_film_frames(film: Path) -> list[np.ndarray]:
+    """Frames of ``film`` at ``EMPTY_LOOKS``, decoded once for both ``_empty`` and ``_slices_writing``."""
     import cv2
 
     video = cv2.VideoCapture(str(film))
     try:
-        count, seen = int(video.get(cv2.CAP_PROP_FRAME_COUNT)), []
+        count, frames = int(video.get(cv2.CAP_PROP_FRAME_COUNT)), []
         for share in EMPTY_LOOKS:
             video.set(cv2.CAP_PROP_POS_FRAMES, int(count * share))
             ok, frame = video.read()
             if ok:
-                height, width = frame.shape[:2]
-                crop = min(width, round(height * 9 / 16))
-                left = int(min(max((subject.get("x", 0.25) + subject.get("w", 0.5) / 2) * width - crop / 2, 0), width - crop))
-                small = cv2.resize(cv2.cvtColor(frame[:, left:left + crop], cv2.COLOR_BGR2GRAY), (36, 64), interpolation=cv2.INTER_AREA)
-                seen.append(float(small.std()) < EMPTY_LEVELS)
-        return sum(seen) * 2 > len(seen)
+                frames.append(frame)
+        return frames
     finally:
         video.release()
+
+
+def _empty(film: Path, subject: Mapping[str, Any], *, frames: Optional[Sequence[np.ndarray]] = None) -> bool:
+    """Whether the upright part around ``subject`` shows next to nothing most of the time: a wall, a door, a blur."""
+    import cv2
+
+    sampled = _sample_film_frames(film) if frames is None else frames
+    seen = []
+    for frame in sampled:
+        height, width = frame.shape[:2]
+        crop = min(width, round(height * 9 / 16))
+        left = int(min(max((subject.get("x", 0.25) + subject.get("w", 0.5) / 2) * width - crop / 2, 0), width - crop))
+        small = cv2.resize(cv2.cvtColor(frame[:, left:left + crop], cv2.COLOR_BGR2GRAY), (36, 64), interpolation=cv2.INTER_AREA)
+        seen.append(float(small.std()) < EMPTY_LEVELS)
+    return sum(seen) * 2 > len(seen)
 
 
 SLICED_LINES = 2          # of writing that the edge of the crop goes through ...
@@ -970,30 +985,23 @@ SLICED_REACH = 0.02       # of the width that a line goes on beyond the edge
 SLICED_SHAPE = 0.85       # width by height of the widest cut-out a picture is shown in
 
 
-def _slices_writing(film: Path, subject: Mapping[str, Any]) -> bool:
+def _slices_writing(film: Path, subject: Mapping[str, Any], *, frames: Optional[Sequence[np.ndarray]] = None) -> bool:
     """Whether the part around ``subject`` cuts through a page, a chart or a headline: half of its words tell nothing."""
     import cv2
 
     from .caption_paint import detect_text_in_frame, join_pieces
 
-    video = cv2.VideoCapture(str(film))
-    try:
-        count, seen = int(video.get(cv2.CAP_PROP_FRAME_COUNT)), []
-        for share in EMPTY_LOOKS:
-            video.set(cv2.CAP_PROP_POS_FRAMES, int(count * share))
-            ok, frame = video.read()
-            if not ok:
-                continue
-            height, width = frame.shape[:2]
-            crop = min(1.0, height * SLICED_SHAPE / width)
-            left = min(max(subject.get("x", 0.25) + subject.get("w", 0.5) / 2 - crop / 2, 0.0), 1 - crop)
-            small = cv2.resize(frame, (640, round(640 * height / width)), interpolation=cv2.INTER_AREA)
-            cut = [x1 - x0 for x0, _, x1, _ in (line[:4] for line in join_pieces(detect_text_in_frame(small), width / height))
-                   if any(x0 < edge - SLICED_REACH and x1 > edge + SLICED_REACH for edge in (left, left + crop) if 0 < edge < 1)]
-            seen.append(len(cut) >= SLICED_LINES or max(cut, default=0.0) >= SLICED_HEADLINE)
-        return sum(seen) * 2 > len(seen)
-    finally:
-        video.release()
+    sampled = _sample_film_frames(film) if frames is None else frames
+    seen = []
+    for frame in sampled:
+        height, width = frame.shape[:2]
+        crop = min(1.0, height * SLICED_SHAPE / width)
+        left = min(max(subject.get("x", 0.25) + subject.get("w", 0.5) / 2 - crop / 2, 0.0), 1 - crop)
+        small = cv2.resize(frame, (640, round(640 * height / width)), interpolation=cv2.INTER_AREA)
+        cut = [x1 - x0 for x0, _, x1, _ in (line[:4] for line in join_pieces(detect_text_in_frame(small), width / height))
+               if any(x0 < edge - SLICED_REACH and x1 > edge + SLICED_REACH for edge in (left, left + crop) if 0 < edge < 1)]
+        seen.append(len(cut) >= SLICED_LINES or max(cut, default=0.0) >= SLICED_HEADLINE)
+    return sum(seen) * 2 > len(seen)
 
 
 def _own_film(job: FleeceJob, original: float, path: Path) -> bool:
@@ -1033,18 +1041,21 @@ WRITING_WIDTH = 480
 WRITING_LINES = 60      # in one look
 BUSY_STRIPS, BUSY_CELL, BUSY_EDGE = 32, 8, 12.0      # strips of the picture, pixels, levels of brightness
 BUSY_USUAL = 0.35       # of a strip: any picture of the world has that much in it
+COLOUR_SPARSE_MIN_SECONDS = 10.0
 
 
 def _busy(frame: Any) -> list[float]:
     """How much there is to see in every strip of a picture, from the top: 0 for a plain wall or a blurred copy, 1 for keys,
     buttons and other things that are detail all over."""
-    grey = frame.mean(axis=2)
-    tall, wide = grey.shape[0] // BUSY_CELL, grey.shape[1] // BUSY_CELL
-    cells = grey[:tall * BUSY_CELL, :wide * BUSY_CELL].reshape(tall, BUSY_CELL, wide, BUSY_CELL)
-    detailed = cells.std(axis=(1, 3)) > BUSY_EDGE
+    tall, wide = frame.shape[0] // BUSY_CELL, frame.shape[1] // BUSY_CELL
+    col_a, col_b = wide // 8, wide - wide // 8          # where captions stand
+    if tall <= 0 or col_b <= col_a:
+        return [0.0] * BUSY_STRIPS
+    grey = frame[:tall * BUSY_CELL, col_a * BUSY_CELL:col_b * BUSY_CELL].mean(axis=2, dtype=np.float32)
+    cells = grey.reshape(tall, BUSY_CELL, col_b - col_a, BUSY_CELL)
+    detailed = cells.var(axis=(1, 3)) > (BUSY_EDGE * BUSY_EDGE)
     edges = np.linspace(0, tall, BUSY_STRIPS + 1).round().astype(int)
-    middle = detailed[:, wide // 8:wide - wide // 8]      # where captions stand
-    rows = [middle[a:b] for a, b in zip(edges, edges[1:])]
+    rows = [detailed[a:b] for a, b in zip(edges, edges[1:])]
     return [round(max(0.0, float(row.mean()) - BUSY_USUAL) / (1 - BUSY_USUAL), 2) if row.size else 0.0 for row in rows]
 
 
@@ -1057,23 +1068,40 @@ def _colourless(base: Path, duration: float) -> bool:
     """Whether the footage is a black-and-white film. A photo of today in the middle of it, in colour or not, looks like a mistake."""
     try:
         width, height = ffprobe_video_size(base)
-        tall = int(COLOUR_WIDTH * height / width / 2) * 2
-        raw = subprocess.run(
-            ["ffmpeg", "-v", "error", "-threads", "2", "-i", str(base), "-an", "-vf",
-             f"fps={COLOUR_LOOKS / max(duration, 1.0):.6f},scale={COLOUR_WIDTH}:{tall}", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
-            capture_output=True, timeout=120, check=True).stdout
+        tall = max(2, int(COLOUR_WIDTH * height / width / 2) * 2)
+        rate = COLOUR_LOOKS / max(duration, 1.0)
+        raw = b""
+        if duration >= COLOUR_SPARSE_MIN_SECONDS:
+            period = 1.0 / float(f"{rate:.6f}")
+            picks = [max(0.0, min(duration - 0.05, (i + 0.5) * period - 1.0 / OUTPUT_FPS)) for i in range(COLOUR_LOOKS)]
+            cmd = ["ffmpeg", "-v", "error", "-nostdin"]
+            filters = []
+            for idx, ts in enumerate(picks):
+                cmd += ["-threads", "1", "-ss", f"{ts:.4f}", "-t", "0.25", "-i", str(base)]
+                filters.append(f"[{idx}:v:0]trim=end_frame=1,setpts=PTS-STARTPTS,scale={COLOUR_WIDTH}:{tall}[v{idx}]")
+            concat = "".join(f"[v{i}]" for i in range(len(picks))) + f"concat=n={len(picks)}:v=1:a=0[out]"
+            cmd += ["-an", "-sn", "-filter_complex_threads", "1", "-filter_complex", ";".join(filters) + ";" + concat,
+                    "-map", "[out]", "-fps_mode", "passthrough", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"]
+            probe_run = subprocess.run(cmd, capture_output=True, timeout=120, check=False)
+            if probe_run.returncode == 0 and len(probe_run.stdout) == COLOUR_LOOKS * COLOUR_WIDTH * tall * 3:
+                raw = probe_run.stdout
+        if not raw:
+            raw = subprocess.run(
+                ["ffmpeg", "-v", "error", "-nostdin", "-threads", "1", "-i", str(base), "-an", "-sn", "-vf",
+                 f"fps={rate:.6f},scale={COLOUR_WIDTH}:{tall}", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
+                capture_output=True, timeout=120, check=True).stdout
     except Exception as exc:  # noqa: BLE001 - the pictures then keep their colours
         logger.warning("fleece_colour_failed error=%s", type(exc).__name__)
         return False
     size = COLOUR_WIDTH * tall * 3
-    frames = np.frombuffer(raw, np.uint8)[:len(raw) // size * size].reshape(-1, COLOUR_WIDTH * tall, 3).astype(float)
+    frames = np.frombuffer(raw, np.uint8)[:len(raw) // size * size].reshape(-1, COLOUR_WIDTH * tall, 3).astype(np.int16)
     if not len(frames):
         return False
     # Red less green and blue less green: the same everywhere in a tinted film.
     apart = np.stack([frames[..., 2] - frames[..., 1], frames[..., 0] - frames[..., 1]], axis=-1)
     colour = (np.percentile(apart, 97, axis=1) - np.percentile(apart, 3, axis=1)).max(axis=1)
-    grey = frames.mean(axis=2)
-    return bool(np.percentile(colour, 80) < COLOUR_LEAST and ((grey > 35) & (grey < 215)).mean() >= COLOUR_GREYS)
+    grey_sum = frames.sum(axis=2)
+    return bool(np.percentile(colour, 80) < COLOUR_LEAST and ((grey_sum > 105) & (grey_sum < 645)).mean() >= COLOUR_GREYS)
 
 
 def _writing(base: Path, duration: float) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -1142,9 +1170,33 @@ def _looks_for_subjects(shots: Sequence[Mapping[str, Any]], faces: Sequence[Mapp
 
 def _look_at(base: Path, at: float) -> Optional[bytes]:
     """The finished base at this very moment: a frame early is another shot."""
-    done = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-threads", "2", "-ss", f"{at:.3f}", "-i", str(base), "-frames:v", "1", "-an",
+    done = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-threads", "1", "-ss", f"{at:.3f}", "-i", str(base), "-frames:v", "1", "-an",
                            "-vf", "scale=360:-2", "-q:v", "4", "-threads", "1", "-f", "mjpeg", "pipe:1"], capture_output=True, timeout=30, check=False)
     return done.stdout if done.returncode == 0 and len(done.stdout) > 500 else None
+
+
+def _look_at_many(base: Path, times: Sequence[float]) -> Optional[dict[float, bytes]]:
+    """Decode all subject JPEGs in one multi-seek FFmpeg process (bit-exact to ``_look_at``), or None to fall back."""
+    if len(times) < 2 or not base.is_file():
+        return None
+    try:
+        with tempfile.TemporaryDirectory(prefix="fleece-subj-") as folder:
+            cmd = ["ffmpeg", "-v", "error", "-nostdin"]
+            filters = []
+            for idx, ts in enumerate(times):
+                cmd += ["-threads", "1", "-ss", f"{ts:.3f}", "-t", "0.25", "-i", str(base)]
+                filters.append(f"[{idx}:v:0]trim=end_frame=1,setpts=PTS-STARTPTS,scale=360:-2[v{idx}]")
+            concat = "".join(f"[v{i}]" for i in range(len(times))) + f"concat=n={len(times)}:v=1:a=0,setpts=N/TB[out]"
+            cmd += ["-an", "-sn", "-filter_complex_threads", "1", "-filter_complex", ";".join(filters) + ";" + concat,
+                    "-map", "[out]", "-fps_mode", "passthrough", "-q:v", "4", "-threads", "1",
+                    "-f", "image2", str(Path(folder) / "s%03d.jpg")]
+            subprocess.run(cmd, capture_output=True, timeout=120, check=True)
+            files = sorted(Path(folder).glob("s*.jpg"))
+            if len(files) != len(times):
+                return None
+            return {ts: data for ts, path in zip(times, files) if len(data := path.read_bytes()) > 500}
+    except (OSError, subprocess.SubprocessError):
+        return None
 
 
 def _subjects(base: Path, found: Mapping[str, Any], duration: float, panels: bool = False) -> tuple[list[dict[str, float]], bool]:
@@ -1155,8 +1207,12 @@ def _subjects(base: Path, found: Mapping[str, Any], duration: float, panels: boo
     if not key or not times:
         return [], False
     try:
-        with ContextPool(max_workers=3) as pool:
-            pictures_at = [(t, jpeg) for t, jpeg in zip(times, pool.map(lambda t: _look_at(base, t), times)) if jpeg]
+        batched = _look_at_many(base, times)
+        if batched is not None:
+            pictures_at = [(t, batched[t]) for t in times if t in batched]
+        else:
+            with ContextPool(max_workers=3) as pool:
+                pictures_at = [(t, jpeg) for t, jpeg in zip(times, pool.map(lambda t: _look_at(base, t), times)) if jpeg]
         parts: list[Any] = []
         for number, (_, jpeg) in enumerate(pictures_at, start=1):
             parts += [f"Picture {number}:", jpeg]
