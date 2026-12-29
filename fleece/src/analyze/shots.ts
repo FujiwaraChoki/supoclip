@@ -89,7 +89,6 @@ function difference(sampleA: Sample, sampleB: Sample, limit?: number): number {
   const scaledPlain = (plain / len) * gain;
   if (scaledPlain < CUT) return scaledPlain;
   const sumsA = blockSums(sampleA), sumsB = blockSums(sampleB);
-  const maxTotal = limit === undefined ? Infinity : (limit * BLOCKS) / gain;
   let total = 0, predDx = 0, predDy = 0;
   for (let y = 0; y + BLOCK <= HEIGHT; y += BLOCK) {
     for (let x = 0; x + BLOCK <= WIDTH; x += BLOCK) {
@@ -130,7 +129,10 @@ function difference(sampleA: Sample, sampleB: Sample, limit?: number): number {
       predDx = bestX - x;
       predDy = bestY - y;
       total += best / BLOCK_BYTES;
-      if (total >= maxTotal) return (total / BLOCKS) * gain;
+      if (limit !== undefined) {
+        const soFar = (total / BLOCKS) * gain;
+        if (soFar >= limit) return soFar;
+      }
     }
   }
   return (total / BLOCKS) * gain;
