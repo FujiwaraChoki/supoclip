@@ -55,7 +55,9 @@ from ..edit_fx.contracts import (
 )
 from ..edit_fx.warp import Warp, build_warp, identity_warp
 from .broll_overlay import broll_overlay_graph
-from .ffmpeg import NO_CHAPTERS, build_final_video_encode_args, select_audio_stream_index, short_side_scale_filter
+from .ffmpeg import (
+    NO_CHAPTERS, build_final_video_encode_args, fleece_input_threads, select_audio_stream_index, short_side_scale_filter,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -442,8 +444,9 @@ def build_p2_command(job_path: Path, read_dirs: Sequence[Path]) -> list[str]:
 def _framing_input(input_path: Path) -> list[str]:
     # Fleece plans scenes in parallel with the base encode. Let those decoders
     # share the CPU, without changing the number of threads used by x264.
-    threads = "1" if fx_env.fleece_job() else str(FRAMING_THREADS)
-    return ["-filter_complex_threads", threads, "-threads", threads, "-i", str(input_path)]
+    threads = fleece_input_threads(input_path) if fx_env.fleece_job() else FRAMING_THREADS
+    limits = ["-filter_complex_threads", str(threads), "-threads", str(threads)] if threads else []
+    return [*limits, "-i", str(input_path)]
 
 
 def build_p3_command(*, video_input: list[str], input_path: Path, bus_path: Path | None, subs: str | None,

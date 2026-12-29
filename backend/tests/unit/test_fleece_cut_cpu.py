@@ -24,7 +24,7 @@ from tests.unit.fx_media.fx_chain_kit import chain_deps, plan, run_chain  # noqa
     (True, True, True, "6", None, "6"),
     (True, True, True, "auto", (1280, 720), "1"),
 ])
-def test_only_fleece_work_cuts_bound_the_decoder(tmp_path, monkeypatch, active, seekable, ephemeral, override, size, limit):
+def test_fleece_work_cut_and_base_decoder_limits(tmp_path, monkeypatch, active, seekable, ephemeral, override, size, limit):
     commands = []
 
     def probe(path):
@@ -46,6 +46,11 @@ def test_only_fleece_work_cuts_bound_the_decoder(tmp_path, monkeypatch, active, 
     for flag in ("-threads", "-filter_threads"):
         assert (early[early.index(flag) + 1] if flag in early else None) == limit
     assert command[command.index("-threads", command.index("-i")) + 1] == "4"
+    if ephemeral and seekable:
+        base = fx_chain._framing_input(tmp_path / "cut.mp4")
+        for flag in ("-threads", "-filter_complex_threads"):
+            expected = limit if active else str(fx_chain.FRAMING_THREADS)
+            assert (base[base.index(flag) + 1] if flag in base else None) == expected
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="requires FFmpeg")

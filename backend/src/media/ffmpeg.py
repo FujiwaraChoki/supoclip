@@ -1774,16 +1774,15 @@ def _with_fills(
     return [*input_args, *more], shown
 
 
-def _work_cut_threads(video_path: Path) -> int:
-    """Decoder budget for a plain Fleece work cut, which has no filter graph to trigger the usual limit."""
+def fleece_input_threads(video_path: Path) -> int:
+    """Decoder and filter budget for the Fleece work cut and the framed base."""
     raw = os.getenv("FFMPEG_FILTER_THREADS", "").strip()
     if raw:
         try:
             return max(0, int(raw))
         except ValueError:
             pass
-    # Audio stream selection has already cached the source probe. A single decoder
-    # can stall the encoder on high-resolution footage, before planning can start.
+    # A single decoder can stall the encoder on high-resolution footage.
     try:
         width, height = ffprobe_video_size(video_path)
     except (RuntimeError, OSError, subprocess.SubprocessError):
@@ -1828,7 +1827,7 @@ def render_source_ranges_ffmpeg(
         if graph:
             map_args = ["-filter_complex", ";".join(graph), "-map", shown, *map_args[2:]]
         elif ephemeral and seekable and fx_env.fleece_job():
-            threads = _work_cut_threads(video_path)
+            threads = fleece_input_threads(video_path)
             if threads:
                 input_args = ["-threads", str(threads), "-filter_threads", str(threads), *input_args]
         command = [
