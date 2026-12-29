@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-/** Fleece, for the accounts an admin gives it to: the tour on their next visit, and the switch it leads to. */
+/** Fleece, for the accounts an admin gives it to: the tour on their next visit, and the create screen it leads to. */
 
 const billing = {
   monetization_enabled: true, plan: "scale", subscription_status: "active", subscription_provider: "stripe",
@@ -41,7 +41,7 @@ async function mockApp(page: Page, fleece: boolean) {
 
 const TITLE = "The Best Clipping Engine on the Market";
 
-test("introduces Fleece on any page, then shows where it is switched on", async ({ page }) => {
+test("introduces Fleece on any page, then goes to the create screen", async ({ page }) => {
   const { events } = await mockApp(page, true);
   await page.goto("/list");
   const showcase = page.getByRole("dialog", { name: TITLE });
@@ -56,15 +56,16 @@ test("introduces Fleece on any page, then shows where it is switched on", async 
     if (process.env.SHOTS) { await page.waitForTimeout(3500); await page.screenshot({ path: `${process.env.SHOTS}/${chapter.slice(0, 7)}.png` }); }
   }
 
-  await showcase.getByRole("button", { name: /Show me where/ }).click();
+  await showcase.getByRole("button", { name: "Make a clip" }).click();
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByText("It’s already on for you")).toBeVisible();
-  await expect(page.getByRole("switch", { name: "Fleece" })).toBeChecked();
-  if (process.env.SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: `${process.env.SHOTS}/switch.png` }); }
-  await page.getByRole("button", { name: "Next", exact: true }).click();
   await expect(page.getByText("Now give it a video")).toBeVisible();
   if (process.env.SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: `${process.env.SHOTS}/try.png` }); }
   await page.getByRole("button", { name: "Done" }).click();
+  // The engine works in the background: the settings say how lively the edits are, not what makes them.
+  await page.locator('[data-tour="composer-settings"]').click();
+  await expect(page.getByText("Edits: Bold")).toBeVisible();
+  await expect(page.getByRole("switch", { name: "Fleece" })).toHaveCount(0);
+  if (process.env.SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: `${process.env.SHOTS}/settings.png` }); }
   await expect.poll(() => events.map(({ id, event }) => `${id} ${event}`)).toEqual(["fleece shown", "fleece completed"]);
 
   await page.goto("/list");
@@ -88,7 +89,7 @@ test("fits a phone", async ({ page }) => {
   await page.waitForTimeout(1200);
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/phone.png` });
   // The way on is on the screen without scrolling.
-  await expect(showcase.getByRole("button", { name: /Show me where/ })).toBeInViewport();
-  await showcase.getByRole("button", { name: /Show me where/ }).click();
-  await expect(page.getByText("It’s already on for you")).toBeVisible();
+  await expect(showcase.getByRole("button", { name: "Make a clip" })).toBeInViewport();
+  await showcase.getByRole("button", { name: "Make a clip" }).click();
+  await expect(page.getByText("Now give it a video")).toBeVisible();
 });

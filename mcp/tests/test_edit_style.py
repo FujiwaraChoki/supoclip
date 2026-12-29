@@ -72,12 +72,6 @@ def test_edit_style_passes_through_in_canonical_form(monkeypatch):
     assert body["caption_template"] == "behind_head"
 
 
-def test_a_no_to_graphics_is_sent(monkeypatch):
-    # An account that has Fleece gets it on every task that doesn't say.
-    for value in (True, False):
-        request, _ = _create(monkeypatch, intensity="bold", edit_style={"graphics": value})
-        assert request.await_args.kwargs["json_body"]["edit_style"] == {"graphics": value, "intensity": "bold"}
-
 
 def test_intensity_inside_edit_style_alone(monkeypatch):
     request, _ = _create(monkeypatch, edit_style={"intensity": "subtle", "progress_bar": True})

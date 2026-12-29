@@ -197,7 +197,7 @@
     "soundOn": "Ligar o som",
     "soundOff": "Desligar o som",
     "later": "Mais tarde",
-    "showMe": "Mostrar onde fica 👀",
+    "showMe": "Criar um clipe",
     "intro": {
       "title": "O melhor motor de clipes do mercado",
       "body": "O Fleece é o nosso próprio motor de vídeo. Ele não só corta e legenda o seu vídeo: ele assiste, encontra a história e edita como uma pessoa faria."
@@ -226,13 +226,9 @@
       "frame": "Mostra o que importa",
       "ending": "Termina no ponto certo"
     },
-    "switch": {
-      "title": "Já está ligado para você",
-      "body": "Todo clipe novo é feito com o Fleece. Este botão desliga, e os níveis abaixo definem o quanto a edição é animada. As fotos vêm de bibliotecas livres; algumas mostram o nome de quem fotografou."
-    },
     "try": {
       "title": "Agora dê um vídeo a ele",
-      "body": "Cole um link e aperte a seta. Podcasts, games, esportes, culinária: traga o que tiver. Pode demorar um pouco mais do que antes, porque o Fleece confere o próprio trabalho."
+      "body": "Não precisa ligar nada: a partir de agora seus clipes são feitos com o Fleece. Cole um link e aperte a seta. Pode demorar um pouco mais do que antes, porque o Fleece confere o próprio trabalho."
     }
   }
 }

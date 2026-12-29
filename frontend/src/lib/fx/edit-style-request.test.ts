@@ -96,29 +96,21 @@ describe("send-time sanitiser", () => {
       .toEqual({ caption_template: "default", edit_style: { intensity: "bold", reactions: true } });
   });
 
-  it("sends animated graphics only while this account may use them: the server refuses the request otherwise", () => {
-    const withGraphics = { ...bold, graphics: true };
-    const send = (info: Parameters<typeof fxCreateFields>[1]) => fxCreateFields({ editStyle: withGraphics, captionTemplate: "default" }, info).edit_style;
-    expect(send({ enabled: true, graphics_available: true })).toEqual({ intensity: "bold", graphics: true });
-    expect(send({ enabled: true, graphics_available: false })).toEqual({ intensity: "bold" });
-    expect(send({ enabled: true })).toEqual({ intensity: "bold" });
-    // A no is sent too: this server turns an omitted one on.
-    expect(fxCreateFields({ editStyle: { ...bold, graphics: false }, captionTemplate: "default" }, { enabled: true, graphics_available: true }).edit_style)
-      .toEqual({ intensity: "bold", graphics: false });
-    expect(fxCreateFields({ editStyle: { ...DEFAULT_EDIT_STYLE, graphics: true }, captionTemplate: "default" }, { enabled: true, graphics_available: true }).edit_style)
-      .toBeUndefined();
+  it("never asks for an engine: the server decides, also for what was remembered or stored", () => {
+    for (const graphics of [true, false]) {
+      expect(parseEditStylePreference({ intensity: "max", graphics })).toEqual({ intensity: "max" });
+      expect(readEditStyle({ intensity: "max", graphics })).not.toHaveProperty("graphics");
+    }
     expect(parseEditStylesInfo({ ...ENABLED, graphics_available: true }).graphics_available).toBe(true);
     expect(parseEditStylesInfo(ENABLED).graphics_available).toBe(false);
-    expect(parseEditStylePreference({ intensity: "max", graphics: true })).toEqual({ intensity: "max", graphics: true });
   });
 
-  it("starts an account that has Fleece with it on, until it chooses otherwise", () => {
-    expect(withFleeceDefault(DEFAULT_EDIT_STYLE)).toMatchObject({ intensity: "bold", graphics: true });
-    expect(withFleeceDefault({ ...DEFAULT_EDIT_STYLE, intensity: "max", music: false })).toMatchObject({ intensity: "max", graphics: true, music: false });
-    for (const chosen of [{ ...bold, graphics: false }, { ...DEFAULT_EDIT_STYLE, graphics: true }]) {
-      const stored = parseEditStylePreference(JSON.parse(JSON.stringify(editStylePreference(chosen))));
-      expect(withFleeceDefault({ ...DEFAULT_EDIT_STYLE, ...stored })).toEqual(chosen);
-    }
+  it("starts an account that has Fleece with edits on, and remembers when it chose none", () => {
+    expect(withFleeceDefault(DEFAULT_EDIT_STYLE)).toEqual({ ...DEFAULT_EDIT_STYLE, intensity: "bold" });
+    expect(withFleeceDefault({ ...DEFAULT_EDIT_STYLE, intensity: "max", music: false })).toMatchObject({ intensity: "max", music: false });
+    expect(editStylePreference(DEFAULT_EDIT_STYLE)).toEqual({});
+    const off = editStylePreference(DEFAULT_EDIT_STYLE, true);
+    expect(parseEditStylePreference(JSON.parse(JSON.stringify(off)))).toEqual({ intensity: "off" });
   });
 
   it.each([
@@ -157,7 +149,6 @@ describe("stored styles", () => {
     expect(editStylePreference({ ...bold, music_mood: "dark" })).toEqual({ intensity: "bold", music_mood: "dark" });
     expect(parseEditStylePreference({ intensity: "subtle", sfx: false, zooms: "yes", nope: true })).toEqual({ intensity: "subtle", sfx: false });
     expect(parseEditStylePreference({})).toBeUndefined();
-    expect(parseEditStylePreference({ intensity: "off" })).toBeUndefined();
     expect(parseEditStylePreference("bold")).toBeUndefined();
   });
 });

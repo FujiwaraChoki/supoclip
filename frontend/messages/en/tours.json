@@ -197,7 +197,7 @@
     "soundOn": "Turn the sound on",
     "soundOff": "Turn the sound off",
     "later": "Later",
-    "showMe": "Show me where 👀",
+    "showMe": "Make a clip",
     "intro": {
       "title": "The Best Clipping Engine on the Market",
       "body": "Fleece is our own video engine. It doesn’t just cut and caption your video: it watches it, finds the story and edits it like a person would."
@@ -226,13 +226,9 @@
       "frame": "Shows what matters",
       "ending": "Ends on the point"
     },
-    "switch": {
-      "title": "It’s already on for you",
-      "body": "Every new clip is made with Fleece. This switch turns it off, and the levels below set how lively the edits are. Photos come from free libraries; some show the photographer’s name."
-    },
     "try": {
       "title": "Now give it a video",
-      "body": "Paste a link and press the arrow. Podcasts, gaming, sport, cooking: bring what you have. It can take a little longer than before, because Fleece checks its work."
+      "body": "There’s nothing to switch on: your clips are made with Fleece from now on. Paste a link and press the arrow. It can take a little longer than before, because Fleece checks its work."
     }
   }
 }

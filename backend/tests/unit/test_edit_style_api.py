@@ -218,46 +218,28 @@ async def test_edit_styles_reports_the_flag_and_the_choices(user, flag, monkeypa
     assert flag.mock.await_args.kwargs == {"platform": "ios", "user_id": "user-1"}
 
 
-async def test_edit_styles_offer_graphics_only_with_both_flags(user, flag):
-    for value, graphics, offered in ((True, True, True), (True, False, False), (False, True, False)):
+async def test_edit_styles_say_who_has_fleece_and_never_offer_it(user, flag):
+    for value, graphics, has_it in ((True, True, True), (True, False, False), (False, True, False)):
         flag.value, flag.graphics = value, graphics
         answer = (await _request("GET", "/tasks/edit-styles")).json()
-        assert answer["graphics_available"] is offered
-        assert answer["defaults"].get("graphics") == (True if offered else None)
-        assert ({"key": "graphics", "type": "bool", "default": True} in answer["settings"]) is offered
-    # An image without the engine offers nothing it cannot draw, not even to admins.
+        assert answer["graphics_available"] is has_it
+        assert "graphics" not in answer["defaults"] and "graphics" not in [setting["key"] for setting in answer["settings"]]
+    # An image without the engine cannot draw it, not even for admins.
     flag.value, flag.graphics, flag.installed = True, True, False
     assert (await _request("GET", "/tasks/edit-styles")).json()["graphics_available"] is False
 
 
-async def test_create_with_graphics_needs_its_own_flag(user, billing, flag):
-    flag.value = True
-    body = {"edit_style": {"intensity": "bold", "graphics": True}}
-    refused = await _create(body)
-    assert (refused.status_code, refused.json()["detail"]["code"]) == (403, "GRAPHICS_NOT_AVAILABLE")
-    assert billing.calls == []
-    flag.graphics = True
-    await _create(body)
-    assert len(billing.calls) == 1
-
-
-async def test_settings_gate_graphics_only_when_they_are_switched_on(settings_route, flag):
-    flag.value = True
-    bold, graphics = {"intensity": "bold"}, {"intensity": "bold", "graphics": True}
-    refused, service, _ = await settings_route({"edit_style": bold}, {"edit_style": graphics})
-    assert (refused.status_code, refused.json()["detail"]["code"]) == (403, "GRAPHICS_NOT_AVAILABLE")
-    service.update_task_settings.assert_not_awaited()
-    for record, body in ((graphics, {"font_size": 40}), (graphics, {"edit_style": {**graphics, "music": False}}), (graphics, {"edit_style": bold})):
-        response, _, _ = await settings_route({"edit_style": record}, body)
+@pytest.mark.parametrize("has_it", [True, False])
+@pytest.mark.parametrize("asked", [{}, {"graphics": True}, {"graphics": False}])
+async def test_changed_edits_use_the_engine_of_the_account(settings_route, flag, has_it, asked):
+    flag.value, flag.graphics = True, has_it
+    for stored in ({"intensity": "bold"}, {"intensity": "bold", "graphics": True}):
+        response, service, _ = await settings_route({"edit_style": stored}, {"edit_style": {"intensity": "max", **asked}})
         assert response.status_code == 200, response.text
-
-
-async def test_settings_from_a_client_without_graphics_keep_them(settings_route, flag):
-    flag.value = True
-    stored = {"edit_style": {"intensity": "bold", "graphics": True}}
-    for sent, kept in (({"intensity": "max"}, True), ({"intensity": "max", "graphics": False}, False)):
-        _, service, _ = await settings_route(stored, {"edit_style": sent})
-        assert _update_call(service)[1]["edit_style"].get("graphics", False) is kept
+        assert _update_call(service)[1]["edit_style"].get("graphics", False) is has_it
+    # Without new edits a project stays as it was made.
+    response, _, _ = await settings_route({"edit_style": {"intensity": "bold", "graphics": True}}, {"font_size": 40})
+    assert response.status_code == 200, response.text
 
 
 async def test_edit_styles_needs_authentication(monkeypatch):
@@ -404,7 +386,8 @@ async def test_settings_turning_off_or_keeping_fx_is_never_gated(settings_route,
     response, service, _ = await settings_route(record, body)
 
     assert response.status_code == 200, response.text
-    flag.mock.assert_not_awaited()
+    # Changed edits ask which engine the account has; that never blocks anything.
+    assert "dynamic_edits" not in [call.args[1] for call in flag.mock.await_args_list]
     _, kwargs = _update_call(service)
     if stored_style is None:
         assert "edit_style" not in kwargs

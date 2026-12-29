@@ -197,7 +197,7 @@
     "soundOn": "Nyalakan suara",
     "soundOff": "Matikan suara",
     "later": "Nanti",
-    "showMe": "Tunjukkan tempatnya 👀",
+    "showMe": "Buat klip",
     "intro": {
       "title": "Mesin Clipping Terbaik di Pasaran",
       "body": "Fleece adalah mesin video buatan kami sendiri. Bukan cuma memotong dan memberi takarir: ia menonton videomu, menemukan ceritanya, lalu mengeditnya seperti seorang editor."
@@ -226,13 +226,9 @@
       "frame": "Menampilkan yang penting",
       "ending": "Berakhir tepat di intinya"
     },
-    "switch": {
-      "title": "Sudah aktif untukmu",
-      "body": "Setiap klip baru dibuat dengan Fleece. Tombol ini mematikannya, dan tingkat di bawahnya mengatur seberapa ramai editannya. Foto berasal dari pustaka bebas; sebagian menampilkan nama fotografernya."
-    },
     "try": {
       "title": "Sekarang beri ia video",
-      "body": "Tempel tautan dan tekan panah. Podcast, gim, olahraga, memasak: bawa apa saja. Prosesnya bisa sedikit lebih lama dari biasanya, karena Fleece memeriksa hasil kerjanya."
+      "body": "Tidak ada yang perlu diaktifkan: mulai sekarang klipmu dibuat dengan Fleece. Tempel tautan dan tekan panah. Prosesnya bisa sedikit lebih lama dari biasanya, karena Fleece memeriksa hasil kerjanya."
     }
   }
 }

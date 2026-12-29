@@ -198,7 +198,7 @@ describe("FeatureTourHost: a feature an admin gave this account", () => {
     id: "fleece", audience: "granted", requiresFlag: "fleece", showcase: "fleece",
     steps: [
       { target: "app", message: "intro", intro: true },
-      { path: "/", target: "edit-graphics", message: "switch", settingsSection: "edits" },
+      { path: "/", target: "composer-source", message: "try" },
     ],
   });
   /** The Library: a page no other tour starts on. */
@@ -228,7 +228,7 @@ describe("FeatureTourHost: a feature an admin gave this account", () => {
   it("goes to the create screen to show where it is", async () => {
     const navigate = vi.fn();
     render(<Library navigate={navigate} />);
-    fireEvent.click(await screen.findByRole("button", { name: /Show me where/ }, { timeout: 2500 }));
+    fireEvent.click(await screen.findByRole("button", { name: "Make a clip" }, { timeout: 2500 }));
     await waitFor(() => expect(navigate).toHaveBeenCalledWith("/"));
   });
 

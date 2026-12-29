@@ -132,7 +132,6 @@ export function EditIntensity({ value, onChange, info, disabled, children }: {
   const intensities = INTENSITIES.filter((level) => info.intensities.includes(level));
   const set = <K extends keyof EditStyle>(key: K, next: EditStyle[K]) => onChange({ ...value, [key]: next });
   const active = value.intensity !== "off";
-  const fleece = active && value.graphics === true;
   const [fineTune, setFineTune] = useState(false);
   const tuned = FINE_TUNE_KEYS.filter((key) => (key !== "reactions" || info.reactions_available) && value[key] !== info.defaults[key]).length;
 
@@ -171,19 +170,6 @@ export function EditIntensity({ value, onChange, info, disabled, children }: {
   return (
     <div className="space-y-4">
       <style>{METER_CSS}</style>
-      {info.graphics_available && (
-        <div data-tour="edit-graphics" className={cn("rounded-xl border px-3 transition-colors", fleece && "border-brand/40 bg-brand/5")}>
-          <OptionRow
-            id="edit-graphics"
-            label={t("edits.fleece.name")}
-            hint={t("edits.fleece.hint")}
-            checked={fleece}
-            // Fleece is part of the edits, so asking for it turns the edits on.
-            onChange={(checked) => onChange({ ...value, graphics: checked, intensity: checked && !active ? "bold" : value.intensity })}
-            disabled={disabled}
-          />
-        </div>
-      )}
       <div role="radiogroup" aria-label={t("edits.title")} data-tour="edit-intensity" className="grid grid-cols-2 gap-2">
         {intensities.map((level, index) => {
           const checked = value.intensity === level;
