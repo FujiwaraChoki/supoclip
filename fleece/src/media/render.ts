@@ -54,28 +54,35 @@ async function logoFilters(logo: OutputLogo, input: number, video: ResolvedVideo
   ];
 }
 
-// Most of the work of a finer motion search goes into saving bytes. Keep the lookahead,
-// macroblock tree, adaptive quantization and deblocking, which protect detail and gradients.
-// Keep scene-cut detection and CABAC to avoid carrying a poor prediction through a cut or bloating the upload.
-const DEFAULT_ENCODING = [
-  "-preset", "superfast", "-mbtree", "1", "-rc-lookahead", "10",
-  "-x264-params", "subme=0:b-adapt=0:weightp=0:weightb=0",
-];
+const DEFAULT_CRF = 17;
+
+function compression({ preset, crf = DEFAULT_CRF }: RenderOptions): string[] {
+  if (preset) return ["-preset", preset, "-bf", "2"];
+  // At upload quality we can predict from earlier frames only. Simple weighted prediction
+  // protects fades and a lower qcomp limits file growth on talking heads. Under heavier
+  // compression, keep the two B-frames and full adaptive quantization for dark gradients.
+  const forward = crf <= 21;
+  return [
+    "-preset", "superfast", "-bf", forward ? "0" : "2", "-mbtree", "1", "-rc-lookahead", "10",
+    "-x264-params", forward ? "subme=0:weightp=1:qcomp=0.45:aq-strength=0.75" : "subme=0:b-adapt=0:weightp=0:weightb=0",
+  ];
+}
 
 /** At up to 1080p the decoder, filters and encoder can share the budget, since all three run at once. */
-export function encodingFor(pixels: number, { preset, threads = Math.min(4, availableParallelism()) }: RenderOptions) {
+export function encodingFor(pixels: number, options: RenderOptions) {
+  const { preset, threads = Math.min(4, availableParallelism()) } = options;
   const share = !preset && pixels <= 1920 * 1080;
   return {
     decoder: share ? Math.ceil(threads / 2) : threads,
     filters: share ? Math.ceil(threads / 4) : threads,
     encoder: share ? Math.ceil(threads / 4) : threads,
-    args: preset ? ["-preset", preset] : DEFAULT_ENCODING,
+    args: compression(options),
   };
 }
 
 /** Footage, B-roll, overlay and soundtrack to the finished MP4, in one FFmpeg run. */
 export async function renderVideo(video: ResolvedVideo, overlay: string | undefined, soundtrack: string, out: string, options: RenderOptions = {}): Promise<void> {
-  const { crf = 17, details, signal, timeoutMs, onFrames } = options;
+  const { crf = DEFAULT_CRF, details, signal, timeoutMs, onFrames } = options;
   const encoding = encodingFor(video.width * video.height, options);
   const graph = await buildGraph(video, overlay, { first: 0, frames: video.frames }, encoding.decoder, { details });
   const { logo } = options;
@@ -100,8 +107,8 @@ export async function renderVideo(video: ResolvedVideo, overlay: string | undefi
       "-frames:v", String(video.frames), "-r", String(video.fps), "-fps_mode", "cfr",
       "-c:v", "libx264", ...encoding.args, "-crf", String(crf),
       "-profile:v", "high", "-pix_fmt", "yuv420p", "-threads", String(encoding.encoder),
-      // What YouTube asks for: closed GOPs of half a second to two, two B-frames. aq-mode 3 keeps dark skin and gradients from banding.
-      "-g", String(Math.round(video.fps * 2)), "-bf", "2", "-flags", "+cgop", "-aq-mode", "3",
+      // Closed GOPs of up to two seconds. AQ mode 3 protects dark skin and gradients from banding.
+      "-g", String(Math.round(video.fps * 2)), "-flags", "+cgop", "-aq-mode", "3",
       "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
       "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
       "-movflags", "+faststart", "-f", "mp4", fileUrl(draft),

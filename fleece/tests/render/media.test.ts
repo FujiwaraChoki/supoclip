@@ -101,11 +101,20 @@ test("the default encoder keeps detail and frame timing across hard cuts at uplo
     .filter((frame: { media_type: string }) => frame.media_type === "video");
   assert.equal(frames.length, 90);
   assert.ok(frames[0].key_frame && frames.slice(1, 61).some((frame: { key_frame: number }) => frame.key_frame));
-  assert.ok(frames.some((frame: { pict_type: string }) => frame.pict_type === "B"));
+  assert.ok(frames.every((frame: { pict_type: string }) => ["I", "P"].includes(frame.pict_type)));
   const stats = ffmpeg("-i", src, "-i", out, "-filter_complex", "[0:v][1:v]ssim=stats_file=-", "-an", "-f", "null", "-").toString();
   const scores = Array.from(stats.matchAll(/All:([\d.]+)/g), (match) => Number(match[1]));
   assert.equal(scores.length, frames.length);
   assert.ok(Math.min(...scores) > 0.98, `lowest frame SSIM ${Math.min(...scores)}`);
+});
+
+test("an explicit preset and higher compression keep bidirectional prediction", async () => {
+  for (const options of [{ preset: "superfast" }, { crf: 28 }] as const) {
+    const out = await render(makeVideo([fit(at("counter.mp4"), 0, 1.5)], small), undefined, options);
+    const frames = ffprobe(out, "frame=pict_type").frames;
+    assert.ok(frames.some((frame: { pict_type: string }) => frame.pict_type === "B"));
+    assert.deepEqual(readCounter(out, FIT_CROP), range(0, 45));
+  }
 });
 
 test("rotated, anamorphic and odd-sized sources keep their shape", async () => {
