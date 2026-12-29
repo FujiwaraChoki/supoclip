@@ -13,6 +13,8 @@ from typing import Annotated, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
+from .own_look import OwnLook
+
 EDIT_FX_VERSION = "fx-v2"     # bump when resolver output changes for the same inputs
 BEATS_VERSION = "beats-v3"    # bump when the beat prompt, schema or validation changes (the cache key; EditBeats.version
                               # stays the stored schema version "beats-v1")
@@ -101,6 +103,7 @@ class EditStyle(_Strict):
     wait_for_it: bool = True
     reactions: bool = False          # GIF/meme inserts: opt-in, needs REACTIONS_PROVIDER + key
     graphics: bool = False           # animated graphics, titles and captions drawn by Fleece; needs the `fleece` flag
+    look: Optional[OwnLook] = None   # the creator's own captions and title; drawn by Fleece only
 
     @property
     def active(self) -> bool:
@@ -111,14 +114,18 @@ class EditStyle(_Strict):
         if not self.active:
             return {}
         fields = type(self).model_fields
-        return {k: getattr(self, k) for k in sorted(fields) if k == "intensity" or getattr(self, k) != fields[k].default}
+        data = {k: getattr(self, k) for k in sorted(fields) if k == "intensity" or getattr(self, k) != fields[k].default}
+        if self.look is not None:
+            data["look"] = self.look.model_dump()
+        return data
 
     @model_serializer(mode="wrap")
-    def _omit_unset_graphics(self, handler):
-        # Plans and drafts without graphics stay byte-identical to what older releases wrote and read.
+    def _omit_unset(self, handler):
+        # Plans and drafts without graphics or a look stay byte-identical to what older releases wrote and read.
         data = handler(self)
-        if not data.get("graphics"):
-            data.pop("graphics", None)
+        for key in ("graphics", "look"):
+            if not data.get(key):
+                data.pop(key, None)
         return data
 
     def fingerprint(self) -> str:

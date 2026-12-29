@@ -1,4 +1,6 @@
 // Mirror of backend/src/edit_fx/contracts.py. Keep names, literals and defaults identical.
+import type { OwnLook } from "../../own-look";
+
 export const EDIT_FX_VERSION = "fx-v2";
 export const FX_SCENE_VERSION = 1;
 export const FPS = 30;
@@ -55,6 +57,8 @@ export interface EditStyle {
    * and studio drafts carry the whole default style.
    */
   graphics?: boolean;
+  /** The creator's own captions and title, learned from their clips. Only Fleece draws it; nothing in here does. */
+  look?: OwnLook;
 }
 export const DEFAULT_EDIT_STYLE: EditStyle = {
   intensity: "off", sfx: true, music: true, music_mood: "auto", zooms: true, shake: true, transitions: true,
@@ -68,7 +72,7 @@ export function editStyleToJson(style: EditStyle): Partial<EditStyle> {
   const defaults = DEFAULT_EDIT_STYLE as unknown as Record<string, unknown>;
   const values = style as unknown as Record<string, unknown>;
   // Same order as Python's sorted(dumped): code-point order of the keys, only the declared fields.
-  const keys = [...Object.keys(DEFAULT_EDIT_STYLE), "graphics"].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const keys = [...Object.keys(DEFAULT_EDIT_STYLE), "graphics", "look"].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   for (const key of keys) {
     if (key === "intensity" || (values[key] !== undefined && values[key] !== (defaults[key] ?? false))) out[key] = values[key];
   }

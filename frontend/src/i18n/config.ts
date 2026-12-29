@@ -18,6 +18,8 @@ export const NAMESPACES = [
   "billing",
   "home",
   "library",
+  "learning",
+  "styles",
   "task", "tours",
   "agent",
   "onboarding",

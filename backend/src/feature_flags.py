@@ -40,6 +40,7 @@ PEBBLE_ONBOARDING = "pebble_onboarding"
 LIVE_CLIPPING = "live_clipping"
 WHOLE_VIDEO_PARTS = "whole_video_parts"
 FLEECE = "fleece"
+LEARN_FROM_CLIPS = "learn_from_clips"
 CANARY_WORKER = "canary_worker"
 
 
@@ -65,6 +66,7 @@ DEFAULT_FLAGS: dict[str, FeatureFlag] = {
     LIVE_CLIPPING: FeatureFlag(LIVE_CLIPPING),
     WHOLE_VIDEO_PARTS: FeatureFlag(WHOLE_VIDEO_PARTS),
     FLEECE: FeatureFlag(FLEECE),
+    LEARN_FROM_CLIPS: FeatureFlag(LEARN_FROM_CLIPS),
     CANARY_WORKER: FeatureFlag(CANARY_WORKER),
 }
 

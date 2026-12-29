@@ -87,11 +87,11 @@ def read_edit_style(raw: object) -> EditStyle:
 
 
 def edit_style_schema() -> list[dict]:
-    """The settings menu for ``GET /tasks/edit-styles``: every ``EditStyle`` key except ``intensity``, in
-    declaration order, as ``{"key", "type": "bool"|"enum", "default", "choices"?}``."""
+    """The settings menu for ``GET /tasks/edit-styles``: every ``EditStyle`` key except ``intensity``
+    and ``look``, in declaration order, as ``{"key", "type": "bool"|"enum", "default", "choices"?}``."""
     schema: list[dict] = []
     for key, field in EditStyle.model_fields.items():
-        if key == "intensity":
+        if key in ("intensity", "look"):   # a look is learned from clips, not picked in this menu
             continue
         annotation = field.annotation
         if annotation is bool:

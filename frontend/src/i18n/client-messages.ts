@@ -17,6 +17,8 @@ export const CORE_CLIENT_NAMESPACES = [
   "billing",
   "home",
   "library",
+  "learning",
+  "styles",
   "onboarding",
   "settings",
   "social",
