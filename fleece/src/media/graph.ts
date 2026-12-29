@@ -25,6 +25,8 @@ export interface Window {
   frames: number;
   /** For a single static view only: output frame numbers to keep before scaling. */
   samples?: number[];
+  /** For a single static clip only: independent groups of output frame numbers, one decoder input per group. */
+  groups?: number[][];
 }
 
 export interface GraphOptions {
@@ -47,7 +49,7 @@ export async function buildGraph(video: ResolvedVideo, overlay: string | undefin
     }
   }
 
-  const takes = joinTakes(video, details, window);
+  const takes = window.groups ? groupTakes(video, window.groups) : joinTakes(video, details, window);
   const graph: Graph = { sources: details, inputs: [], count: 0, chains: [] };
   // One source is decoded at a time, but every open decoder keeps its threads' frames in memory.
   const decoderThreads = Math.min(threads, takes.length > 8 ? 2 : 4);
@@ -63,10 +65,11 @@ export async function buildGraph(video: ResolvedVideo, overlay: string | undefin
     const input = open(args, path);
     const label = (i: number): string => `c${input}_${i}`;
     graph.chains.push(`[${input}:${source.videoStream}]split=${clips.length}${clips.map((_, i) => `[${label(i)}i]`).join("")}`);
-    clips.forEach(({ clip, at, span: { total, first, frames } }, i) => {
+    clips.forEach(({ clip, at, span: { total, first, frames }, samples: clipSamples }, i) => {
       const shown = `[${label(i)}i]${steady(video.fps, clip.speed, frames, lead + at - from)}`;
       // Sample on the output clock, so a held frame in variable-rate footage appears at every requested moment.
-      const select = window.samples ? `,select='${window.samples.map((n) => `eq(n,${n - first})`).join("+")}',setpts=N` : "";
+      const pick = clipSamples ?? window.samples;
+      const select = pick && (pick.length > 1 || frames > 1) ? `,select='${pick.map((n) => `eq(n,${n - first})`).join("+")}',setpts=N` : "";
       graph.chains.push(...clipChains(video, clip, source, shown + select, label(i), total, first));
       const graded = gradeFilters(clip.grade ?? [], clip.start + first / video.fps);
       if (graded) graph.chains.push(`[${label(i)}]${graded}[${label(i)}g]`);
@@ -172,7 +175,17 @@ function span(item: { start: number; end: number }, fps: number, window: Window)
 }
 
 /** Clips that one decoder can serve in passing. `from` and `at` are seconds in the source. */
-interface Take { path: string; from: number; to: number; clips: { clip: ResolvedClip; at: number; span: ReturnType<typeof span> }[] }
+interface Take { path: string; from: number; to: number; clips: { clip: ResolvedClip; at: number; span: ReturnType<typeof span>; samples?: number[] }[] }
+
+function groupTakes(video: ResolvedVideo, groups: number[][]): Take[] {
+  const clip = video.clips[0]!;
+  return groups.map((group) => {
+    const first = group[0]!, frames = group.at(-1)! - first + 1;
+    const part = span(clip, video.fps, { first, frames });
+    const at = clip.from + (part.first / video.fps) * clip.speed;
+    return { path: clip.path, from: at, to: at + (part.frames / video.fps) * clip.speed, clips: [{ clip, at, span: part, samples: group }] };
+  });
+}
 
 /** Seeking decodes from the keyframe before, which is about this many seconds away. Smaller gaps are cheaper to play through. */
 const WORTH_A_SEEK = 3;

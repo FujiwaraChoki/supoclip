@@ -7,9 +7,9 @@ import type { Band } from "../capture/bands.ts";
 import { onProcessEnd } from "../cleanup.ts";
 import type { ResolvedVideo } from "../types.ts";
 import { FleeceError } from "../errors.ts";
-import { fileUrl, MAX_PIXELS, runFfmpeg } from "./ffmpeg.ts";
+import { fileUrl, MAX_PIXELS, runFfmpeg, runFfprobe } from "./ffmpeg.ts";
 import { buildGraph } from "./graph.ts";
-import { probe, type MediaDetails } from "./probe.ts";
+import { probe, probeDetails, type MediaDetails } from "./probe.ts";
 
 export const PRESETS = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"] as const;
 export type Preset = (typeof PRESETS)[number];
@@ -140,34 +140,224 @@ export async function footageFrame(video: ResolvedVideo, seconds: number, out: s
   ], { signal: options.signal, timeoutMs: options.timeoutMs ?? 60_000 });
 }
 
+/** Max gap (seconds) to play through instead of seeking on unindexed streams that require a 10 s seek lead. */
+const NO_INDEX_MAX_GAP = 3;
+
+/** Opening another -i input in the same FFmpeg process costs roughly ~36 MP of decode (~17 frames at 1080p, ~4 at 4K). */
+function seekBreakEvenFrames(details: Pick<MediaDetails, "frameWidth" | "frameHeight">): number {
+  const megapixels = Math.max(0.25, (details.frameWidth * details.frameHeight) / 1_000_000);
+  return Math.min(45, Math.max(4, 36 / megapixels));
+}
+
 /**
- * The planner looks at a bare clip about once a second. Seek once and keep just those frames before resizing.
- * Sparse moments are cheaper to seek separately, and a moving camera or an effect needs its original clock.
+ * Groups sorted output frame numbers of a single clip into decoder takes using known keyframe timestamps.
+ * Frames inside the same GOP always share one decoder; across a keyframe, seeking wins once the skipped tail
+ * exceeds the input-open break-even.
  */
-export async function planningFrames(video: ResolvedVideo, samples: number[], dir: string, signal?: AbortSignal, details?: Record<string, MediaDetails>): Promise<string[] | undefined> {
+export function groupPlanningSamples(
+  samples: number[],
+  clipFrom: number,
+  details: Pick<MediaDetails, "frameWidth" | "frameHeight" | "fps" | "noIndex" | "still">,
+  videoFps: number,
+  keyframes?: number[],
+  lastPacket?: number,
+): number[][] {
+  if (samples.length === 0) return [];
+  const srcFps = details.fps > 0 ? details.fps : videoFps;
+  const breakEven = seekBreakEvenFrames(details);
+  const groups: number[][] = [[samples[0]!]];
+  for (let i = 1; i < samples.length; i++) {
+    const curr = samples[i]!;
+    const prev = groups.at(-1)!.at(-1)!;
+    const prevTime = clipFrom + prev / videoFps;
+    const currTime = clipFrom + curr / videoFps;
+    const dt = currTime - prevTime;
+    let shouldContinue: boolean;
+    if (lastPacket !== undefined && currTime >= lastPacket - 0.002) {
+      // Seeking at or past the final video packet decodes nothing for tpad to hold; stay on the previous decoder.
+      shouldContinue = true;
+    } else if (details.noIndex) {
+      shouldContinue = dt <= NO_INDEX_MAX_GAP;
+    } else if (keyframes && keyframes.length > 0) {
+      const kf = lastAtOrBefore(keyframes, currTime + 0.002);
+      if (kf === undefined || kf <= prevTime) {
+        shouldContinue = true;
+      } else {
+        shouldContinue = (kf - prevTime) * srcFps <= breakEven;
+      }
+    } else {
+      shouldContinue = dt * srcFps <= breakEven;
+    }
+    if (shouldContinue) groups.at(-1)!.push(curr);
+    else groups.push([curr]);
+  }
+  return groups;
+}
+
+function lastAtOrBefore(sorted: number[], target: number): number | undefined {
+  let lo = 0, hi = sorted.length - 1, found = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (sorted[mid]! <= target) {
+      found = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return found >= 0 ? sorted[found] : undefined;
+}
+
+function parsePacketLine(
+  line: string,
+  keyframes: number[],
+  onPacket: (pts: number) => void,
+  onStart: (startTime: number) => void,
+): void {
+  const trimmed = line.trim();
+  if (trimmed.startsWith("packet,")) {
+    const first = trimmed.indexOf(",");
+    const second = trimmed.indexOf(",", first + 1);
+    if (second === -1) return;
+    const pts = Number.parseFloat(trimmed.slice(first + 1, second));
+    if (!Number.isFinite(pts)) return;
+    onPacket(pts);
+    if (trimmed.slice(second + 1).includes("K")) keyframes.push(pts);
+  } else if (trimmed.startsWith("format,")) {
+    const st = Number.parseFloat(trimmed.slice(7));
+    if (Number.isFinite(st)) onStart(st);
+  }
+}
+
+async function probeKeyframes(
+  path: string,
+  details: MediaDetails,
+  minTime: number,
+  maxTime: number,
+  videoFps: number,
+  signal?: AbortSignal,
+): Promise<{ keyframes: number[]; lastPacket?: number } | undefined> {
+  if (details.still || details.noIndex) return undefined;
+  const srcFps = details.fps > 0 ? details.fps : videoFps;
+  if ((maxTime - minTime) * srcFps <= seekBreakEvenFrames(details)) return undefined;
+  signal?.throwIfAborted();
+  const useInterval = details.duration > 180 && maxTime - minTime < details.duration * 0.6;
+  const scan = async (interval?: string): Promise<{ startTime: number; keyframes: number[]; lastPts: number }> => {
+    let startTime = 0, lastPts = -Infinity, rest = "";
+    const keyframes: number[] = [];
+    const args = [
+      "-select_streams", String(details.videoStream),
+      ...(interval ? ["-read_intervals", interval] : []),
+      "-show_entries", "format=start_time:packet=pts_time,flags",
+      "-of", "csv=p=1",
+    ];
+    const onPacket = (pts: number): void => { if (pts > lastPts) lastPts = pts; };
+    await runFfprobe(path, args, (text) => {
+      const lines = (rest + text).split("\n");
+      rest = lines.pop()!;
+      for (const line of lines) parsePacketLine(line, keyframes, onPacket, (st) => { startTime = st; });
+    }, signal);
+    if (rest) parsePacketLine(rest, keyframes, onPacket, (st) => { startTime = st; });
+    return { startTime, keyframes, lastPts };
+  };
+  try {
+    const lo = Math.max(0, minTime - 15), hi = maxTime + 1;
+    let res = await scan(useInterval ? `${lo.toFixed(3)}%${hi.toFixed(3)}` : undefined);
+    if (useInterval && res.startTime > 0.5) {
+      signal?.throwIfAborted();
+      res = await scan(`${(res.startTime + lo).toFixed(3)}%${(res.startTime + hi).toFixed(3)}`);
+    }
+    const base = Number.isFinite(res.startTime) ? res.startTime : 0;
+    const adjusted = res.keyframes.map((t) => t - base).sort((a, b) => a - b);
+    const lastPacket = Number.isFinite(res.lastPts) ? res.lastPts - base : undefined;
+    return adjusted.length > 0 ? { keyframes: adjusted, lastPacket } : undefined;
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return undefined;
+  }
+}
+
+/**
+ * The planner looks at a bare single-source `fit` clip. Read keyframe positions once, keep same-GOP samples
+ * on one decoder while seeking across distant keyframes, and execute through `buildGraph` in bounded chunks.
+ */
+export async function planningFrames(
+  video: ResolvedVideo,
+  samples: number[],
+  dir: string,
+  signal?: AbortSignal,
+  details?: Record<string, MediaDetails>,
+): Promise<string[] | undefined> {
   const [clip] = video.clips;
   if (!clip || video.clips.length !== 1 || clip.layout !== "fit" || clip.speed !== 1 || clip.focus.length !== 1 ||
     clip.grade?.length || video.punches.length || video.media.length || video.layers.length) return;
-  if (samples.length < 2) return;
-  let longest = 0;
+  if (samples.length < 2 || samples[0]! < 0 || samples.at(-1)! >= video.frames) return;
   for (let i = 1; i < samples.length; i++) {
-    const gap = samples[i]! - samples[i - 1]!;
-    if (gap <= 0 || gap > 2.5 * video.fps) return;
-    longest = Math.max(longest, gap);
+    if (samples[i]! <= samples[i - 1]!) return;
   }
-  const first = samples[0]!, frames = samples.at(-1)! - first + 1;
-  const graph = await buildGraph(video, undefined, { first, frames, samples }, 2, { details });
-  // Planning cuts have a keyframe every 30 source frames. At 4K or 60 fps decoding long gaps
-  // costs more than starting separate decoders. Count the frames in the input, not the output.
-  const source = graph.sources.get(clip.path)!;
-  const maxFrames = source.frameWidth * source.frameHeight > 1920 * 1080 ? 45 : 90;
-  if (longest * (source.fps || video.fps) > maxFrames * video.fps) return;
+
+  signal?.throwIfAborted();
+  const source = details?.[clip.path] ?? await probeDetails(clip.path);
+  signal?.throwIfAborted();
+  if (!source.hasVideo || source.still) return;
+
+  const minTime = clip.from + samples[0]! / video.fps;
+  const maxTime = clip.from + samples.at(-1)! / video.fps;
+  const index = await probeKeyframes(clip.path, source, minTime, maxTime, video.fps, signal);
+  signal?.throwIfAborted();
+  if (index?.lastPacket !== undefined && minTime >= index.lastPacket - 0.002) return;
+
+  const groups = groupPlanningSamples(samples, clip.from, source, video.fps, index?.keyframes, index?.lastPacket);
+  const megapixels = (source.frameWidth * source.frameHeight) / 1_000_000;
+  const maxInputsPerRun = megapixels > 3 ? 4 : 8;
+  const chunks: number[][][] = [];
+  for (let i = 0; i < groups.length; i += maxInputsPerRun) {
+    chunks.push(groups.slice(i, i + maxInputsPerRun));
+  }
+
+  const detailsMap = { ...details, [clip.path]: source };
   await mkdir(dir, { recursive: true });
-  await runFfmpeg([
-    "-filter_complex_threads", "2", ...graph.inputs,
-    "-filter_complex", [...graph.chains, `[picture]${JPEG[0]}[still]`].join(";"),
-    "-map", "[still]", "-frames:v", String(samples.length), "-fps_mode", "passthrough", ...JPEG.slice(1),
-    "-f", "image2", "-start_number", "0", fileUrl(join(dir.replaceAll("%", "%%"), "moment-%d.jpg")),
-  ], { signal, timeoutMs: 60_000 * Math.ceil(samples.length / 4) });
-  return samples.map((_, i) => join(dir, `moment-${i}.jpg`));
+  const escapedDir = dir.replaceAll("%", "%%");
+  const runId = randomUUID().slice(0, 8);
+  const outPath = (i: number): string => join(dir, `moment-${i}.jpg`);
+  // zscale ordered dithering on HDR depends on filter slice count; omit -filter_complex_threads so HDR matches footageFrame.
+  const filterThreads = source.hdr ? [] : ["-filter_complex_threads", "1"];
+
+  const tasks: { chunk: number[][]; offset: number; chunkIndex: number }[] = [];
+  let offset = 0;
+  chunks.forEach((chunk, chunkIndex) => {
+    tasks.push({ chunk, offset, chunkIndex });
+    offset += chunk.reduce((sum, g) => sum + g.length, 0);
+  });
+
+  const runChunk = async ({ chunk, offset: startIndex, chunkIndex }: typeof tasks[number]): Promise<void> => {
+    const count = chunk.reduce((sum, g) => sum + g.length, 0);
+    const first = chunk[0]![0]!, last = chunk.at(-1)!.at(-1)!;
+    const graph = await buildGraph(video, undefined, { first, frames: last - first + 1, groups: chunk }, 1, { details: detailsMap });
+    const prefix = `plan-${runId}-${chunkIndex}-`;
+    const tempPath = (i: number): string => join(dir, `${prefix}${i}.jpg`);
+    const removeTemps = (): void => {
+      for (let i = 0; i < count; i++) rmSync(tempPath(i), { force: true });
+    };
+    const forget = onProcessEnd(removeTemps);
+    let renamed = false;
+    try {
+      await runFfmpeg([
+        ...filterThreads, ...graph.inputs,
+        "-filter_complex", [...graph.chains, `[picture]${JPEG[0]}[still]`].join(";"),
+        "-map", "[still]", "-frames:v", String(count), "-fps_mode", "passthrough", ...JPEG.slice(1),
+        "-f", "image2", "-start_number", "0", fileUrl(join(escapedDir, `${prefix}%d.jpg`)),
+      ], { signal, timeoutMs: 60_000 * Math.ceil(count / 4) });
+      await Promise.all(Array.from({ length: count }, (_, i) => rename(tempPath(i), outPath(startIndex + i))));
+      renamed = true;
+    } finally {
+      if (!renamed) removeTemps();
+      forget();
+    }
+  };
+
+  for (const task of tasks) {
+    await runChunk(task);
+  }
+  return samples.map((_, i) => outPath(i));
 }

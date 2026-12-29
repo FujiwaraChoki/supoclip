@@ -65,9 +65,9 @@ export const ffmpegVersion = (): Promise<string> =>
 const graphFileOption = async (): Promise<string> => (Number.parseInt(await ffmpegVersion()) < 7 ? "-filter_complex_script" : "-/filter_complex");
 
 /** Runs ffprobe on a file and returns what it prints, or hands it to `read` as it comes. */
-export async function runFfprobe(path: string, show: string[], read?: (text: string) => void): Promise<string> {
+export async function runFfprobe(path: string, show: string[], read?: (text: string) => void, signal?: AbortSignal): Promise<string> {
   const args = ["-hide_banner", "-v", "error", ...CONFINED, ...MAX_PIXELS, ...show, "-i", fileUrl(path)];
-  return (await run("ffprobe", args, { timeoutMs: 60_000 }, read)).stdout;
+  return (await run("ffprobe", args, { timeoutMs: 60_000, signal }, read)).stdout;
 }
 
 function run(program: string, args: string[], options: FfmpegOptions, read?: (text: string) => void): Promise<{ stdout: string; stderr: string }> {
