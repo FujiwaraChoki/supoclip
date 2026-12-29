@@ -40,6 +40,11 @@ beforeEach(() => {
       if (init?.method === "POST") {
         const body = JSON.parse(String(init.body));
         if (body.event === "shown") posted.push(body.id); else endings.push(`${body.id}:${body.event}:${body.step}`);
+        if (body.id === "redesign" && body.event === "shown") {
+          const firstShow = !account.seen.includes(body.id);
+          account.seen.push(body.id);
+          return Response.json({ ok: true, firstShow });
+        }
         return Response.json({ ok: true });
       }
       return Response.json(account);
@@ -224,5 +229,102 @@ describe("FeatureTourHost", () => {
     expect(screen.queryByText(firstTitle)).not.toBeInTheDocument();
     expect(onEnd).not.toHaveBeenCalled();
     expect(endings).toEqual(["workflows:dismissed:0"]);
+  });
+});
+
+describe("redesign film", () => {
+  const library = (
+    <div data-tour="app">
+      <FeatureTourHost enabled canGreet pathname="/list" navigate={() => {}} />
+    </div>
+  );
+
+  it("only fetches and plays the film on Watch Video, and offers it once", async () => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    window.localStorage.setItem("supoclip.featureTour.lastShown", String(Date.now()));
+    const view = render(library);
+    await advanceInvitationDelay();
+    const dialog = screen.getByRole("dialog", { name: "Meet the new SupoClip" });
+    const video = dialog.querySelector("video")!;
+    expect(posted).toEqual(["redesign"]);
+    expect(video).not.toHaveAttribute("src");
+    expect(video).not.toHaveAttribute("autoplay");
+    expect(video).not.toHaveAttribute("controls");
+    expect(play).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Watch Video" }));
+    expect(video.src).toMatch(/film\.mp4$/);
+    expect(play).toHaveBeenCalledOnce();
+    expect(video.controls).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(dialog).not.toBeInTheDocument();
+    expect(endings).toEqual(["redesign:completed:0"]);
+    view.unmount();
+    render(library);
+    await advanceInvitationDelay();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("can be closed without playing and respects an account that saw it elsewhere", async () => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play");
+    const view = render(library);
+    await advanceInvitationDelay();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(play).not.toHaveBeenCalled();
+    view.unmount();
+    window.localStorage.setItem("supoclip.featureTour.seen", "[]");
+    account.seen = ["redesign"];
+    render(library);
+    await advanceInvitationDelay();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("shows the film to another eligible account sharing the browser", async () => {
+    const view = render(library);
+    await advanceInvitationDelay();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    view.unmount();
+    account = { createdAt: "2026-10-10T00:00:00Z", seen: [] };
+    render(library);
+    await advanceInvitationDelay();
+    expect(screen.getByRole("button", { name: "Watch Video" })).toBeVisible();
+  });
+
+  it("does not let the preview URL bypass the signup cutoff", async () => {
+    const previous = location.href;
+    window.history.replaceState({}, "", "/list?tour=redesign");
+    try {
+      account.createdAt = "2026-12-28T23:33:39Z";
+      render(library);
+      await advanceInvitationDelay();
+      expect(posted).toEqual([]);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    } finally {
+      window.history.replaceState({}, "", previous);
+    }
+  });
+
+  it("waits for a background tab to be visible and stays closed if a different tab opened it", async () => {
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    render(library);
+    await advanceInvitationDelay();
+    expect(posted).toEqual([]);
+    account.seen = ["redesign"];
+    hidden.mockReturnValue(false);
+    fireEvent(document, new Event("visibilitychange"));
+    await advanceInvitationDelay();
+    expect(posted).toEqual(["redesign"]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("offers a retry and Done if playback fails", async () => {
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
+    render(library);
+    await advanceInvitationDelay();
+    const watch = () => fireEvent.click(screen.getByRole("button", { name: "Watch Video" }));
+    await act(async () => { watch(); });
+    expect(screen.getByRole("alert")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Done" })).toBeVisible();
+    watch();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

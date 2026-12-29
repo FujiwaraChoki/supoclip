@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { isChatMoveId } from "@/lib/chat-move";
-import { isFeatureTourId, MAX_ONBOARDING_STEPS } from "@/lib/feature-tours";
+import { isFeatureTourId, MAX_ONBOARDING_STEPS, REDESIGN_RELEASED_AT } from "@/lib/feature-tours";
 import { getPrismaClient } from "@/server/prisma";
 import { getServerSession } from "@/server/session";
 
@@ -46,6 +46,15 @@ export async function POST(request: NextRequest) {
   try {
     const prisma = getPrismaClient();
     const key = { user_id_tour_id: { user_id: session.user.id, tour_id: body.id as string } };
+    if (body.id === "redesign" && event === "shown") {
+      // Two devices can both have an empty tour history. Only the one that inserts the row opens the film.
+      const user = await prisma.user.findUnique({ where: { id: session.user.id }, select: { createdAt: true } });
+      if (!user || user.createdAt.getTime() >= Date.parse(REDESIGN_RELEASED_AT)) {
+        return NextResponse.json({ ok: true, firstShow: false });
+      }
+      const { count } = await prisma.userFeatureTour.createMany({ data: [key.user_id_tour_id], skipDuplicates: true });
+      return NextResponse.json({ ok: true, firstShow: count === 1 });
+    }
     const existing = await prisma.userFeatureTour.findUnique({ where: key, select: { completed_at: true, dismissed_at: true } });
     if (!existing) {
       await prisma.userFeatureTour.create({ data: { user_id: session.user.id, tour_id: body.id, ...ending, ...(step !== undefined && { last_step: step }) } });
