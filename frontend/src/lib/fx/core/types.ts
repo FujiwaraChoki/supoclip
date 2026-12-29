@@ -1,6 +1,4 @@
 // Mirror of backend/src/edit_fx/contracts.py. Keep names, literals and defaults identical.
-import type { OwnLook } from "../../own-look";
-
 export const EDIT_FX_VERSION = "fx-v2";
 export const FX_SCENE_VERSION = 1;
 export const FPS = 30;
@@ -47,6 +45,25 @@ export const TRANSITION_HALF: Record<TransitionStyle, number> = {
 };
 /** Transition styles the resolver places on its own; the rest only by hand in the studio. */
 export const AUTO_TRANSITION_STYLES: readonly TransitionStyle[] = ["flash", "light_leak"];
+
+/** A learned look: mirror of backend/src/edit_fx/own_look.py. Defaults and checks are in lib/own-look.ts. */
+export type OwnFont = "Anton" | "Archivo Black" | "Poppins" | "Inter" | "Montserrat" | "Instrument Serif" | "Rubik";
+export type Letters = "as_spoken" | "upper" | "lower";
+export type Pace = "slow" | "normal" | "fast";
+
+export type OwnCaptions = {
+  font: OwnFont; case: Letters; size: number; color: string;
+  highlight: "none" | "spoken" | "key"; highlight_style: "color" | "box"; highlight_color: string;
+  background: string | null; background_opacity: number;
+  outline: number; outline_color: string; shadow: boolean;
+  position: "auto" | number; max_words: number;
+};
+export type OwnTitle = {
+  show: boolean; style: "plain" | "outline" | "card"; font: OwnFont; case: Letters; size: number;
+  color: string; background: string; accent: string | null; position: number; stay: boolean;
+};
+// Types, not interfaces: a look is stored as JSON.
+export type OwnLook = { captions: OwnCaptions; title: OwnTitle; pace: Pace; notes: string };
 
 export interface EditStyle {
   intensity: Intensity; sfx: boolean; music: boolean; music_mood: "auto" | Mood; zooms: boolean; shake: boolean;

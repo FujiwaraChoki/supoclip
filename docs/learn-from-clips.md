@@ -99,7 +99,7 @@ twice or miss some and load the run again.
 
 ## The learner
 
-`style_learning/learner.py`, on the AI worker's queue (`supoclip_ai`), Claude Sonnet 5.5.
+`style_learning/learner.py`, on the AI worker's queue (`supoclip_ai`), Claude Sonnet 5.6.
 
 - Per clip: ffmpeg measures (cuts, loudness, picture area) and takes frames; one call describes what is on them.
   Colours and positions are read from the pixels, not taken from the model.

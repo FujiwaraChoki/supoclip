@@ -3,25 +3,10 @@
  * `backend/src/edit_fx/own_look.py`: keep names, limits and defaults identical. Sizes are pixels on a 1080 x 1920
  * frame, positions are fractions of its height. Pure: no DOM, no React.
  */
-export const OWN_FONTS = ["Anton", "Archivo Black", "Poppins", "Inter", "Montserrat", "Instrument Serif", "Rubik"] as const;
-export type OwnFont = (typeof OWN_FONTS)[number];
-export type Letters = "as_spoken" | "upper" | "lower";
-export type Pace = "slow" | "normal" | "fast";
+import type { Letters, OwnCaptions, OwnFont, OwnLook, OwnTitle, Pace } from "@/lib/fx/core/types";
 
-export type OwnCaptions = {
-  font: OwnFont; case: Letters; size: number; color: string;
-  highlight: "none" | "spoken" | "key"; highlight_style: "color" | "box"; highlight_color: string;
-  background: string | null; background_opacity: number;
-  outline: number; outline_color: string; shadow: boolean;
-  position: "auto" | number; max_words: number;
-};
-export type OwnTitle = {
-  show: boolean; style: "plain" | "outline" | "card"; font: OwnFont; case: Letters; size: number;
-  color: string; background: string; accent: string | null; position: number; stay: boolean;
-};
-// Types, not interfaces: a look is stored as JSON.
-export type OwnLook = { captions: OwnCaptions; title: OwnTitle; pace: Pace; notes: string };
-
+export type { Letters, OwnCaptions, OwnFont, OwnLook, OwnTitle, Pace };
+export const OWN_FONTS = ["Anton", "Archivo Black", "Poppins", "Inter", "Montserrat", "Instrument Serif", "Rubik"] as const satisfies readonly OwnFont[];
 export const DEFAULT_OWN_LOOK: OwnLook = {
   captions: {
     font: "Inter", case: "as_spoken", size: 66, color: "#FFFFFF", highlight: "none", highlight_style: "color",
