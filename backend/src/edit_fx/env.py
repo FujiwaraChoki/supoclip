@@ -236,7 +236,7 @@ def fleece_concurrency() -> int:
 
 
 def fleece_max_renders() -> int:
-    """Layers one worker process draws at the same time, over all its clips. Each takes about 1.5 GB."""
+    """Layers one worker process draws at the same time. Other clips may still be in analysis."""
     return _positive_int("FLEECE_MAX_RENDERS", 2)
 
 

@@ -90,7 +90,17 @@ try {
 
 ## Memory and threads
 
-Previous per-stage defaults for 28 seconds of 1080 x 1920 at 30 fps with a caption all the time and one scene, in a container with 4 processors on a machine with 32 threads. The default now splits the budget up to 1080p. Decoding gets half, filtering and encoding get a quarter each, rounded up. Explicit presets and larger frames keep the per-stage cap.
+The default splits the thread budget up to 1080p. Decoding gets half, filtering and encoding get a quarter each, rounded up. Explicit presets and larger frames keep the per-stage cap.
+
+In the Python worker, `FLEECE_MAX_RENDERS` limits how many clips draw graphics at once in **one process**. Other clips can still be decoding footage, finding faces and reading text. The worker shares a 256 MiB frame cache and can retain another 512 MiB of large frame packs during analysis. Those limits exclude active decoders, model memory, Chrome and the file cache.
+
+In [one benchmark](https://github.com/FujiwaraChoki/supoclip/pull/792) after [#849](https://github.com/FujiwaraChoki/supoclip/pull/849), four 1080 × 1920, 30 fps demo clips totalling 135 seconds took about 110 CPU seconds on a 32-thread CPU. This measured the Fleece layer at CRF 21, excluding the cut and base render. Peak container memory for a single clip reached 2.05 GiB including file cache.
+
+In a separate test on 16 logical CPUs, two clips drawing graphics alongside three in analysis peaked at 5.54 GiB for the worker. Measure your own workload with room for larger sources before raising concurrency.
+
+### Earlier per-stage settings
+
+These figures used the previous per-stage defaults on a 28-second test pattern at 1080 × 1920 and 30 fps with captions throughout and one scene. The container had four processors on a machine with 32 threads.
 
 | Footage | `concurrency` | `threads` | CPU | Time | Most memory |
 |---|---|---|---|---|---|
@@ -104,7 +114,6 @@ Previous per-stage defaults for 28 seconds of 1080 x 1920 at 30 fps with a capti
 
 - **`threads`** is 4 unless set, or as many processors as Node sees when those are fewer. The rows without it show what FFmpeg does when it may choose: it counts the processors of the machine and not those the container may use, which was slower and took twice the memory.
 - **Set a memory limit on the container.** Fleece limits what a project may bring, but footage goes through FFmpeg's decoders, and a limit is what stops the one file nobody thought of.
-- Plan 1.5 GB and 4 processors per render, with `concurrency: 2, threads: 4`. The footage was a test pattern, so real footage will differ; measure before raising the number of renders per machine.
 - `concurrency` is the number of Chrome processes over all jobs of one engine. Separate processes do not know of each other.
 
 ### Comparing CPU use

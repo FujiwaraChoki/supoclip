@@ -292,7 +292,7 @@ decides who can turn effects on; switch it per platform in `/admin`.
 | `FLEECE_PICTURES` | all | Photos in clips with animated graphics: a list of `pexels` (uses `PEXELS_API_KEY`), `wikimedia`, `openverse`, or `off`. [What to set up](dynamic-edits.md#fleece) |
 | `PICTURES_USER_AGENT` | empty | Name and contact for Wikimedia, `Name/1.0 (contact)`; needed to search there |
 | `OPENVERSE_CLIENT_ID`, `OPENVERSE_CLIENT_SECRET` | empty | Openverse registration; without it about ten searches a day |
-| `FLEECE_MAX_RENDERS` | `2` | Clips a worker process draws graphics on at the same time (about 1.5 GB each) |
+| `FLEECE_MAX_RENDERS` | `2` | Clips a worker process draws graphics on at the same time. Allow memory for other clips in analysis too. See [worker sizing](../fleece/docs/deploy.md#memory-and-threads). |
 | `REACTIONS_PROVIDER` | `off` | `giphy` enables optional GIF reactions. Check GIPHY's terms for burned-in media first |
 | `GIPHY_API_KEY` | empty | Needed with `REACTIONS_PROVIDER=giphy` |
 

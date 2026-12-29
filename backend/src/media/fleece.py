@@ -678,8 +678,7 @@ _slots_taken = 0
 
 @contextmanager
 def _render_slot(cancelled: Callable[[], bool]) -> Iterator[None]:
-    """One of the ``FLEECE_MAX_RENDERS`` places in this process. A worker renders many clips at once, each layer takes
-    about 1.5 GB, and it is short next to the base: waiting costs little, and running out of memory costs every job."""
+    """Reserve a place for the final draw in this process. Clips can still run analysis outside the draw limit."""
     global _slots_taken
     deadline = time.monotonic() + fx_env.fleece_render_timeout()
     while True:
