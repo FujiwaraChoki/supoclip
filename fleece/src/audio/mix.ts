@@ -141,8 +141,8 @@ async function mixStems(video: ResolvedVideo, voicePath: string, voiceLufs: numb
     chains.push(`[${count++}:a:0]aresample=${RATE},${FORMAT},${repeat}${exact},volume=${toWorkingLevel(musicLufs)}dB,volume=${music.volume}${fades}[music]`);
     if (music.duck) {
       // About 9 dB down while someone speaks, back within half a second.
-      // Resampling and looping can leave the two inputs with different block sizes.
-      // Feed matching blocks so FFmpeg 7.1 applies the same gain regardless of read order.
+      // sidechaincompress can stop when one input ends while the other still has samples
+      // queued. Matching block sizes keep both inputs in step through the end of the music.
       const blocks = "asetnsamples=n=1024:p=0";
       chains.push(
         `[music]${blocks}[bed]`,
