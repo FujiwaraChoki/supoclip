@@ -9,6 +9,8 @@ import { BT709, even, toBt709, viewFilters } from "./view.ts";
 import type { Camera } from "./view.ts";
 
 export interface Graph {
+  /** Probed once per source, including the native frame rate before any resampling. */
+  sources: Map<string, MediaDetails>;
   /** FFmpeg input arguments, ending with the overlay when there is one. */
   inputs: string[];
   /** The next free input index. */
@@ -35,7 +37,7 @@ export async function buildGraph(video: ResolvedVideo, overlay: string | undefin
   }
 
   const takes = joinTakes(video, details, window);
-  const graph: Graph = { inputs: [], count: 0, chains: [] };
+  const graph: Graph = { sources: details, inputs: [], count: 0, chains: [] };
   // One source is decoded at a time, but every open decoder keeps its threads' frames in memory.
   const decoderThreads = Math.min(threads, takes.length > 8 ? 2 : 4);
   const open = (args: string[], path: string, count = decoderThreads): number => {
@@ -162,7 +164,7 @@ function span(item: { start: number; end: number }, fps: number, window: Window)
 interface Take { path: string; from: number; to: number; clips: { clip: ResolvedClip; at: number; span: ReturnType<typeof span> }[] }
 
 /** Seeking decodes from the keyframe before, which is about this many seconds away. Smaller gaps are cheaper to play through. */
-export const WORTH_A_SEEK = 3;
+const WORTH_A_SEEK = 3;
 
 /**
  * An open 4K decoder holds about 100 MB, and talks are cut into dozens of clips. So clips that follow each other closely

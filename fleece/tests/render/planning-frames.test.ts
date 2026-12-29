@@ -20,6 +20,16 @@ test("one planning pass gives the same JPEGs as separate seeks, including frames
   separate.forEach((file, i) => assert.ok(readFileSync(file).equals(readFileSync(together[i]!)), `frame ${samples[i]}`));
 });
 
+test("a high frame rate source can make even a two-second gap too costly to decode", async (t) => {
+  const dir = scratchDir("planning");
+  t.after(dir.remove);
+  const path = dir.path("fast.mp4");
+  ffmpeg("-f", "lavfi", "-i", "testsrc2=s=320x180:r=60:d=3", "-g", "30", "-c:v", "libx264", path);
+  const video = makeVideo([makeClip(path, 0, 3, 0, { layout: "fit" })]);
+  assert.equal(await planningFrames(video, [0, 60], dir.path("sparse")), undefined);
+  assert.ok(await planningFrames(video, [0, 30], dir.path("nearby")));
+});
+
 test("sparse moments and time-dependent effects keep individual seeks", async () => {
   const fit = makeClip("unused.mp4", 0, 10, 0, { layout: "fit" });
   const video = makeVideo([fit]);

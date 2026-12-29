@@ -21,8 +21,9 @@ test("caption strips give the full-page pixels at every frame, including scene c
 
   for (const style of ["short", "type", "clean", "pop"]) {
     const words = [...speak("it takes a moment", 0.08, 0.38), ...speak("to see this", 2.8, 0.33)];
+    const size = style === "short" ? { width: 1440, height: 2560 } : { width: 540, height: 960 };
     const { video } = resolveProject({
-      fleece: 1, size: { width: 540, height: 960 }, fps: style === "type" ? 29.97 : 30,
+      fleece: 1, size, fps: style === "type" ? 29.97 : 30,
       sources: { main: { path, words } }, clips: [{ from: 0, to: 4 }],
       captions: { template: `caption-${style}@1`, position: 0.7, highlight: ["@w2"], emojis: { "@w5": "🐻" } },
       scenes: style === "clean" ? [] : [{

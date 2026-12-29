@@ -6,7 +6,7 @@ import { dirname, extname, join } from "node:path";
 import { onProcessEnd } from "../cleanup.ts";
 import type { ResolvedVideo } from "../types.ts";
 import { fileUrl, runFfmpeg } from "./ffmpeg.ts";
-import { buildGraph, WORTH_A_SEEK } from "./graph.ts";
+import { buildGraph } from "./graph.ts";
 
 export const PRESETS = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"] as const;
 export type Preset = (typeof PRESETS)[number];
@@ -91,12 +91,19 @@ export async function planningFrames(video: ResolvedVideo, samples: number[], di
   if (!clip || video.clips.length !== 1 || clip.layout !== "fit" || clip.speed !== 1 || clip.focus.length !== 1 ||
     clip.grade?.length || video.punches.length || video.media.length || video.layers.length) return;
   if (samples.length < 2) return;
+  let longest = 0;
   for (let i = 1; i < samples.length; i++) {
     const gap = samples[i]! - samples[i - 1]!;
-    if (gap <= 0 || gap > WORTH_A_SEEK * video.fps) return;
+    if (gap <= 0 || gap > 2.5 * video.fps) return;
+    longest = Math.max(longest, gap);
   }
   const first = samples[0]!, frames = samples.at(-1)! - first + 1;
   const graph = await buildGraph(video, undefined, { first, frames, samples }, 2);
+  // Planning cuts have a keyframe every 30 source frames. At 4K or 60 fps decoding long gaps
+  // costs more than starting separate decoders. Count the frames in the input, not the output.
+  const source = graph.sources.get(clip.path)!;
+  const maxFrames = source.frameWidth * source.frameHeight > 1920 * 1080 ? 45 : 90;
+  if (longest * (source.fps || video.fps) > maxFrames * video.fps) return;
   await mkdir(dir, { recursive: true });
   await runFfmpeg([
     "-filter_complex_threads", "2", ...graph.inputs,

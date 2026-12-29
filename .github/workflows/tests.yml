@@ -148,6 +148,8 @@ jobs:
         run: cd fleece && pnpm install --frozen-lockfile
       - name: Type-check and test Fleece
         run: cd fleece && pnpm run check
+      - name: Compare planning frames with individual seeks
+        run: cd fleece && node --test tests/render/planning-frames.test.ts
 
   mcp:
     runs-on: ubuntu-latest

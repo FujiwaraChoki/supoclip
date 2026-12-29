@@ -54,10 +54,12 @@ export function captionPlan({ height, scale, fps, frames, layers }: ResolvedVide
   }
   // Shift by whole pixels in both design and output space. Limit track switches and only open a shorter page
   // when it saves a substantial part of each screenshot.
-  const step = 6 * scale;
-  if (!Number.isInteger(step) || scenes.length > 32 || !narrow.includes(1)) return { repeat, narrow };
+  const designStep = 6 * scale;
+  if (!Number.isInteger(designStep) || scenes.length > 32 || !narrow.includes(1)) return { repeat, narrow };
+  // Both edges must land on whole CSS pixels for Chrome and even rows for the YUV compositor.
+  const step = designStep % 2 ? 2 * designStep : designStep;
   top = Math.max(0, Math.floor(top / step) * step);
-  bottom = Math.min(height, Math.ceil(bottom / 2) * 2);
-  if (bottom - top > height * 0.65) return { repeat, narrow };
+  bottom = Math.ceil(bottom / step) * step;
+  if (bottom > height || bottom - top > height * 0.65) return { repeat, narrow };
   return { repeat, narrow, strip: { top, height: bottom - top } };
 }

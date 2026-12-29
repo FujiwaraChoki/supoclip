@@ -29,6 +29,19 @@ test("only an unchanged static caption can skip Chrome, including at rounded sce
   }
 });
 
+test("caption windows align to even output rows and whole design pixels at fractional scales", () => {
+  const video = videoWith("caption-short@1");
+  for (const width of [540, 720, 900, 1080, 1440, 1620]) {
+    const scale = width / 1080;
+    const { strip } = captionPlan({ ...video, width, height: 1920 * scale, scale })!;
+    assert.ok(strip, String(width));
+    for (const row of [strip.top, strip.top + strip.height]) {
+      assert.equal(row % 2, 0);
+      assert.ok(Number.isInteger(row / scale));
+    }
+  }
+});
+
 test("animated captions redraw their entrances and reuse the settled frame", () => {
   for (const style of ["pop", "clean", "type"]) {
     const video = videoWith(`caption-${style}@1`);
