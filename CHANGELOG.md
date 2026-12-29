@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-29
 
+- **Under the hood:** With push dispatch enabled, new clip jobs can go straight to an available worker when the main renderer is busy. ([#856](https://github.com/FujiwaraChoki/supoclip/pull/856))
 - **New:** SupoClip can learn your style from clips you've already made. Under **Presets**, choose **Learn from your clips**, add 3 to 20 finished clips or let your own AI agent find and upload them, and get a preset for each style you use, next to one of your clips. Rename them, or say what isn't right and AI corrects it. This is for chosen accounts for now. ([#795](https://github.com/FujiwaraChoki/supoclip/pull/795))
 - **New:** Edit a preset with a live preview: its name, logo, framing, cuts and length, and for learned presets the captions and title too. Edit and delete are now right beside each preset. ([#795](https://github.com/FujiwaraChoki/supoclip/pull/795))
 - **Under the hood:** Fleece uses less CPU to plan and render clips. It adds your logo in the final pass and avoids compressing audio twice after the last fade. Some clips, especially interviews, can produce larger files. ([#792](https://github.com/FujiwaraChoki/supoclip/pull/792))

@@ -32,6 +32,35 @@ combine or a social publish.
 - **Free local disk** for scratch. Allow for the largest source video, its
   1080p copy and the clips of the jobs that run at once.
 
+## Push dispatch (optional)
+
+Set `VIDEO_WORKER_DISPATCH=true` on ordinary video workers first, then on the
+API and other producers. Use the same standalone Redis 7 instance, with Lua
+and Streams enabled. To roll back, switch producers off first and then
+workers. No queue migration is needed. Use a shared clock across hosts.
+
+After enqueue or an account slot wake-up, one Redis script selects a live
+worker, reserves one slot for a second, and appends a notification to its
+stream. The lowest `VIDEO_WORKER_OVERFLOW_AFTER_SECONDS` tier with capacity
+wins. An assigned overflow worker can start immediately. Within a tier, the
+score favors spare slots and recent local YouTube caches. Host load and memory
+pressure count more for full video processing than for individual clip edits.
+Source affinity is a ten-minute hint based on a local cache manifest.
+
+Workers refresh their registration during ordinary polls. Each process has a
+distinct inbox, including overlapping releases. The script considers at most
+64 live registrations. Each stream retains up to 128 notices. Registrations
+expire after three seconds. If a notice is missed or its recipient disappears
+before claiming it, the ordinary queue still contains the job. Pollers skip
+the reservation for at most one second and retain their usual overflow delay.
+A job already claimed by ARQ follows its existing timeout and retry rules.
+
+Canary, AI and scheduler queues keep their current behavior. Deferred jobs
+becoming due by time alone, retries and unassigned jobs use normal polling.
+Account limits and upload readiness still apply inside the worker. Measure
+assignment latency separately from queue delay, which includes delivery,
+worker availability and network round trips.
+
 ## What lives where
 
 | State | Where | Notes |

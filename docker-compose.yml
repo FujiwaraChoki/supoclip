@@ -2,6 +2,7 @@
 x-backend-environment: &backend-environment
   # Queue of a canary video worker (docs/render-worker.md); empty: every job goes to the normal queue.
   CANARY_QUEUE: "${CANARY_QUEUE:-}"
+  VIDEO_WORKER_DISPATCH: "${VIDEO_WORKER_DISPATCH:-false}"
   PYTHONPATH: "/app"
   PYTHONUNBUFFERED: "1"
   POSTHOG_PROJECT_TOKEN: "${POSTHOG_PROJECT_TOKEN:-}"
