@@ -1,6 +1,6 @@
 import type { Problem } from "../errors.ts";
 import type { OutputWord, ProbeInfo, Project, TimeExpr } from "../types.ts";
-import { nearest, suggest } from "../nearest.ts";
+import { prepareNearest, suggest } from "../nearest.ts";
 import { show } from "./checks.ts";
 import { error, seconds, warning } from "./problems.ts";
 import { parseTime, timeHint, type TimeRef } from "./time-expr.ts";
@@ -50,33 +50,211 @@ export interface Timeline {
 /** A word on some timeline, remembering which word of which source it is. */
 interface Spoken { source: string; index: number; word: OutputWord; /** Its text as phrases are compared. */ plain: string }
 
+const PLAIN_RE = /(?<!\p{N})[.]|[.](?!\p{N})|[^\p{L}\p{M}\p{N}.]/gu;
+const EDGE_PUNCT_RE = /^\P{L}+|[^\p{L}\p{N}%]+$/gu;
+const isAsciiLetter = (c: number): boolean => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+const isAsciiEdgeEnd = (c: number): boolean => isAsciiLetter(c) || (c >= 48 && c <= 57) || c === 37;
+
 /** "Half-a-Million!" and "half a million" are the same phrase; "1.5" and "15" are not the same number. */
-const plain = (text: string): string =>
-  text.normalize("NFKC").toLowerCase().replace(/(?<!\p{N})[.]|[.](?!\p{N})|[^\p{L}\p{M}\p{N}.]/gu, "");
+function plain(text: string): string {
+  let out = "";
+  let dirty = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c >= 128) return text.normalize("NFKC").toLowerCase().replace(PLAIN_RE, "");
+    if ((c >= 97 && c <= 122) || (c >= 48 && c <= 57)) {
+      if (dirty) out += text[i]!;
+    } else if (c >= 65 && c <= 90) {
+      if (!dirty) { out = text.slice(0, i); dirty = true; }
+      out += String.fromCharCode(c + 32);
+    } else if (c === 46) {
+      const prev = i > 0 ? text.charCodeAt(i - 1) : 0;
+      const next = i + 1 < text.length ? text.charCodeAt(i + 1) : 0;
+      if (prev >= 48 && prev <= 57 && next >= 48 && next <= 57) {
+        if (dirty) out += ".";
+      } else if (!dirty) {
+        out = text.slice(0, i);
+        dirty = true;
+      }
+    } else if (!dirty) {
+      out = text.slice(0, i);
+      dirty = true;
+    }
+  }
+  return dirty ? out : text;
+}
+
+function cleanEdge(text: string): string {
+  const len = text.length;
+  if (len === 0) return "";
+  if (isAsciiLetter(text.charCodeAt(0)) && isAsciiEdgeEnd(text.charCodeAt(len - 1))) return text;
+  return text.replace(EDGE_PUNCT_RE, "");
+}
 
 const refOf = (source: string, index: number): string => (source === "main" ? `@w${index}` : `@${source}:w${index}`);
 const quote = ({ word }: Spoken): string => `"${word.ref}" (“${word.text}”)`;
 
-/** Runs of words that together spell the phrase, however the transcript split it. */
-function findPhrase(spoken: Spoken[], phrase: string): Spoken[][] {
-  const wanted = plain(phrase);
-  const found: Spoken[][] = [];
-  if (wanted === "") return found;
+/** Concatenated normalized words with boundary maps so phrase search uses native `indexOf`. */
+interface PhraseIndex {
+  spoken: Spoken[];
+  concat: string;
+  startWord: Int32Array;
+  endWord: Int32Array;
+}
+
+function buildPhraseIndex(spoken: Spoken[]): PhraseIndex {
+  let total = 0;
+  for (let i = 0; i < spoken.length; i++) total += spoken[i]!.plain.length;
+  const parts = new Array<string>(spoken.length);
+  const startWord = new Int32Array(total + 1).fill(-1);
+  const endWord = new Int32Array(total + 1).fill(-1);
+  let pos = 0;
   for (let i = 0; i < spoken.length; i++) {
-    if (spoken[i]!.plain === "") continue;
-    let text = "";
-    for (let j = i; j < spoken.length && text.length < wanted.length; j++) {
-      text += spoken[j]!.plain;
-      if (text === wanted) found.push(spoken.slice(i, j + 1));
-      if (!wanted.startsWith(text)) break;
+    const p = spoken[i]!.plain;
+    parts[i] = p;
+    if (p.length > 0) {
+      startWord[pos] = i;
+      pos += p.length;
+      endWord[pos] = i;
     }
+  }
+  return { spoken, concat: parts.join(""), startWord, endWord };
+}
+
+/** Runs of words that together spell the phrase, however the transcript split it. */
+function findPhraseIn(index: PhraseIndex, wanted: string): Spoken[][] {
+  const found: Spoken[][] = [];
+  if (wanted === "" || wanted.length > index.concat.length) return found;
+  const { spoken, concat, startWord, endWord } = index;
+  let pos = concat.indexOf(wanted, 0);
+  while (pos !== -1) {
+    const start = startWord[pos]!;
+    if (start !== -1) {
+      const end = endWord[pos + wanted.length]!;
+      if (end !== -1) found.push(spoken.slice(start, end + 1));
+    }
+    pos = concat.indexOf(wanted, pos + 1);
   }
   return found;
 }
 
-function nearestPhrase(spoken: Spoken[], phrase: string): string | undefined {
-  const size = phrase.trim().split(/\s+/).length;
-  return nearest(phrase, new Set(spoken.map((_, i) => spoken.slice(i, i + size).map((s) => s.word.text.replace(/^\P{L}+|[^\p{L}\p{N}%]+$/gu, "")).join(" "))));
+function findFirstPhraseIn(index: PhraseIndex, wanted: string): Spoken | undefined {
+  if (wanted === "" || wanted.length > index.concat.length) return undefined;
+  const { spoken, concat, startWord, endWord } = index;
+  let pos = concat.indexOf(wanted, 0);
+  while (pos !== -1) {
+    const start = startWord[pos]!;
+    if (start !== -1 && endWord[pos + wanted.length]! !== -1) return spoken[start];
+    pos = concat.indexOf(wanted, pos + 1);
+  }
+  return undefined;
+}
+
+/** Lazily indexed view of a `Spoken[]` sequence (either one source for clip edges or the output timeline). */
+class SpokenIndex {
+  readonly spoken: Spoken[];
+  readonly singleSource: string | undefined;
+  readonly sameAsAll: boolean;
+  private allPhrases?: PhraseIndex;
+  private bySourcePhrases?: Map<string, PhraseIndex>;
+  private byWordMap?: Map<string, Map<number, Spoken[][]>>;
+  private bySourceSorted?: Map<string, Spoken[]>;
+  private cleaned?: string[];
+  private matchers?: Map<number, (phrase: string) => string | undefined>;
+
+  constructor(spoken: Spoken[], options: { singleSource?: string; sameAsAll?: boolean } = {}) {
+    this.spoken = spoken;
+    this.singleSource = options.singleSource;
+    this.sameAsAll = options.sameAsAll ?? false;
+  }
+
+  phrases(source?: string): PhraseIndex {
+    if (source === undefined || this.singleSource === source) {
+      return (this.allPhrases ??= buildPhraseIndex(this.spoken));
+    }
+    if (this.singleSource !== undefined) {
+      return buildPhraseIndex([]);
+    }
+    this.bySourcePhrases ??= new Map();
+    let idx = this.bySourcePhrases.get(source);
+    if (!idx) {
+      idx = buildPhraseIndex(this.spoken.filter((s) => s.source === source));
+      this.bySourcePhrases.set(source, idx);
+    }
+    return idx;
+  }
+
+  words(source: string, index: number): Spoken[][] {
+    if (this.singleSource !== undefined) {
+      if (source !== this.singleSource || index < 0 || index >= this.spoken.length) return [];
+      const item = this.spoken[index];
+      return item && item.index === index ? [[item]] : [];
+    }
+    if (!this.byWordMap) {
+      this.byWordMap = new Map();
+      for (let i = 0; i < this.spoken.length; i++) {
+        const s = this.spoken[i]!;
+        let perSource = this.byWordMap.get(s.source);
+        if (!perSource) {
+          perSource = new Map();
+          this.byWordMap.set(s.source, perSource);
+        }
+        const list = perSource.get(s.index);
+        if (list) list.push([s]);
+        else perSource.set(s.index, [[s]]);
+      }
+    }
+    return this.byWordMap.get(source)?.get(index) ?? [];
+  }
+
+  neighbours(source: string, index: number): [Spoken | undefined, Spoken | undefined] {
+    this.bySourceSorted ??= new Map();
+    let list = this.bySourceSorted.get(source);
+    if (!list) {
+      const seen = new Map<number, Spoken>();
+      for (let i = 0; i < this.spoken.length; i++) {
+        const s = this.spoken[i]!;
+        if (s.source === source && !seen.has(s.index)) seen.set(s.index, s);
+      }
+      list = [...seen.values()].sort((a, b) => a.index - b.index);
+      this.bySourceSorted.set(source, list);
+    }
+    let lo = 0;
+    let hi = list.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (list[mid]!.index < index) lo = mid + 1;
+      else hi = mid;
+    }
+    const before = lo > 0 ? list[lo - 1] : undefined;
+    const after = lo < list.length && list[lo]!.index === index ? list[lo + 1] : list[lo];
+    return [before, after];
+  }
+
+  nearestPhrase(phrase: string): string | undefined {
+    if (phrase.length > 60 || this.spoken.length === 0) return undefined;
+    const size = phrase.trim().split(/\s+/).length;
+    this.matchers ??= new Map();
+    let matcher = this.matchers.get(size);
+    if (!matcher) {
+      if (!this.cleaned) {
+        this.cleaned = new Array<string>(this.spoken.length);
+        for (let i = 0; i < this.spoken.length; i++) this.cleaned[i] = cleanEdge(this.spoken[i]!.word.text);
+      }
+      const cleaned = this.cleaned;
+      const n = cleaned.length;
+      const unique = new Set<string>();
+      for (let i = 0; i < n; i++) {
+        let cand = cleaned[i]!;
+        const end = i + size < n ? i + size : n;
+        for (let j = i + 1; j < end; j++) cand += ` ${cleaned[j]!}`;
+        unique.add(cand);
+      }
+      matcher = prepareNearest(unique);
+      this.matchers.set(size, matcher);
+    }
+    return matcher(phrase);
+  }
 }
 
 /** 15 minutes. Fleece makes short videos, and memory and temporary files grow with every frame. */
@@ -91,35 +269,65 @@ export function createTimeline(project: Project, probes: Record<string, ProbeInf
   const sourceWords = new Map(Object.entries(project.sources).map(([name, source]) =>
     [name, (source.words ?? []).map((w, index): Spoken => ({ source: name, index, plain: plain(w.text), word: { ref: refOf(name, index), ...w } }))]));
 
+  const sourceIndices = new Map<string, SpokenIndex>();
+  const getSourceIndex = (name: string): SpokenIndex => {
+    let idx = sourceIndices.get(name);
+    if (!idx) {
+      idx = new SpokenIndex(sourceWords.get(name) ?? [], { singleSource: name });
+      sourceIndices.set(name, idx);
+    }
+    return idx;
+  };
+
+  let allSourceWords: Spoken[] | undefined;
+  const getAllSourceWords = (): Spoken[] => {
+    if (!allSourceWords) {
+      allSourceWords = sourceWords.size === 1 ? sourceWords.values().next().value! : [...sourceWords.values()].flat();
+    }
+    return allSourceWords;
+  };
+  let allSourcePhraseIndex: PhraseIndex | undefined;
+  const getAllPhraseIndex = (source: string | undefined): PhraseIndex => {
+    if (source !== undefined) return getSourceIndex(source).phrases(source);
+    if (sourceWords.size === 1) {
+      const only = sourceWords.keys().next().value!;
+      return getSourceIndex(only).phrases(only);
+    }
+    return (allSourcePhraseIndex ??= buildPhraseIndex(getAllSourceWords()));
+  };
+
   let guesses = 0;
-  /** `spoken` is where to look: one source for clip edges, the finished video for everything else. */
-  function lookUp(ref: Extract<TimeRef, { kind: "word" | "phrase" }>, spoken: Spoken[], where: string, scene?: string): { uses: Spoken[][]; problem?: Problem } {
+  /** `target` is where to look: one source for clip edges, the finished video for everything else. */
+  function lookUp(ref: Extract<TimeRef, { kind: "word" | "phrase" }>, target: SpokenIndex, where: string, scene?: string): { uses: Spoken[][]; problem?: Problem } {
     const fail = (code: string, message: string, fix: string) => ({ uses: [], problem: error(code, where, message, fix, scene) });
     if (ref.source !== undefined && !sourceWords.has(ref.source)) {
       return fail("unknown-source", `There is no source called "${ref.source}".`, suggest(ref.source, [...sourceWords.keys()]));
     }
     const name = ref.source ?? "main";
-    const all = ref.kind === "word" ? sourceWords.get(name) ?? [] : [...(ref.source === undefined ? [...sourceWords.values()].flat() : sourceWords.get(name)!)];
+    const all = ref.kind === "word" ? sourceWords.get(name) ?? [] : (ref.source === undefined ? getAllSourceWords() : sourceWords.get(name)!);
     if (all.length === 0) {
       return fail("no-words", `Source "${name}" has no words, so spoken words cannot be used as times.`, `Give sources.${name} its words, or write the time in seconds.`);
     }
+    const wanted = ref.kind === "phrase" ? plain(ref.text) : "";
     const uses = ref.kind === "word"
-      ? spoken.filter((s) => s.source === name && s.index === ref.index).map((s) => [s])
-      : findPhrase(ref.source === undefined ? spoken : spoken.filter((s) => s.source === name), ref.text);
+      ? target.words(name, ref.index)
+      : findPhraseIn(target.phrases(ref.source), wanted);
     if (uses.length > 0 && (ref.nth ?? 1) >= 1 && uses.length >= (ref.nth ?? 1)) return { uses: ref.nth === undefined ? uses : [uses[ref.nth - 1]!] };
 
     const label = ref.kind === "word" ? `Word w${ref.index}` : `“${ref.text}”`;
     if (uses.length > 0) return fail("unknown-word", `${label} is in the video ${uses.length === 1 ? "once" : `${uses.length} times`}, not ${ref.nth} times.`, `Use a number from #1 to #${uses.length}.`);
 
-    const original = ref.kind === "word" ? all[ref.index] : findPhrase(all, ref.text)[0]?.[0];
+    const original = ref.kind === "word"
+      ? all[ref.index]
+      : ((target.sameAsAll && ref.source === undefined) || (target.singleSource !== undefined && target.spoken === all))
+        ? undefined
+        : findFirstPhraseIn(getAllPhraseIndex(ref.source), wanted);
     if (!original) {
       if (ref.kind === "word") return fail("unknown-word", `Source "${name}" has no word w${ref.index}; its words are w0 to w${all.length - 1}.`, `Use a word from w0 to w${all.length - 1}.`);
-      const close = guesses++ < MAX_GUESSES ? nearestPhrase(spoken, ref.text) : undefined;
+      const close = guesses++ < MAX_GUESSES ? target.nearestPhrase(ref.text) : undefined;
       return fail("unknown-word", `${label} is never said.`, close === undefined ? "Use words exactly as they are in the transcript, or a word number such as \"@w12\"." : `Use "@'${close}'", which is said.`);
     }
-    const left = spoken.filter((s) => s.source === original.source);
-    const before = left.filter((s) => s.index < original.index).sort((a, b) => b.index - a.index)[0];
-    const after = left.filter((s) => s.index > original.index).sort((a, b) => a.index - b.index)[0];
+    const [before, after] = target.neighbours(original.source, original.index);
     const near = [before, after].filter((s) => s !== undefined).map(quote).join(" or ");
     return fail("word-cut-out",
       `${label}${ref.kind === "word" ? ` (“${original.word.text}”)` : ""} was cut out of the video: no clip includes ${seconds(original.word.start)} of source "${original.source}".`,
@@ -139,7 +347,7 @@ export function createTimeline(project: Project, probes: Record<string, ProbeInf
     if (ref.source !== undefined && ref.source !== source) {
       return { problem: error("wrong-source", where, `This clip shows source "${source}" but the time is a word of "${ref.source}".`, `Set the clip's source to "${ref.source}", or use a word of "${source}".`) };
     }
-    const { uses, problem } = lookUp({ ...ref, source }, sourceWords.get(source)!, where);
+    const { uses, problem } = lookUp({ ...ref, source }, getSourceIndex(source), where);
     if (problem) return { problem };
     const use = uses[0]!;
     return { seconds: (ref.edge === "end" ? use.at(-1)!.word.end : use[0]!.word.start) + offset };
@@ -199,6 +407,8 @@ export function createTimeline(project: Project, probes: Record<string, ProbeInf
       ...s,
       word: { ...s.word, start: Math.max(clip.start, toClipTime(clip, s.word.start)), end: Math.min(clip.end, toClipTime(clip, s.word.end)) },
     })));
+  const sameAsAll = clips.length === 1 && sourceWords.size === 1 && spoken.length === (sourceWords.get(clips[0]!.source)?.length ?? 0);
+  const spokenIndex = new SpokenIndex(spoken, { sameAsAll });
 
   function time(expr: TimeExpr, where: string, options: TimeOptions = {}): TimeResult {
     const parsed = parseTime(expr);
@@ -208,7 +418,7 @@ export function createTimeline(project: Project, probes: Record<string, ProbeInf
     if (ref.kind === "seconds") at = ref.value;
     else if (ref.kind === "video") at = ref.edge === "end" ? duration : 0;
     else {
-      const { uses, problem } = lookUp(ref, spoken, where, options.scene);
+      const { uses, problem } = lookUp(ref, spokenIndex, where, options.scene);
       if (problem) return { problem };
       const times = uses.map((use) => (ref.edge === "end" ? use.at(-1)!.word.end : use[0]!.word.start));
       at = times.find((t) => t >= (options.after ?? 0)) ?? times[0]!;
@@ -234,7 +444,7 @@ export function createTimeline(project: Project, probes: Record<string, ProbeInf
       if (!parsed || (parsed.ref.kind !== "word" && parsed.ref.kind !== "phrase")) {
         return { words: [], problem: error("bad-word", where, `${show(expr)} does not name a word.`, `Write a word number ("@w12") or the spoken text ("@'thousand'").`) };
       }
-      const { uses, problem } = lookUp(parsed.ref, spoken, where);
+      const { uses, problem } = lookUp(parsed.ref, spokenIndex, where);
       if (problem) return { words: [], problem };
       return { words: (parsed.ref.kind === "word" ? uses.flat() : uses[0]!).map((s) => s.word) };
     },

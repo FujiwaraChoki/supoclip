@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { nearest, prepareNearest } from "../../../src/nearest.ts";
 import { createTimeline } from "../../../src/project/index.ts";
 import type { Project } from "../../../src/types.ts";
 import { near, probe, probes, project, speak } from "./fixture.ts";
@@ -106,4 +107,92 @@ test("clips that cannot be shown are reported", () => {
   assert.deepEqual(codes([{ from: 50, to: 95 }]), ["warning clip-outside-source clips.0.to"]);
   assert.deepEqual(codes([{ from: "@guest:w1", to: 2 }]), ["error wrong-source clips.0.from"]);
   assert.equal(createTimeline(two([{ from: 50, to: "@end" }]), files).duration, 10);
+});
+
+test("indexed phrase lookup preserves punctuation spans, partial cut-outs, multi-source, and guess limits", () => {
+  const words = speak("Hello, — ... world! 1..5 1.2.3 1.٢ ﬁle ２００ ΟΣ ΣΟ alpha beta gamma", 0, 0.5);
+  const p = project({
+    sources: {
+      main: { path: "/footage/talk.mp4", words },
+      guest: { path: "/footage/guest.mp4", words: speak("guest hello world gamma delta", 0, 0.5) },
+    },
+    clips: [{ from: 0, to: 6.0 }, { source: "guest", from: 0, to: 1.5 }],
+  });
+  const t = createTimeline(p, files);
+
+  // Empty-plain tokens inside a phrase stay part of the matched span; leading/trailing ones do not.
+  assert.deepEqual(t.find("@'hello world'", "x").words.map((w) => w.text), ["Hello,", "—", "...", "world!"]);
+  assert.deepEqual(t.find("@guest:'hello world'", "x").words.map((w) => w.text), ["hello", "world"]);
+  assert.deepEqual(t.find("@'15'", "x").words.map((w) => w.text), ["1..5"]);
+  assert.deepEqual(t.find("@'1.2.3'", "x").words.map((w) => w.text), ["1.2.3"]);
+  assert.deepEqual(t.find("@'1.٢'", "x").words.map((w) => w.text), ["1.٢"]);
+  assert.deepEqual(t.find("@'file 200'", "x").words.map((w) => w.text), ["ﬁle", "２００"]);
+  assert.deepEqual(t.find("@'ος σο'", "x").words.map((w) => w.text), ["ΟΣ", "ΣΟ"]);
+
+  // Partial cut-out: "beta" is in the clip (index 12) while "gamma" (index 13) was cut out.
+  const partial = t.time("@'beta gamma'", "x").problem!;
+  assert.equal(partial.code, "word-cut-out");
+  assert.match(partial.fix, /"@w11" \(“alpha”\)/);
+
+  // Source-qualified cut-out phrase uses that source's remaining neighbours.
+  const guestCut = t.time("@guest:'gamma delta'", "x").problem!;
+  assert.equal(guestCut.code, "word-cut-out");
+  assert.match(guestCut.fix, /"@guest:w2" \(“world”\)/);
+
+  // Near-match suggestions respect MAX_GUESSES (first 20 misses get suggestions, later misses get the generic fix).
+  for (let i = 0; i < 20; i++) {
+    const miss = t.find("@'helo wrld'", `m.${i}`).problem!;
+    assert.match(miss.fix, /@'hello world'/i);
+  }
+  const afterCap = t.find("@'helo wrld'", "m.20").problem!;
+  assert.match(afterCap.fix, /Use words exactly as they are in the transcript/);
+});
+
+test("nearest and prepareNearest match exact restricted Damerau-Levenshtein distance and tie-breaking", () => {
+  const refDistance = (a: string, b: string): number => {
+    let before: number[] = [], row = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      const next = [i];
+      for (let j = 1; j <= b.length; j++) {
+        const swapped = i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1] ? before[j - 2]! + 1 : Infinity;
+        next.push(Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1), swapped));
+      }
+      [before, row] = [row, next];
+    }
+    return row[b.length]!;
+  };
+  const refNearest = (name: string, names: string[]): string | undefined => {
+    if (name.length > 60) return undefined;
+    const wanted = name.toLowerCase();
+    let best: string | undefined, bestDistance = Infinity;
+    for (const candidate of names) {
+      const other = candidate.toLowerCase();
+      const shortened = wanted.length > 2 && other.length > 2 && (other.startsWith(wanted) || wanted.startsWith(other));
+      const far = shortened ? 1 : refDistance(wanted, other);
+      if (far < bestDistance && far <= Math.max(1, Math.max(wanted.length, other.length) * 0.4)) [best, bestDistance] = [candidate, far];
+    }
+    return best;
+  };
+
+  const candidates = [
+    "", "a", "ab", "ba", "abc", "acb", "abx", "abcd", "seven", "million dollars",
+    "half a million", "İstanbul", "i\u0307stanbul", "今天 天气", "word100 word101 word102",
+  ];
+  const matcher = prepareNearest(candidates);
+  const queries = [
+    "", "a", "b", "ab", "ba", "abc", "acb", "abxy", "sevn", "sevne", "milion dolars",
+    "half a milion", "istanbul", "İ", "İstanbul", "今天天气", "word100 wrd101 word102",
+    "completely different phrase", "x".repeat(61),
+  ];
+  for (const q of queries) {
+    const expected = refNearest(q, candidates);
+    assert.equal(nearest(q, candidates), expected, `nearest(${JSON.stringify(q)})`);
+    assert.equal(matcher(q), expected, `prepareNearest(${JSON.stringify(q)})`);
+  }
+
+  // Tie-breaking preserves first-seen candidate order, including prefix vs 1-edit ties.
+  assert.equal(nearest("abc", ["abx", "abcd"]), "abx");
+  assert.equal(nearest("abc", ["abcd", "abx"]), "abcd");
+  assert.equal(prepareNearest(["abx", "abcd"])("abc"), "abx");
+  assert.equal(prepareNearest(["abcd", "abx"])("abc"), "abcd");
 });
