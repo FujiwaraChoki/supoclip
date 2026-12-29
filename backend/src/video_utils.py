@@ -42,21 +42,16 @@ from .media.common import (
 from .media.ffmpeg import (
     NO_CHAPTERS,
     _filter_args,
-    _range_inputs,
     audio_edge_fades,
     audio_stream_map_args,
     build_final_video_encode_args,
     build_layer_base_encode_args,
-    build_ranges_audio_preamble,
-    build_ranges_stitch_preamble,
     burn_ass_subtitles_ffmpeg,
     can_fuse_multi_range,
     clip_thumbnail_path,
-    crossfade_fade_for_ranges,
     ffprobe_duration,
     ffprobe_video_size,
     fused_webp_thumbnail,
-    junction_fades_for_offsets,
     render_source_ranges_ffmpeg,
     rendered_clip_duration,
     rendered_ranges_duration,
@@ -268,20 +263,12 @@ def create_optimized_clip(
                 and render_reframed_clip_ffmpeg is _DEFAULT_RENDER_REFRAMED_CLIP
             )
             direct_format_ok = reframe_format in ("vertical", "vertical_fit", "original")
-            # Multi-range hard-cut clips (merged clips / trailers with zero fade) need Pass 1's
-            # joint concat=v=1:a=1 to stay A/V-aligned across non-30fps cuts; crossfaded story cuts
-            # already lock every range onto the 30fps frame grid.
-            direct_fleece_multi_ok = can_fuse_multi_range(effective_keep_ranges) and (
-                any(junction_fades_for_offsets(effective_keep_ranges, output_offsets))
-                if output_offsets is not None
-                else crossfade_fade_for_ranges(effective_keep_ranges) > 0
-            )
             direct_fleece_eligible = (
                 fx is not None
                 and unpatched_render
                 and not broll_overlays
                 and reframe_format in ("vertical", "vertical_fit")
-                and (len(effective_keep_ranges) == 1 or direct_fleece_multi_ok)
+                and len(effective_keep_ranges) == 1
                 and _fleece_direct_candidate(
                     fx,
                     reframe_format=reframe_format,
@@ -300,12 +287,10 @@ def create_optimized_clip(
             )
             direct_multi_range = (
                 unpatched_render
-                and (
-                    (fx is None and can_fuse_multi_range(effective_keep_ranges))
-                    or (direct_fleece_eligible and direct_fleece_multi_ok)
-                )
+                and fx is None
                 and not broll_overlays
                 and direct_format_ok
+                and can_fuse_multi_range(effective_keep_ranges)
             )
 
             source_materialized = False
@@ -764,7 +749,7 @@ def create_optimized_clip(
                 return ass_path if built else None
 
             if fx is not None:
-                direct_fleece_active = direct_fleece_eligible and (direct_single_range or direct_multi_range)
+                direct_fleece_active = direct_fleece_eligible and direct_single_range
                 framed_ok = _render_fx_ladder(
                     fx,
                     source_clip_path=source_clip_path,
@@ -799,8 +784,6 @@ def create_optimized_clip(
                     picture_joins=picture_joins,
                     logo=logo,
                     direct_source_path=Path(video_path) if direct_fleece_active else None,
-                    direct_single_range=direct_single_range if direct_fleece_active else False,
-                    direct_multi_range=direct_multi_range if direct_fleece_active else False,
                     direct_duration=expected_duration if direct_fleece_active else None,
                     ensure_source_clip=ensure_source_clip if direct_fleece_active else None,
                 )
@@ -1373,30 +1356,38 @@ def _fleece_direct_candidate(
     caption_override: Optional[Dict[str, Any]],
     hook_title: Optional[str],
 ) -> bool:
-    """True when this clip will render via Fleece and can skip full-res Pass 1 source materialization."""
-    from .edit_fx import env as fx_env
-    from .media import fleece
+    """True when this single-range clip will render via Fleece and can skip full-res Pass 1 materialization."""
+    try:
+        from .edit_fx import env as fx_env
+        from .media import fleece
 
-    plan = fx.plan
-    if fx_env.fx_runtime() != "deno" or not (plan.style.active and plan.style.graphics):
+        plan = fx.plan
+        if fx_env.fx_runtime() != "deno" or not (plan.style.active and plan.style.graphics):
+            return False
+        if reframe_format not in ("vertical", "vertical_fit") or point_labels or any(c.kind == "reaction" for c in plan.cues):
+            return False
+        # Clips whose base needs P2 drawing (e.g. max-intensity punchy grade, grain, progress bar,
+        # covered bleeps, or user-placed zooms) cannot take the safe-mode direct base and stay on Pass 1.
+        if _fleece_base_plan(plan).draws:
+            return False
+        words = (caption_override or {}).get("words")
+        if words is None:
+            words = fx.words
+        effective_hook = "" if plan.hook_title_suppressed else (hook_title or "")
+        if (not words and not effective_hook.strip()) or (words and plan.timing != "word" and fx.words):
+            return False
+        if not fleece.available(fx.fleece_plan):
+            return False
+        if (caption_override or {}).get("words") is None and _nobody_speaks(video_path, keep_ranges):
+            return False
+        # Keep HDR sources on Pass 1 so the base matches run_fx_chain's unchanged colour path.
+        geometry = probe_video_geometry(video_path)
+        if geometry is not None and getattr(geometry, "hdr", False):
+            return False
+        return True
+    except Exception as exc:  # noqa: BLE001 - candidate check never breaks a clip; fall back to Pass 1
+        logger.warning("fleece_direct_candidate_failed error=%s", exc)
         return False
-    if reframe_format not in ("vertical", "vertical_fit") or point_labels or any(c.kind == "reaction" for c in plan.cues):
-        return False
-    words = (caption_override or {}).get("words")
-    if words is None:
-        words = fx.words
-    effective_hook = "" if plan.hook_title_suppressed else (hook_title or "")
-    if (not words and not effective_hook.strip()) or (words and plan.timing != "word" and fx.words):
-        return False
-    if not fleece.available(fx.fleece_plan):
-        return False
-    if (caption_override or {}).get("words") is None and _nobody_speaks(video_path, keep_ranges):
-        return False
-    # Keep HDR sources on Pass 1 so the base matches run_fx_chain's unchanged colour path.
-    geometry = probe_video_geometry(video_path)
-    if geometry is not None and getattr(geometry, "hdr", False):
-        return False
-    return True
 
 
 def _plan_footage_size(src_w: int, src_h: int) -> Tuple[int, int]:
@@ -1415,16 +1406,15 @@ def _probe_direct_lufs(
     duration: float,
     extra_inputs: Tuple[str, ...] = (),
 ) -> Optional[Tuple[float, Optional[float]]]:
-    """Audio-only ``ebur128`` loudness (+ LRA spread) directly from source inputs without decoding video."""
+    """Audio-only ``ebur128`` loudness (+ LRA spread) directly from source input without decoding video."""
     import math
     from .media import fx_audio
 
     if duration <= 0:
         return None
-    audio_only = [tok for arg in input_args for tok in (("-vn", "-i") if arg == "-i" else (arg,))]
     command = [
         "ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-loglevel", "info",
-        *audio_only, *extra_inputs,
+        "-vn", *input_args, *extra_inputs,
         "-filter_complex", graph, "-map", "[fxa_meter]", "-f", "null", "-",
     ]
     try:
@@ -1456,7 +1446,7 @@ def _build_direct_fleece_audio(
     av_duration: float,
     timings: Dict[str, float],
 ) -> Optional[str]:
-    """Build ``fx_audio.audio_graph`` directly from source audio inputs (matching ``run_fx_chain(mode="safe")``)."""
+    """Build ``fx_audio.audio_graph`` directly from the source audio slice (matching ``run_fx_chain(mode="safe")``)."""
     import math
     from .edit_fx import env as fx_env
     from .media import fx_audio
@@ -1488,12 +1478,11 @@ def _build_direct_fleece_audio(
                 limit = QUIET_GAIN_LIMIT_DB if fx_env.aim_enabled() else STATIC_GAIN_LIMIT_DB
                 static_gain = max(-limit, min(limit, TARGET_LUFS - lufs))
             if bus_path is not None:
-                bus_idx = media_inputs.count("-i")
                 mix_graph = (
                     f"{measured.strip().rstrip(';')};"
                     f"[{fx_audio.VOICE_LABEL}]aresample={fx_audio.SAMPLE_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo,"
                     f"atrim=0:{fx_audio._num(edit_duration)},volume={fx_audio._num(static_gain)}dB[fxa_mv];"
-                    f"[{bus_idx}:a]aformat=sample_fmts=fltp:channel_layouts=stereo[fxa_mb];"
+                    "[1:a]aformat=sample_fmts=fltp:channel_layouts=stereo[fxa_mb];"
                     "[fxa_mv][fxa_mb]amix=inputs=2:duration=first:normalize=0:dropout_transition=0,"
                     "ebur128=framelog=verbose[fxa_meter]"
                 )
@@ -1515,9 +1504,7 @@ def _render_direct_fleece_base(
     source_path: Path,
     base_output: Path,
     plan_output: Optional[Path],
-    keep_ranges: List[Tuple[float, float]],
-    output_offsets: Optional[List[float]],
-    direct_single_range: bool,
+    start_time: float,
     src_size: Tuple[int, int],
     vertical_plan: Tuple[str, str],
     base_plan: "FxPlan",
@@ -1525,12 +1512,11 @@ def _render_direct_fleece_base(
     max_short_side: Optional[int],
     scratch_dir: Path,
 ) -> Tuple[bool, Optional[Any]]:
-    """Render Fleece's ``base.mp4`` (and optional 480px video-only ``plan_footage.mp4``) in ONE decode of ``source_path``.
+    """Render a single-range Fleece ``base.mp4`` (and optional 480px video-only ``plan_footage.mp4``) in ONE decode.
 
     Preserves the exact framing filtergraph, 720p post-sharpen scale order, BT.709 color conversion,
     ``build_layer_base_encode_args()`` (CRF 12), and ``fx_audio`` pipeline of ``run_fx_chain(mode="safe")``.
     """
-    from contextlib import nullcontext
     from .edit_fx import env as fx_env
     from .edit_fx.warp import identity_warp
     from .media import fx_audio
@@ -1577,172 +1563,131 @@ def _render_direct_fleece_base(
                 logger.warning("fx_bus_failed (%s); rendering without SFX/music", exc)
             timings["bus"] = round((time.monotonic() - bus_started) * 1000.0, 1)
 
-        if direct_single_range:
-            rng_start = max(0.0, float(keep_ranges[0][0]))
-            # Read 0.5s past edit_duration so non-30fps B-frame inputs fill exact out_frames;
-            # output video is capped by -frames:v and audio by av_duration.
-            input_ctx = nullcontext((
-                ["-ss", f"{rng_start:.3f}", "-t", f"{edit_duration + 0.5:.3f}", "-i", str(source_path)],
-                [(0, rng_start)],
-                audio_stream,
-            ))
+        rng_start = max(0.0, float(start_time))
+        # Read 0.5s past edit_duration so non-30fps B-frame inputs fill exact out_frames;
+        # output video is capped by -frames:v and audio by av_duration.
+        media_inputs = ["-ss", f"{rng_start:.3f}", "-t", f"{edit_duration + 0.5:.3f}", "-i", str(source_path)]
+        voice_src = (
+            f"[0:a:{audio_stream}]{audio_edge_fades(edit_duration)}[{fx_audio.VOICE_LABEL}]"
+            if audio_stream is not None
+            else None
+        )
+        audio_graph_str = _build_direct_fleece_audio(
+            media_inputs=media_inputs, voice_src=voice_src, bus_path=bus_path,
+            bleeps_e=bleeps_e, warp=warp, edit_duration=edit_duration,
+            av_duration=av_duration, timings=timings,
+        )
+
+        raw_filter, plan_mode = vertical_plan
+        color = probe_color(source_path)
+        cap = f"{cap_scale}," if cap_scale else ""
+        base_post = (
+            f"fps={OUTPUT_FPS},setpts=N/({OUTPUT_FPS}*TB),{cap}setsar=1,"
+            f"scale=flags=bicubic+accurate_rnd+full_chroma_int:in_color_matrix={color[0]}:in_range={color[1]}:"
+            "out_color_matrix=bt709:out_range=tv,format=yuv420p,"
+            "setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
+        )
+
+        graph_parts: List[str] = [
+            "[0:v:0]setpts=PTS-STARTPTS,split=2[fdir_vb_in][fdir_vp_in]"
+            if plan_output is not None
+            else "[0:v:0]setpts=PTS-STARTPTS[fdir_vb_in]"
+        ]
+        if plan_mode == "vf":
+            graph_parts.append(f"[fdir_vb_in]{raw_filter}[fxp_v]")
+            layout_out = "[fxp_v]"
         else:
-            input_ctx = _range_inputs(source_path, keep_ranges, audio_stream, work)
-
-        with input_ctx as (media_inputs, sources, resolved_audio):
-            if resolved_audio is None:
-                voice_src: Optional[str] = None
-            elif direct_single_range:
-                voice_src = f"[0:a:{resolved_audio}]{audio_edge_fades(edit_duration)}[{fx_audio.VOICE_LABEL}]"
+            matches = list(re.finditer(r"\[0:v(?::0)?\]", raw_filter))
+            if len(matches) > 1:
+                dups = [f"[fdir_d{i}]" for i in range(len(matches))]
+                it = iter(dups)
+                rewritten = re.sub(r"\[0:v(?::0)?\]", lambda _m: next(it), raw_filter)
+                graph_parts.append(f"[fdir_vb_in]split={len(matches)}{''.join(dups)}")
             else:
-                audio_parts, a_label = build_ranges_audio_preamble(
-                    keep_ranges, sources, resolved_audio, output_offsets=output_offsets, label_prefix="fdira",
-                )
-                voice_src = f"{';'.join(audio_parts)};{a_label}anull[{fx_audio.VOICE_LABEL}]"
+                rewritten = re.sub(r"\[0:v(?::0)?\]", "[fdir_vb_in]", raw_filter)
+            if rewritten.endswith("[v]"):
+                layout_out = "[v]"
+            elif rewritten.endswith("[vout]"):
+                layout_out = "[vout]"
+            else:
+                return False, None
+            graph_parts.append(rewritten)
 
-            audio_graph_str = _build_direct_fleece_audio(
-                media_inputs=media_inputs, voice_src=voice_src, bus_path=bus_path,
-                bleeps_e=bleeps_e, warp=warp, edit_duration=edit_duration,
-                av_duration=av_duration, timings=timings,
+        graph_parts.append(f"{layout_out}{base_post}[fxv_out]")
+        if plan_output is not None:
+            plan_w, plan_h = _plan_footage_size(src_size[0], src_size[1])
+            plan_scale = (
+                f"scale={plan_w}:{plan_h}:flags=bicubic,setsar=1"
+                if (plan_w, plan_h) != (round_to_even(src_size[0]), round_to_even(src_size[1]))
+                else "setsar=1"
+            )
+            graph_parts.append(
+                f"[fdir_vp_in]{plan_scale},fps={OUTPUT_FPS},setpts=N/({OUTPUT_FPS}*TB),format=yuv420p[fdir_plan]"
             )
 
-            raw_filter, plan_mode = vertical_plan
-            color = probe_color(source_path)
-            cap = f"{cap_scale}," if cap_scale else ""
-            base_post = (
-                f"fps={OUTPUT_FPS},setpts=N/({OUTPUT_FPS}*TB),{cap}setsar=1,"
-                f"scale=flags=bicubic+accurate_rnd+full_chroma_int:in_color_matrix={color[0]}:in_range={color[1]}:"
-                "out_color_matrix=bt709:out_range=tv,format=yuv420p,"
-                "setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
-            )
-
-            graph_parts: List[str] = []
-            layout_filter = raw_filter
-            if direct_single_range:
-                src_v_label = "[fdir_vb_in]"
-                if plan_output is not None:
-                    graph_parts.append("[0:v:0]setpts=PTS-STARTPTS,split=2[fdir_vb_in][fdir_vp_in]")
-                else:
-                    graph_parts.append("[0:v:0]setpts=PTS-STARTPTS[fdir_vb_in]")
-            else:
-                pre_crop: Optional[str] = None
-                if plan_output is None:
-                    if plan_mode == "vf" and raw_filter:
-                        m = re.match(r"^(crop=\d+:(?:\d+|ih):(?:x=')?\d+'?:(?:y=)?\d+),(.*)$", raw_filter)
-                        if m:
-                            pre_crop, layout_filter = m.group(1), m.group(2)
-                    elif plan_mode == "complex" and raw_filter.startswith("[0:v]crop="):
-                        m = re.match(r"^\[0:v\](crop=\d+:(?:\d+|ih):(?:x=')?\d+'?:(?:y=)?\d+),(.*)$", raw_filter)
-                        if m and "[0:v]" not in m.group(2):
-                            pre_crop, layout_filter = m.group(1), f"[0:v]{m.group(2)}"
-                st_parts, st_v, _ = build_ranges_stitch_preamble(
-                    keep_ranges, sources, None,
-                    output_offsets=output_offsets, pre_video_filter=pre_crop,
-                    share_pre_filter=True, fps=OUTPUT_FPS,
-                )
-                graph_parts.extend(st_parts)
-                if plan_output is not None:
-                    graph_parts.append(f"{st_v}split=2[fdir_vb_in][fdir_vp_in]")
-                    src_v_label = "[fdir_vb_in]"
-                else:
-                    src_v_label = st_v
-
-            if plan_mode == "vf":
-                graph_parts.append(f"{src_v_label}{layout_filter}[fxp_v]")
-                layout_out = "[fxp_v]"
-            else:
-                matches = list(re.finditer(r"\[0:v(?::0)?\]", layout_filter))
-                if len(matches) > 1:
-                    dups = [f"[fdir_d{i}]" for i in range(len(matches))]
-                    it = iter(dups)
-                    rewritten = re.sub(r"\[0:v(?::0)?\]", lambda _m: next(it), layout_filter)
-                    graph_parts.append(f"{src_v_label}split={len(matches)}{''.join(dups)}")
-                else:
-                    rewritten = re.sub(r"\[0:v(?::0)?\]", src_v_label, layout_filter)
-                if rewritten.endswith("[v]"):
-                    layout_out = "[v]"
-                elif rewritten.endswith("[vout]"):
-                    layout_out = "[vout]"
-                else:
-                    return False, None
-                graph_parts.append(rewritten)
-
-            graph_parts.append(f"{layout_out}{base_post}[fxv_out]")
-            if plan_output is not None:
-                plan_w, plan_h = _plan_footage_size(src_size[0], src_size[1])
-                plan_scale = (
-                    f"scale={plan_w}:{plan_h}:flags=bicubic,setsar=1"
-                    if (plan_w, plan_h) != (round_to_even(src_size[0]), round_to_even(src_size[1]))
-                    else "setsar=1"
-                )
-                graph_parts.append(
-                    f"[fdir_vp_in]{plan_scale},fps={OUTPUT_FPS},setpts=N/({OUTPUT_FPS}*TB),format=yuv420p[fdir_plan]"
-                )
-
-            all_inputs = list(media_inputs)
-            if bus_path is not None:
-                bus_idx = all_inputs.count("-i")
-                all_inputs += ["-i", str(bus_path)]
-                if audio_graph_str and bus_idx != fx_audio.BUS_INPUT_INDEX:
-                    audio_graph_str = audio_graph_str.replace(
-                        f"[{fx_audio.BUS_INPUT_INDEX}:a]aformat=", f"[{bus_idx}:a]aformat=", 1,
-                    )
+        all_inputs = list(media_inputs)
+        if bus_path is not None:
+            all_inputs += ["-i", str(bus_path)]
             if audio_graph_str:
-                graph_parts.append(audio_graph_str)
+                audio_graph_str = audio_graph_str.replace(
+                    f"[{fx_audio.BUS_INPUT_INDEX}:a]aformat=", "[1:a]aformat=", 1,
+                )
+        if audio_graph_str:
+            graph_parts.append(audio_graph_str)
 
-            # Execute directly like fx_chain so optimize_render_filtergraph never alters framing
-            # filters and inject_bounded_thread_args never overrides -threads 2 on the 480px copy.
-            cmd: List[str] = [
-                "ffmpeg", "-y", "-nostdin", "-v", "error",
-                "-filter_complex_threads", str(FRAMING_THREADS), "-threads", str(FRAMING_THREADS),
-                *all_inputs,
-                "-filter_complex", ";".join(graph_parts),
-                "-map", "[fxv_out]",
-                *(["-map", "[fxa_out]"] if audio_graph_str else []),
-                *build_layer_base_encode_args(),
-                "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
-                *(["-c:a", "aac", "-b:a", FX_AUDIO_BITRATE, "-ar", FX_AUDIO_RATE] if audio_graph_str else ["-an"]),
-                "-frames:v", str(out_frames), "-movflags", "+faststart", str(base_output),
+        # Execute directly like fx_chain so optimize_render_filtergraph never alters framing
+        # filters and inject_bounded_thread_args never overrides -threads 2 on the 480px copy.
+        cmd: List[str] = [
+            "ffmpeg", "-y", "-nostdin", "-v", "error",
+            "-filter_complex_threads", str(FRAMING_THREADS), "-threads", str(FRAMING_THREADS),
+            *all_inputs,
+            "-filter_complex", ";".join(graph_parts),
+            "-map", "[fxv_out]",
+            *(["-map", "[fxa_out]"] if audio_graph_str else []),
+            *build_layer_base_encode_args(),
+            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
+            *(["-c:a", "aac", "-b:a", FX_AUDIO_BITRATE, "-ar", FX_AUDIO_RATE] if audio_graph_str else ["-an"]),
+            "-frames:v", str(out_frames), "-movflags", "+faststart", str(base_output),
+        ]
+        if plan_output is not None:
+            cmd += [
+                "-map", "[fdir_plan]", "-an", *NO_CHAPTERS,
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20", "-pix_fmt", "yuv420p",
+                "-g", str(OUTPUT_FPS), "-threads", "2", "-frames:v", str(out_frames), str(plan_output),
             ]
+
+        enc_started = time.monotonic()
+        timeout_s = max(300, int(fx_env.fx_render_timeout(edit_duration)))
+        with _filter_args(cmd) as run_cmd:
+            done = subprocess.run(run_cmd, capture_output=True, text=True, timeout=timeout_s)
+        timings["p3"] = round((time.monotonic() - enc_started) * 1000.0, 1)
+        if done.returncode != 0 or not base_output.is_file() or (plan_output is not None and not plan_output.is_file()):
+            if done.returncode != 0:
+                logger.warning("fleece_direct_base_ffmpeg_failed rc=%s stderr=%s", done.returncode, done.stderr[-1000:])
+            base_output.unlink(missing_ok=True)
             if plan_output is not None:
-                cmd += [
-                    "-map", "[fdir_plan]", "-an", *NO_CHAPTERS,
-                    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20", "-pix_fmt", "yuv420p",
-                    "-g", str(OUTPUT_FPS), "-threads", "2", "-frames:v", str(out_frames), str(plan_output),
-                ]
+                plan_output.unlink(missing_ok=True)
+            return False, None
 
-            enc_started = time.monotonic()
-            timeout_s = max(300, int(fx_env.fx_render_timeout(edit_duration)))
-            with _filter_args(cmd) as run_cmd:
-                done = subprocess.run(run_cmd, capture_output=True, text=True, timeout=timeout_s)
-            timings["p3"] = round((time.monotonic() - enc_started) * 1000.0, 1)
-            if done.returncode != 0 or not base_output.is_file() or (plan_output is not None and not plan_output.is_file()):
-                if done.returncode != 0:
-                    logger.warning("fleece_direct_base_ffmpeg_failed rc=%s stderr=%s", done.returncode, done.stderr[-1000:])
-                base_output.unlink(missing_ok=True)
-                if plan_output is not None:
-                    plan_output.unlink(missing_ok=True)
-                return False, None
+        probe = probe_output(base_output)
+        if (
+            probe is None
+            or not (out_frames - SHORT_FRAMES <= probe["frames"] <= out_frames)
+            or (probe["width"], probe["height"]) != (expected_w, expected_h)
+        ):
+            logger.warning("fleece_direct_base_probe_mismatch probe=%s expected=%sx%s frames=%s",
+                           probe, expected_w, expected_h, out_frames)
+            base_output.unlink(missing_ok=True)
+            if plan_output is not None:
+                plan_output.unlink(missing_ok=True)
+            return False, None
 
-            probe = probe_output(base_output)
-            if (
-                probe is None
-                or not (out_frames - SHORT_FRAMES <= probe["frames"] <= out_frames)
-                or (probe["width"], probe["height"]) != (expected_w, expected_h)
-            ):
-                logger.warning("fleece_direct_base_probe_mismatch probe=%s expected=%sx%s frames=%s",
-                               probe, expected_w, expected_h, out_frames)
-                base_output.unlink(missing_ok=True)
-                if plan_output is not None:
-                    plan_output.unlink(missing_ok=True)
-                return False, None
-
-            timings["total"] = round((time.monotonic() - started) * 1000.0, 1)
-            return True, FxResult(
-                ok=True, width=expected_w, height=expected_h, level="safe",
-                out_duration=out_frames / OUTPUT_FPS, face_track=None, applied_warp=[],
-                timings=timings, library_fingerprint=fingerprint,
-            )
+        timings["total"] = round((time.monotonic() - started) * 1000.0, 1)
+        return True, FxResult(
+            ok=True, width=expected_w, height=expected_h, level="safe",
+            out_duration=out_frames / OUTPUT_FPS, face_track=None, applied_warp=[],
+            timings=timings, library_fingerprint=fingerprint,
+        )
     except Exception as exc:  # noqa: BLE001 - caller falls back to Pass 1 + chain cleanly
         logger.warning("fleece_direct_base_failed error=%s", exc)
         base_output.unlink(missing_ok=True)
@@ -2088,8 +2033,6 @@ def _render_fx_ladder(
     picture_joins: Optional[List[float]] = None,
     logo: Optional[LogoOverlay] = None,
     direct_source_path: Optional[Path] = None,
-    direct_single_range: bool = False,
-    direct_multi_range: bool = False,
     direct_duration: Optional[float] = None,
     ensure_source_clip=None,
 ) -> bool:
@@ -2242,7 +2185,7 @@ def _render_fx_ladder(
             )
             can_direct_base = (
                 direct_source_path is not None
-                and (direct_single_range or direct_multi_range)
+                and len(effective_keep_ranges) == 1
                 and not base_plan.draws
                 and not overlays
                 and vertical_plan is not None
@@ -2254,9 +2197,7 @@ def _render_fx_ladder(
                     source_path=direct_source_path,
                     base_output=base_out,
                     plan_output=plan_out,
-                    keep_ranges=effective_keep_ranges,
-                    output_offsets=output_offsets,
-                    direct_single_range=direct_single_range,
+                    start_time=effective_keep_ranges[0][0],
                     src_size=src_size,
                     vertical_plan=vertical_plan,
                     base_plan=base_plan,

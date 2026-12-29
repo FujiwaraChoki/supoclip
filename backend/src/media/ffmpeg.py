@@ -1595,48 +1595,6 @@ def build_ranges_stitch_preamble(
     return parts, "[st_vout]", None
 
 
-def build_ranges_audio_preamble(
-    keep_ranges: List[Tuple[float, float]],
-    sources: List[Tuple[int, float]],
-    audio_stream: int,
-    *,
-    output_offsets: Optional[List[float]] = None,
-    label_prefix: str = "sta",
-) -> Tuple[List[str], str]:
-    """Audio-only trim + crossfade/concat + edge fades for direct source loudness metering."""
-    keep_ranges = normalize_source_ranges(keep_ranges)
-    n = len(keep_ranges)
-    durations = [end - start for start, end in keep_ranges]
-    fades = (
-        junction_fades_for_offsets(keep_ranges, output_offsets)
-        if output_offsets is not None
-        else [crossfade_fade_for_ranges(keep_ranges)] * (n - 1)
-    )
-    p = label_prefix
-    parts = [
-        f"[{source}:a:{audio_stream}]atrim=start={start - origin:.3f}:end={end - origin:.3f},asetpts=PTS-STARTPTS[{p}_a{idx}]"
-        for idx, ((start, end), (source, origin)) in enumerate(zip(keep_ranges, sources))
-    ]
-    if any(fades):
-        cur_a = f"[{p}_a0]"
-        for i in range(1, n):
-            out = f"[{p}_ax{i}]"
-            fade_i = fades[i - 1]
-            parts.append(
-                f"{cur_a}[{p}_a{i}]concat=n=2:v=0:a=1{out}"
-                if fade_i <= 1e-6
-                else f"{cur_a}[{p}_a{i}]acrossfade=d={fade_i:.6f}{out}"
-            )
-            cur_a = out
-        played = sum(durations) - sum(f for f in fades if f > 1e-6)
-        parts.append(f"{cur_a}{audio_edge_fades(played)}[{p}_afinal]")
-        return parts, f"[{p}_afinal]"
-    joined = "".join(f"[{p}_a{i}]" for i in range(n))
-    parts.append(f"{joined}concat=n={n}:v=0:a=1[{p}_ajoin]")
-    parts.append(f"[{p}_ajoin]{audio_edge_fades(sum(durations))}[{p}_afinal]")
-    return parts, f"[{p}_afinal]"
-
-
 def build_analysis_range_args(
     video_path: Path,
     keep_ranges: List[Tuple[float, float]],
