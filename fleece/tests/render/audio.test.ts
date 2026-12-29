@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { mixSoundtrack, soundFile } from "../../src/audio/index.ts";
+import { mixSoundtrackFfmpeg } from "../../src/audio/mix.ts";
 import { renderVideo } from "../../src/media/index.ts";
 import type { ResolvedVideo, SoundCue } from "../../src/types.ts";
 import { ffmpeg, ffprobe, makeClip, makeVideo, scratchDir } from "./media-helpers.ts";
@@ -186,8 +187,35 @@ test("mono 48 kHz WAV cues match FFmpeg's -3.01 dB stereo upmix and limiter matc
   assert.ok(measuredTp <= -1.8 && measuredTp > -2.1, `FFmpeg 192 kHz truePeak=${measuredTp.toFixed(2)} dBTP`);
 });
 
-test("mixSoundtrack honors AbortSignal on both silent and active paths", async () => {
+test("mixSoundtrack matches FFmpeg fallback on long clips and honors mid-decode abort, timeout, and partial failure", async () => {
+  // Parity check between fast path and long-clip FFmpeg fallback on a full voice + ducked music + cues mix.
+  const parityVideo = makeVideo([makeClip(at("speech.mkv"), 0, 6, 0)], {
+    cues: [cue("impact", 0.5, 0.8), cue("ding", 2.5, 0.7)],
+    ...audio({ music: bed({ fadeIn: 0.2, fadeOut: 0.5 }), loudness: -14, truePeak: -1.5 }),
+  });
+  const fast = await mixSoundtrack(parityVideo, at("parity-fast.wav"), { cacheDir: at("sounds") });
+  const fallback = await mixSoundtrackFfmpeg(parityVideo, at("parity-ff.wav"), 6 * RATE, at("sounds"), {});
+  assert.ok(Math.abs(fast.outputLufs - fallback.outputLufs) < 0.05, `fast=${fast.outputLufs} vs fallback=${fallback.outputLufs}`);
+  assert.ok(Math.abs(fast.truePeak - fallback.truePeak) < 0.15, `fast=${fast.truePeak} vs fallback=${fallback.truePeak}`);
+
+  // Pre-aborted signals reject immediately on silent and active paths.
   const aborted = AbortSignal.abort(new Error("stop-audio"));
   await assert.rejects(() => mixSoundtrack(makeVideo([makeClip(at("mute.mp4"), 0, 2, 0)], audio({ voice: 0 })), at("cancel1.wav"), { signal: aborted }), /stop-audio/);
   await assert.rejects(() => mixSoundtrack(makeVideo([makeClip(at("speech.mkv"), 0, 2, 0)]), at("cancel2.wav"), { signal: aborted }), /stop-audio/);
+
+  // Mid-decode abort and timeout on >180 s fallback path and fast path settle promptly without hanging.
+  const longClips = Array.from({ length: 16 }, (_, i) => makeClip(at("speech.mkv"), 0, 12, i * 12)); // 192 s > 180 s threshold
+  const longVideo = makeVideo(longClips);
+  const ctrl = new AbortController();
+  setTimeout(() => ctrl.abort(new Error("mid-cancel")), 30);
+  await assert.rejects(() => mixSoundtrack(longVideo, at("cancel-long.wav"), { signal: ctrl.signal }), /mid-cancel/);
+
+  const fastCtrl = new AbortController();
+  setTimeout(() => fastCtrl.abort(new Error("mid-fast")), 15);
+  await assert.rejects(() => mixSoundtrack(makeVideo([makeClip(at("speech.mkv"), 0, 12, 0)], audio({ music: bed() })), at("cancel-fast.wav"), { signal: fastCtrl.signal }), /mid-fast/);
+
+  await assert.rejects(() => mixSoundtrack(longVideo, at("timeout-long.wav"), { timeoutMs: 25 }), /stopped after/);
+
+  // Parallel partial failure (valid voice + missing music file) aborts sibling decode cleanly.
+  await assert.rejects(() => mixSoundtrack(makeVideo([makeClip(at("speech.mkv"), 0, 6, 0)], audio({ music: bed({ path: at("missing.wav") }) })), at("partial-fail.wav")));
 });
