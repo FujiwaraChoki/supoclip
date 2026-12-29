@@ -107,12 +107,16 @@ def test_track_caption_boxes_stream_matches_reference_rawvideo_and_dedup(tmp_pat
     assert all(shape == (strip_h, paint.TRACK_WIDTH, 3) for shape in stream_shapes)
 
 
-def test_track_caption_boxes_retains_decoder_thread_env_and_multi_range(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("override", [None, "3"])
+def test_track_caption_boxes_bounds_threads_for_single_and_multiple_ranges(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, override: str | None
 ) -> None:
     video = tmp_path / "ranges.mp4"
     _write_synthetic_video(video, [(40, 120, 40), (180, 50, 50), (50, 50, 190)], fps=12, frames_per_color=12)
-    monkeypatch.setenv("FFMPEG_ANALYSIS_THREADS", "3")
+    if override:
+        monkeypatch.setenv("FFMPEG_ANALYSIS_THREADS", override)
+    else:
+        monkeypatch.delenv("FFMPEG_ANALYSIS_THREADS", raising=False)
 
     recorded_cmds: List[List[str]] = []
     real_stream = paint._stream_caption_strips
@@ -133,7 +137,12 @@ def test_track_caption_boxes_retains_decoder_thread_env_and_multi_range(
 
     assert single and multi
     assert len(recorded_cmds) == 2
-    assert recorded_cmds[0][recorded_cmds[0].index("-threads") + 1] == "3"
+    for command, limit in zip(recorded_cmds, ("-filter_threads", "-filter_complex_threads")):
+        assert command[command.index(limit) + 1] == "1"
+        inputs = command[:command.index("-i")]
+        assert [inputs[i + 1] for i, arg in enumerate(inputs) if arg == "-threads"] == [override or "1"]
+        output = command[command.index("-i") + 2:]
+        assert output[output.index("-threads") + 1] == "1"
     assert "-filter_complex" in recorded_cmds[1]
 
 

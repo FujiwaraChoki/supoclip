@@ -891,7 +891,8 @@ def _scan_text_moments(
     frames_out: Optional[List[Any]] = None,
 ) -> Tuple[List[float], List[float]]:
     """Run outlined-glyph and bottom-strip scans in one single pass instead of two full decodes."""
-    from .ffmpeg import build_analysis_range_args, ffprobe_video_size
+    from .ffmpeg import ffprobe_video_size
+    from .frame_pack import analysis_frame_command, get_clip_frame_pack
 
     out_w = ANALYSIS_WIDTH
     try:
@@ -905,28 +906,21 @@ def _scan_text_moments(
             probe.release()
     if width <= 0 or height <= 0 or duration <= 0:
         return [], []
-    # Soft integration with ClipFramePack (when PR #660 is active): reuse already-decoded
-    # analysis frames in memory (~12 ms instead of a separate full-clip ffmpeg decode).
     frames: Optional[np.ndarray] = None
     actual_scan_fps = float(SCAN_FPS)
     if Path(video_path).is_file():
-        try:
-            from .frame_pack import get_clip_frame_pack
-
-            pack = get_clip_frame_pack(
-                video_path,
-                clip_start=clip_start,
-                clip_duration=clip_duration if not (keep_ranges and len(keep_ranges) >= 2) else None,
-                keep_ranges=keep_ranges,
-                output_offsets=output_offsets,
-                create=True,
-            )
-            if pack is not None and pack.count >= 4:
-                frames = pack.frames
-                out_h, out_w = pack.height, pack.width
-                actual_scan_fps = float(pack.fps)
-        except ImportError:
-            pass
+        pack = get_clip_frame_pack(
+            video_path,
+            clip_start=clip_start,
+            clip_duration=clip_duration if not (keep_ranges and len(keep_ranges) >= 2) else None,
+            keep_ranges=keep_ranges,
+            output_offsets=output_offsets,
+            create=True,
+        )
+        if pack is not None and pack.count >= 4:
+            frames = pack.frames
+            out_h, out_w = pack.height, pack.width
+            actual_scan_fps = float(pack.fps)
 
     if frames is None:
         # Decode once at 2 fps and up to FULL_FRAME_READ_WIDTH (960px) with fast decoder flags:
@@ -940,24 +934,10 @@ def _scan_text_moments(
         scan_fps = SCAN_FPS
         actual_scan_fps = float(scan_fps)
         vf_base = f"fps={scan_fps},scale={out_w}:{out_h}:flags=fast_bilinear"
-        decode_args = _analysis_decode_args()
-        if keep_ranges and len(keep_ranges) >= 2:
-            in_args, flt_args = build_analysis_range_args(video_path, keep_ranges, vf_base, output_offsets)
-            cmd = [
-                "ffmpeg", "-v", "error", "-nostdin", *decode_args, *in_args, "-an", "-sn",
-                *flt_args, "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
-            ]
-        else:
-            seek_args = (
-                ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}"]
-                if clip_duration is not None
-                else []
-            )
-            cmd = [
-                "ffmpeg", "-v", "error", "-nostdin", *decode_args, *seek_args,
-                "-i", str(video_path), "-an", "-sn",
-                "-vf", vf_base, "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
-            ]
+        cmd = analysis_frame_command(
+            video_path, width, height, vf_base, clip_start=clip_start, clip_duration=clip_duration,
+            keep_ranges=keep_ranges, output_offsets=output_offsets,
+        )
         result = subprocess.run(
             cmd,
             capture_output=True, timeout=max(120, int(duration * 4)),
