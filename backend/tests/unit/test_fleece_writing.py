@@ -38,7 +38,7 @@ def test_writing_reuses_complete_frames_and_redecodes_partial_ones(tmp_path, mon
     samples.write_bytes(raw)
     saved = fleece._WritingFrames(samples, height)
     expected = fleece._writing(base, 3.0, saved)
-    assert len(expected[1]) == 2 and not calls
+    assert len(expected[1]) == 2 and not calls and not samples.exists()
     samples.write_bytes(raw[:-1])
     assert fleece._writing(base, 3.0, saved) == expected
     assert len(calls) == 1

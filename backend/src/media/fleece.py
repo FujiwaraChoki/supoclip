@@ -24,7 +24,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, Optional, Sequence
@@ -990,9 +990,10 @@ def _faces(work: Path, base: Path, root: Path, band: Optional[tuple[float, float
     try:
         answer = analyze(["--writing-step", str(writing_step)] if writing_step else [])
     except FleeceError as exc:
-        # An older standalone engine may have no writing output.
-        if not (writing_step and exc.stage == "analyze" and "usage" in str(exc)):
+        # A failed optional write or an older engine must not cost the clip its graphics.
+        if not writing_step or exc.stage != "analyze" or "timeout" in str(exc):
             raise
+        logger.warning("fleece_samples_failed error=%s", str(exc)[:200])
         answer = analyze([])
     try:
         found = {key: json.loads(Path(answer["files"][key]).read_text(encoding="utf-8")) for key in ("shots", "faces")}
@@ -1073,6 +1074,9 @@ class _WritingFrames:
                 return self.path.read_bytes()
         except OSError:
             pass
+        finally:
+            with suppress(OSError):
+                self.path.unlink()
         return b""
 
 
