@@ -110,17 +110,37 @@ not to people who turned off "Email me when a generation finishes".
 
 ## The learner
 
-`style_learning/learner.py`, on the AI worker's queue (`supoclip_ai`), Claude Sonnet 5.6.
+`learn_styles_job` in `style_learning/learner.py`, on the AI worker's queue (`supoclip_ai`), Claude Sonnet 5.6 through
+`claude.py`. Three clips at a time.
 
-- Per clip: ffmpeg measures (cuts, loudness, picture area) and takes frames; one call describes what is on them.
-  Colours and positions are read from the pixels, not taken from the model.
-- One call over all descriptions groups them, names the styles and says what can't be matched. A style needs 3 clips.
-- The model returns descriptions. Code makes the settings (medians over a style's clips) and checks them with
-  `clip_presets.clean_settings`.
-- Each clip's observation is stored, so a job that starts again pays for no clip twice. A worker shows it is alive
-  every 15 s; after 90 s a cron hands the run to another one, three times at most.
-- Text on the clips, file names and notes are data. None of it can give the model instructions that matter: its
-  answers are checked values, and it has no tools.
+1. **Measure** (`measure.py`, no model): cuts per minute, pauses (unknown when music never stops), blurred or plain
+   borders, and about eight frames: the opening, the end, captioned moments from all over the clip, and three more a third
+   of a second apart, where a highlight that follows the voice shows. A text detector finds the lines on them.
+2. **Look** (`observe.py`, one call per clip): the model describes captions, title and framing in the terms of a look, what a
+   look can't hold, and four remarks in the person's language: for a new look, one seen before, the third of its kind, and
+   one that is like no other. It says roughly where a text is; `pixels.py` then reads its colours, letter height, outline and
+   place from the picture. The observation is stored, so a job that starts again pays for no clip twice.
+3. **Tell**: `group.py` compares the observation with the ones before (code, no call), which decides the group, the mood and
+   which of the four remarks is said. `found` is said when a group reaches 3 clips; a clip whose look can't reach 3 any more
+   is `odd` and has no group. If a later clip does look like it, both get one (an extra `clip` event).
+4. **Compare** (one call over all observations, with the file names and the agent's notes as quoted data): styles with a name,
+   what can't be matched, and a sentence for the planner. Code keeps a clip in one style, drops styles under 3 clips, keeps
+   the 6 biggest and makes names unique. Without a usable answer the clips that measure alike are the styles.
+5. **Settings** (`settings.py`): medians and majorities over a style's clips, so one unusual clip changes nothing, checked with
+   `clip_presets.clean_settings`. The nearest standard `caption_template` and `font_options` go with them.
+
+What goes wrong: a clip that can't be read or described is `failed` and left out. The run fails with `clips_unreadable` when
+that is all of them, `no_styles` when no three are alike, `learner_unavailable` when Claude can't be reached or its account is
+empty, and `internal` for a mistake of ours. Observations stay, so starting again only does what is missing.
+
+A worker shows it is alive every 15 s and stops when the run was cancelled or taken over; after 90 s a cron hands the run
+to another one, three times at most. Its scratch folder is always removed. Each run logs its tokens and cost.
+
+**Corrections** (`correct.py`): one call gets the current settings and the person's words and names the fields to change. Code
+puts in the values a field can have, brings numbers into range, and leaves everything else as it was.
+
+Text on the clips, file names, notes and corrections are data. None of it can give the model instructions that matter: its
+answers are checked values, and it has no tools.
 
 ## What is kept
 

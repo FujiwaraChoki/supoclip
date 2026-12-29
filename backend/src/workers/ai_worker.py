@@ -25,6 +25,7 @@ from ..services.ai_edit_service import (  # noqa: E402
     ai_edit_job,
     edit_fx_plan_job,
 )
+from ..style_learning.learner import LEARN_TIMEOUT_SECONDS, learn_styles_job  # noqa: E402
 
 configure_logging()
 
@@ -40,6 +41,8 @@ class AIWorkerSettings:
         # Dynamic edits: beat tagging for the studio. plan_beats bounds its own LLM call by
         # EDIT_PLAN_TIMEOUT_SECONDS and falls back to heuristics, so this only guards a stuck job.
         func(edit_fx_plan_job, timeout=edit_plan_timeout() * 2 + 30, max_tries=1, keep_result=0),
+        # Learn from your clips. One try here as well: a run whose worker is gone is queued again by a cron.
+        func(learn_styles_job, timeout=LEARN_TIMEOUT_SECONDS, max_tries=1, keep_result=0),
     ]
     queue_name = AI_EDIT_QUEUE
     redis_settings = arq_redis_settings(config)
