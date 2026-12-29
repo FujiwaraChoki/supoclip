@@ -34,7 +34,7 @@ fn refusals_say_what_to_do() {
     let f = Fake::new(|a, _| match a.path.as_str() {
         "/tasks/billing/summary" => refuse(401, json!("Sign-in expired")),
         "/oauth/token" => refuse(400, json!("Sign in again.")),
-        "/tasks/a?view=summary" => refuse(402, json!({ "code": "LIMIT", "message": "You used all your minutes." })),
+        "/tasks/a" => refuse(402, json!({ "code": "LIMIT", "message": "You used all your minutes." })),
         _ => refuse(500, json!("Traceback: secret")),
     });
     assert_eq!(f.api().billing(), Err(Error::SignedOut));

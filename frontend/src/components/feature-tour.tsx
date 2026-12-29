@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { createPortal } from "react-dom";
 import { useTranslations } from "next-intl";
 
+import { RedesignFilm } from "@/components/tours/redesign-film";
 import { FleeceShowcase } from "@/components/tours/fleece-showcase";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -110,10 +111,15 @@ function seenOnDevice(): string[] {
 }
 
 function record(id: string, event: "shown" | "completed" | "dismissed", step?: number) {
-  void fetch("/api/feature-tours", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, event, step }), keepalive: true }).catch(() => {});
+  return fetch("/api/feature-tours", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, event, step }), keepalive: true }).catch(() => null);
 }
 
 const richText = { b: (chunks: ReactNode) => <strong className="font-semibold text-foreground">{chunks}</strong> };
+
+/** These introductions can open on any signed-in app page, even after another recent tour. */
+function isGreeting(tour: FeatureTour) {
+  return tour.audience === "granted" || tour.showcase === "redesign";
+}
 
 /** Whether they are writing something: a dialog on top of it would take their keys. */
 function isWriting(): boolean {
@@ -150,7 +156,8 @@ function sideOf(step: TourStep): NonNullable<TourStep["side"]> {
 /** `?tour=<id>` replays a tour for checking it, ignoring who has seen what. */
 function requestedTour(): FeatureTour | null {
   const id = new URLSearchParams(window.location.search).get("tour");
-  return FEATURE_TOURS.find((tour) => tour.id === id) ?? null;
+  // The launch film keeps its audience and once-per-account rules even on a shared preview link.
+  return FEATURE_TOURS.find((tour) => tour.id === id && tour.showcase !== "redesign") ?? null;
 }
 
 /** Dims everything but the target, without blocking clicks. It follows the target as the page moves. */
@@ -250,7 +257,7 @@ export function FeatureTourHost({ enabled, pathname, navigate, canStart = false,
   navigate: (path: string) => void;
   /** New tours start here (the create screen, the Chat tab). Elsewhere a host only carries on a tour in progress. */
   canStart?: boolean;
-  /** Tours for what an account was just given (`audience: "granted"`) start here: any page of the app shell. */
+  /** Launch announcements and newly granted features can open here. */
   canGreet?: boolean;
   /** The user is doing something: don't start, and leave if already showing. */
   busy?: boolean;
@@ -342,9 +349,9 @@ export function FeatureTourHost({ enabled, pathname, navigate, canStart = false,
   }, []);
 
   useEffect(() => {
-    // Elsewhere there is only something to ask while a gift's tour hasn't been shown on this device.
-    const gifts = FEATURE_TOURS.filter((tour) => tour.audience === "granted" && !seenOnDevice().includes(tour.id));
-    if (!enabled || !(canStart || (canGreet && gifts.length > 0))) return;
+    const seen = seenOnDevice();
+    const canIntroduce = canGreet && FEATURE_TOURS.some((tour) => isGreeting(tour) && !seen.includes(tour.id) && !skip?.includes(tour.id));
+    if (!enabled || !(canStart || canIntroduce)) return;
     let cancelled = false;
     void fetch("/api/feature-tours", { cache: "no-store" })
       .then((response) => (response.ok ? response.json() : null))
@@ -362,44 +369,64 @@ export function FeatureTourHost({ enabled, pathname, navigate, canStart = false,
       })
       .catch(() => { if (!cancelled) setFlags({}); });
     return () => { cancelled = true; };
-  }, [enabled, canStart, canGreet]);
+  }, [enabled, canStart, canGreet, skip]);
 
   useEffect(() => {
     if (!account || !flags || !(canStart || canGreet) || busy || started.current) return;
-    const timer = setTimeout(() => {
-      if (started.current) return;
+    let cancelled = false;
+    const start = async () => {
+      if (started.current || document.hidden) return;
       const preview = requestedTour();
       const recent = Date.now() - Number(readLocal(TOUR_LAST_SHOWN_KEY) ?? 0) < TOUR_COOLDOWN_MS;
       // A gated feature's tour waits until the feature is on for this account.
       const due = dueTours(account.createdAt, [...account.seen, ...seenOnDevice()]).filter((tour) => (!tour.requiresFlag || flags[tour.requiresFlag] === true) && !skip?.includes(tour.id));
-      // A gift opens over any page, so it waits for the next one while they are writing.
-      const gifts = canGreet && !isWriting() ? due.filter((tour) => tour.audience === "granted") : [];
-      const others = canStart && !recent ? due.filter((tour) => tour.audience !== "granted") : [];
-      const candidates = preview ? [preview] : [...gifts, ...others];
+      const greetings = canGreet && !isWriting() && !document.querySelector('[role="dialog"][aria-modal="true"], [data-slot="dialog-content"]')
+        ? due.filter(isGreeting) : [];
+      const others = canStart && !recent ? due.filter((tour) => !isGreeting(tour)) : [];
+      const candidates = preview ? [preview] : [...greetings, ...others];
       // A tour with nothing to show waits: its feature may not be open to this account yet.
       for (const tour of candidates) {
         const here = tour.steps.filter((step) => onPage(step, pathname) && reachable(step, openers.current));
-        // A gift is introduced wherever the account is; its other steps are on the page it goes to.
-        if (!here.some((step) => !step.intro) && !(tour.audience === "granted" && here.length > 0)) continue;
+        // A greeting can consist of just the introduction on this page.
+        if (!here.some((step) => !step.intro) && !(isGreeting(tour) && here.length > 0)) continue;
         // Without its opening there's no feature to introduce yet: save it, don't spend it on the leftovers.
         if (tour.steps.some((step) => step.intro) && !here.some((step) => step.intro)) continue;
         // A tour across pages keeps the steps for other pages: those are looked for when it gets there.
         const steps = crossesPages(tour) ? tour.steps.filter((step) => (!onPage(step, pathname) || here.includes(step)) && requirementMet(step)) : here;
         // An opener only promises a later step; the first one must be on the page, or the tour would be spent showing nothing.
         if (!steps[0] || (onPage(steps[0], pathname) && !targetOf(steps[0]))) continue;
+        if (tour.showcase === "redesign") {
+          const response = await record(tour.id, "shown");
+          const result = response?.ok ? await response.json().catch(() => null) : null;
+          if (cancelled || result?.firstShow !== true || isWriting()) return;
+        }
         started.current = true;
         setRunning({ tour, steps, preview: Boolean(preview) });
         setIndex(0);
         if (!preview) {
           track("feature_tour_shown", { tour: tour.id });
           writeLocal(TOUR_LAST_SHOWN_KEY, String(Date.now()));
-          writeLocal(SEEN_KEY, JSON.stringify([...seenOnDevice(), tour.id]));
-          record(tour.id, "shown");
+          // The film is recorded above per account. Several people may use this browser.
+          if (tour.showcase !== "redesign") {
+            writeLocal(SEEN_KEY, JSON.stringify([...seenOnDevice(), tour.id]));
+            void record(tour.id, "shown");
+          }
         }
         return;
       }
-    }, START_DELAY_MS);
-    return () => clearTimeout(timer);
+    };
+    // A restored background tab must not claim the one showing before the visible tab does.
+    let timer = setTimeout(start, START_DELAY_MS);
+    const onVisibilityChange = () => {
+      clearTimeout(timer);
+      if (!document.hidden) timer = setTimeout(start, START_DELAY_MS);
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [account, flags, busy, canStart, canGreet, pathname, skip]);
 
   useEffect(() => {
@@ -516,6 +543,7 @@ export function FeatureTourHost({ enabled, pathname, navigate, canStart = false,
   const position = counted.indexOf(step) + 1;
   const keys = `${running.tour.id}.${step.message}`;
 
+  if (step.intro && running.tour.showcase === "redesign") return <RedesignFilm onDone={() => end("completed", false)} onDismiss={() => end("dismissed", false)} />;
   if (step.intro && running.tour.showcase === "fleece") return <FleeceShowcase onShowMe={next} onClose={() => end("dismissed")} />;
 
   if (step.intro) {

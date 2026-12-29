@@ -1,6 +1,7 @@
 //! Pictures and clips that were fetched already, and names for files people keep.
 
-use crate::{APP_ID, api::{Clip, Result, safe_id}};
+use crate::{APP_ID, api::{Clip, Result, Server, safe_id}};
+use sha2::{Digest, Sha256};
 use std::{fs, path::{Path, PathBuf}, time::SystemTime};
 
 /// Clips of an evening or two.
@@ -13,12 +14,27 @@ fn folder() -> PathBuf {
 fn mark(filename: &str) -> u32 {
     filename.bytes().fold(0x811C9DC5, |h, b| (h ^ b as u32).wrapping_mul(0x01000193))
 }
-pub fn poster(clip: &str, version: &str) -> Result<PathBuf> {
-    Ok(folder().join("posters").join(format!("{}-{:08x}.webp", safe_id(clip)?, mark(version))))
-}
-pub fn video(clip: &Clip) -> Result<PathBuf> {
-    // Its name is what other apps see when it is dragged to them.
-    Ok(folder().join("clips").join(format!("{}-{:08x}", safe_id(&clip.id)?, mark(&clip.filename))).join(format!("{}.mp4", file_name(clip))))
+/// Clip ids belong to one server. A new sign-in there may belong to another account.
+pub(crate) struct Media(String);
+impl Media {
+    pub fn new(server: &Server, media_id: &str) -> Self {
+        let mut key = Sha256::new();
+        for part in [server.api.as_str(), server.app.as_str(), media_id] {
+            key.update(part.as_bytes());
+            key.update([0]);
+        }
+        Self(format!("{:x}", key.finalize())[..32].to_owned())
+    }
+    pub fn key(&self) -> &str {
+        &self.0
+    }
+    pub fn poster(&self, clip: &str, version: &str) -> Result<PathBuf> {
+        Ok(folder().join("posters").join(&self.0).join(format!("{}-{:08x}.webp", safe_id(clip)?, mark(version))))
+    }
+    pub fn video(&self, clip: &Clip) -> Result<PathBuf> {
+        // Its name is what other apps see when it is dragged to them.
+        Ok(folder().join("clips").join(&self.0).join(format!("{}-{:08x}", safe_id(&clip.id)?, mark(&clip.filename))).join(format!("{}.mp4", file_name(clip))))
+    }
 }
 
 /// A name that works on every system.
@@ -63,6 +79,29 @@ pub fn tidy() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::{Api, Tokens};
+
+    #[test]
+    fn media_belongs_to_one_server_and_sign_in() {
+        let sign_in = || Tokens::read(&serde_json::json!({ "access_token": "access", "refresh_token": "refresh" })).unwrap();
+        let paths = |server, tokens| {
+            let api = Api::new(server, tokens, false);
+            let clip = Clip { id: "same".into(), filename: "same.mp4".into(), ..Default::default() };
+            (api.media.video(&clip).unwrap(), api.media.poster(&clip.id, &clip.filename).unwrap())
+        };
+        let server = Server::hosted();
+        let tokens = sign_in();
+        let original = paths(server.clone(), tokens.clone());
+        let restored = serde_json::from_value(serde_json::to_value(&tokens).unwrap()).unwrap();
+        assert_eq!(original, paths(server.clone(), restored));
+        let other = Server { api: "https://api.example.com".into(), ..server.clone() };
+        for (video, poster) in [paths(other, tokens), paths(server.clone(), sign_in())] {
+            assert_ne!(original.0, video);
+            assert_ne!(original.1, poster);
+        }
+        let legacy = || serde_json::from_str(r#"{"access":"access","refresh":"refresh","until":0}"#).unwrap();
+        assert_eq!(paths(server.clone(), legacy()), paths(server, legacy()));
+    }
 
     #[test]
     fn names_work_everywhere() {
@@ -71,6 +110,6 @@ mod tests {
         assert_eq!(name("../../etc"), "etc");
         assert_eq!(name("..."), "Clip 3");
         assert_eq!(name(&"ü".repeat(200)).chars().count(), 80);
-        assert!(video(&Clip { id: "../x".into(), ..Default::default() }).is_err());
+        assert!(Media::new(&Server::hosted(), "test").video(&Clip { id: "../x".into(), ..Default::default() }).is_err());
     }
 }

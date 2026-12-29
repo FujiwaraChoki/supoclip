@@ -17,11 +17,18 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+/// Whose choice it is, then the choice.
+const INTENSITY: &str = "edit intensity";
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Place {
     New,
     Library,
     Settings,
+    Plan,
+    Calendar,
+    Analytics,
+    Tools,
     Project(String),
 }
 
@@ -99,7 +106,9 @@ struct Hidden {
     /// A file that is on the server already, though the project was refused.
     sent: Option<(PathBuf, u64, String)>,
     listing: bool,
-    opening: bool,
+    opening: Option<String>,
+    open_request: u64,
+    open_again: bool,
     /// When the server last heard that the app is in use.
     seen: Option<SystemTime>,
     updater: Option<Updater>,
@@ -113,6 +122,11 @@ struct Hidden {
 #[derive(Clone, Copy)]
 pub struct Store {
     pub session: Signal<Session>,
+    pub setup: crate::setup::Setup,
+    pub plans: crate::plans::Plans,
+    pub publishing: crate::publishing::Publishing,
+    pub creation: crate::options::Creation,
+    pub editing: Signal<Option<String>>,
     /// Why somebody is signed out, or what went wrong on the way in.
     pub trouble: Signal<Option<String>>,
     /// A SupoClip that runs on this computer.
@@ -131,6 +145,8 @@ pub struct Store {
     pub workflows: Signal<Rc<Vec<Workflow>>>,
     pub local: Signal<HashMap<String, Local>>,
     pub sending: Signal<Sending>,
+    /// Successful creations only. A failed upload or a visit to Plans keeps the draft.
+    pub created: Signal<u64>,
     /// The last request did not reach the server.
     pub offline: Signal<bool>,
     /// A file that was dropped on the window or picked, for the page that makes projects.
@@ -145,9 +161,11 @@ impl Store {
     pub fn new(memory: Option<Memory>) -> Store {
         let folder = memory.as_ref().and_then(|m| m.get::<String>("folder")).map(PathBuf::from).filter(|f| f.is_dir()).unwrap_or_else(desktop::downloads);
         let s = Store {
+            setup: crate::setup::Setup::new(), plans: crate::plans::Plans::new(), publishing: crate::publishing::Publishing::new(),
+            creation: crate::options::Creation::new(), created: signal(0), editing: signal(None),
             session: signal(Session::Starting), trouble: signal(None), nearby: signal(None), place: signal(Place::New), projects: signal(Rc::default()), listed: signal(Loaded::Not),
             more: signal(None), project: signal(None), opened: signal(Loaded::Not), clip: signal(None), billing: signal(None), templates: signal(Rc::default()),
-            workflows: signal(Rc::new(vec![Workflow { id: "highlights".into(), customizable: false }])), local: signal(HashMap::new()), sending: signal(Sending::No), offline: signal(false), from: signal(None),
+            workflows: signal(default_workflows()), local: signal(HashMap::new()), sending: signal(Sending::No), offline: signal(false), from: signal(None),
             folder: signal(folder), update: signal(Update::Unknown), hidden: signal(Rc::default()),
         };
         let mail = mailbox(move |n| match n {
@@ -171,14 +189,20 @@ impl Store {
         effect(move || {
             let place = s.place.get();
             untrack(|| match place {
-                Place::Project(id) => if s.project.with(|p| p.as_ref().is_none_or(|p| p.id != id)) {
-                    s.project.set(None);
-                    s.opened.set(Loaded::Not);
-                    s.clip.set(None);
+                Place::Project(id) => {
+                    if s.project.with(|p| p.as_ref().is_none_or(|p| p.id != id)) {
+                        s.project.set(None);
+                        s.opened.set(Loaded::Not);
+                        s.clip.set(None);
+                    }
+                    // An edit or queued render may have finished while the user was away.
                     s.open_project();
                 },
-                Place::Settings | Place::New => s.load_billing(),
-                Place::Library => s.load(),
+                Place::Settings | Place::New | Place::Tools => s.load_billing(),
+                Place::Library => { s.load(); s.load_sessions() }
+                Place::Plan => s.load_plans(),
+                Place::Calendar => s.load_calendar(),
+                Place::Analytics => s.load_analytics(),
             })
         });
         let waits = memo(move || matches!(s.session.get(), Session::In(_)) && (s.projects.with(|p| p.iter().any(|p| p.status.active())) || s.offline.get()));
@@ -190,7 +214,7 @@ impl Store {
         let active = memo(move || state.get().active);
         effect(move || if active.get() {
             untrack(|| {
-                s.load();
+                s.refresh();
                 s.in_use();
                 s.look_for_update(false);
             })
@@ -199,6 +223,24 @@ impl Store {
 
     // ---- The account ----
 
+    /// A checkout, edit or connection in the browser can change the visible page.
+    pub fn refresh(self) {
+        if self.api().is_none() { return }
+        self.load();
+        if self.place.peek() != Place::Plan {
+            self.load_billing();
+        }
+        match self.place.peek() {
+            Place::Plan => self.load_plans(),
+            Place::Calendar => self.load_calendar(),
+            Place::Analytics => self.load_analytics(),
+            Place::Library => self.load_sessions(),
+            Place::Project(_) => self.open_project(),
+            Place::New => self.load_presets(),
+            _ => {}
+        }
+    }
+
     /// Signs in with what is known from the last time.
     pub fn start(self) {
         let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
@@ -206,7 +248,10 @@ impl Store {
         let mut server = known.filter(|k| !k.is_hosted()).unwrap_or_else(Server::hosted);
         // For development.
         if let Some(api) = env("SUPOCLIP_API_URL") {
-            server = Server { api: api.trim_end_matches('/').into(), app: env("SUPOCLIP_APP_URL").unwrap_or(HOSTED_APP.into()) };
+            server = Server { api: api.trim_end_matches('/').into(), app: env("SUPOCLIP_APP_URL").unwrap_or_else(|| api.trim_end_matches('/').into()) };
+        }
+        if !server.is_hosted() {
+            self.setup.address.set(server.app.clone());
         }
         // The keychain may ask the user first, so not on this thread.
         background(move || (desktop::tokens::load(&server.api), server), move |(tokens, server)| match tokens {
@@ -279,26 +324,30 @@ impl Store {
             }
         });
     }
-    /// Whoever hosts SupoClip on this computer should not have to type anything.
-    fn look_around(self) {
-        background(auth::find_here, move |s| self.nearby.set(s));
-    }
     pub fn enter(self, api: Api) {
         self.trouble.set(None);
         self.session.set(Session::In(api));
         self.load();
         self.load_billing();
         self.in_use();
-        self.ask(|a| a.templates(), move |r| if let Ok(t) = r { self.templates.set(Rc::new(t)) });
+        self.load_creation();
         self.ask(|a| a.workflows(), move |r| if let Ok(w) = r { self.workflows.set(Rc::new(w)) });
     }
     pub fn sign_in(self, server: Server) {
         let stop = self.fresh_stop();
         self.trouble.set(None);
+        self.setup.browser.set(false);
         self.session.set(Session::SigningIn);
         let mine = stop.clone();
         background(move || {
-            let tokens = auth::sign_in(&server, |address| post(move || request(Request::OpenUrl(address))), &stop)?;
+            let cancelled = stop.clone();
+            let tokens = auth::sign_in(&server, |address| post(move || {
+                if !cancelled.load(Ordering::Relaxed) {
+                    self.setup.browser.set(true);
+                    request(Request::OpenUrl(address));
+                }
+            }), &stop)?;
+            if stop.load(Ordering::Relaxed) { return Err(Error::Cancelled) }
             let kept = desktop::tokens::save(&server.api, &tokens);
             Ok((server, tokens, kept))
         }, move |r: Result<_>| {
@@ -307,6 +356,7 @@ impl Store {
             }
             match r {
                 Ok((server, tokens, kept)) => {
+                    self.setup.address.set(if server.is_hosted() { String::new() } else { server.app.clone() });
                     self.hidden(|h| if let Some(m) = &h.memory {
                         m.set("api", &server.api);
                         m.set("app", &server.app);
@@ -324,6 +374,8 @@ impl Store {
     /// With an address that somebody typed.
     pub fn connect(self, typed: String) {
         let stop = self.fresh_stop();
+        self.setup.address.set(typed.clone());
+        self.setup.browser.set(false);
         self.trouble.set(None);
         self.session.set(Session::SigningIn);
         background(move || auth::find(&typed), move |r| {
@@ -369,12 +421,19 @@ impl Store {
         self.more.set(None);
         self.project.set(None);
         self.clip.set(None);
+        self.editing.set(None);
         self.billing.set(None);
+        self.plans.clear();
+        self.publishing.clear();
+        self.creation.clear();
+        self.templates.set(Rc::default());
+        self.workflows.set(default_workflows());
+        self.setup.browser.set(false);
         self.local.set(HashMap::new());
         self.sending.set(Sending::No);
         self.offline.set(false);
         self.from.set(None);
-        self.hidden(|h| (h.order, h.sent, h.listing, h.opening, h.seen) = (None, None, false, false, None));
+        self.hidden(|h| (h.order, h.sent, h.listing, h.opening, h.seen) = (None, None, false, None, None));
         self.look_around();
     }
 
@@ -384,6 +443,16 @@ impl Store {
             _ => None,
         }
     }
+    /// The edit intensity that was chosen with this sign-in. What somebody else chose here does not count.
+    pub(crate) fn chosen_intensity(self) -> Option<String> {
+        let api = self.api()?;
+        let [who, level] = <[String; 2]>::try_from(self.hidden(|h| h.memory.as_ref()?.get::<Vec<String>>(INTENSITY))?).ok()?;
+        (who == api.local_key()).then_some(level)
+    }
+    pub(crate) fn keep_intensity(self, level: String) {
+        let Some(api) = self.api() else { return };
+        self.hidden(|h| if let Some(m) = &h.memory { m.set(INTENSITY, &vec![api.local_key().to_string(), level]) });
+    }
     /// A page of the website.
     pub fn web(self, path: &str) {
         if let Some(a) = self.api() {
@@ -392,7 +461,7 @@ impl Store {
     }
 
     /// Answers for an account that is gone meanwhile are dropped.
-    fn ask<T: Send + 'static>(self, work: impl FnOnce(&Api) -> Result<T> + Send + 'static, done: impl FnOnce(Result<T>) + 'static) {
+    pub(crate) fn ask<T: Send + 'static>(self, work: impl FnOnce(&Api) -> Result<T> + Send + 'static, done: impl FnOnce(Result<T>) + 'static) {
         let Some(api) = self.api() else { return };
         let mine = api.clone();
         background(move || work(&api), move |r| {
@@ -425,7 +494,7 @@ impl Store {
         }
     }
     /// For what somebody asked for: they learn when it did not work.
-    fn act<T: Send + 'static>(self, work: impl FnOnce(&Api) -> Result<T> + Send + 'static, done: impl FnOnce(T) + 'static) {
+    pub(crate) fn act<T: Send + 'static>(self, work: impl FnOnce(&Api) -> Result<T> + Send + 'static, done: impl FnOnce(T) + 'static) {
         self.ask(work, move |r| match r {
             Ok(v) => done(v),
             Err(e) => complain(&e),
@@ -499,13 +568,24 @@ impl Store {
     }
     pub fn open_project(self) {
         let Place::Project(id) = self.place.peek() else { return };
-        // Another project may still be on its way: that answer is dropped, this one must not be.
-        if self.project.peek().is_some() && self.hidden(|h| std::mem::replace(&mut h.opening, true)) {
-            return;
-        }
+        // A refresh after an edit must survive an earlier read that is still in flight.
+        let Some(request) = self.hidden(|h| {
+            if h.opening.as_ref() == Some(&id) {
+                h.open_again = true;
+                return None;
+            }
+            h.opening = Some(id.clone());
+            h.open_again = false;
+            h.open_request += 1;
+            Some(h.open_request)
+        }) else { return };
         let mine = id.clone();
         self.ask(move |a| a.project(&id), move |r| {
-            self.hidden(|h| h.opening = false);
+            let Some(again) = self.hidden(|h| {
+                if h.open_request != request { return None }
+                h.opening = None;
+                Some(h.open_again)
+            }) else { return };
             if self.place.peek() != Place::Project(mine) {
                 return;
             }
@@ -513,11 +593,14 @@ impl Store {
                 Ok(d) => {
                     self.opened.set(Loaded::Yes);
                     if self.project.peek().as_deref() != Some(&d) {
+                        let missing = self.clip.peek().is_some_and(|id| !d.clips.iter().any(|c| c.id == id));
                         self.project.set(Some(Rc::new(d)));
+                        if missing { self.clip.set(None) }
                     }
                 }
                 Err(e) => if self.project.peek().is_none() { self.opened.set(Loaded::Failed(e.to_string())) },
             }
+            if again { self.open_project() }
         });
     }
     pub fn cancel(self, id: String) {
@@ -545,12 +628,20 @@ impl Store {
             self.reload();
         });
     }
-    fn reload(self) {
+    pub(crate) fn reload(self) {
         self.open_project();
         self.load();
     }
     pub fn load_billing(self) {
-        self.ask(|a| a.billing(), move |r| if let Ok(b) = r { self.billing.set(Some(b)) });
+        self.ask(Api::billing, move |r| if let Ok(b) = r { self.apply_billing(b) });
+    }
+    pub(crate) fn apply_billing(self, b: Billing) {
+        let changed = self.billing.peek().is_some_and(|old| old.plan != b.plan || old.subscription_status != b.subscription_status);
+        self.billing.set(Some(b));
+        if changed {
+            self.load_creation();
+            self.ask(Api::workflows, move |r| if let Ok(w) = r { self.workflows.set(Rc::new(w)) });
+        }
     }
     pub fn check(self, link: String, done: impl FnOnce(Result<Checked>) + 'static) {
         self.ask(move |a| a.check(&link), done);
@@ -621,10 +712,12 @@ impl Store {
             self.sending.set(Sending::No);
             let failed = match r {
                 Ok((Ok(id), ..)) => {
+                    self.created.update(|n| *n += 1);
                     self.from.set(None);
                     self.place.set(Place::Project(id));
                     self.load();
                     self.load_billing();
+                    if self.creation.preview.peek() { self.load_preview() }
                     return;
                 }
                 Ok((Err(e), order, once)) => {
@@ -635,7 +728,8 @@ impl Store {
             };
             match failed {
                 Error::SignedOut => self.leave(Some(failed.to_string())),
-                Error::Plan(m) => _ = alert("You need more minutes", m).cancel().button("See plans", Kind::Primary, move || self.web("/settings#plan")).open(),
+                Error::Plan(m) if self.billing.peek().is_some_and(|b| b.monetization_enabled) =>
+                    _ = alert("You need more minutes", m).cancel().button("See plans", Kind::Primary, move || self.place.set(Place::Plan)).open(),
                 e => _ = alert("Your clips weren’t started", e.to_string()).button("OK", Kind::Primary, || ()).open(),
             }
         });
@@ -649,7 +743,11 @@ impl Store {
 
     /// Gets the file of a clip, then calls `then` with its place.
     pub fn fetch(self, project: &str, clip: &Clip, then: impl FnOnce(Result<PathBuf>) + 'static) {
-        let Ok(to) = cache::video(clip) else { return };
+        let Some(api) = self.api() else { return };
+        let to = match api.media.video(clip) {
+            Ok(path) => path,
+            Err(e) => return then(Err(e)),
+        };
         if to.exists() {
             if self.local.with(|l| l.get(&clip.id) != Some(&Local::Here(to.clone()))) {
                 self.local.update(|l| _ = l.insert(clip.id.clone(), Local::Here(to.clone())));
@@ -659,7 +757,9 @@ impl Store {
         if self.local.with(|l| matches!(l.get(&clip.id), Some(Local::Coming(_)))) {
             // Whoever waits here gets it as soon as the first one has it.
             let (project, clip) = (project.to_string(), clip.clone());
-            _ = after(Duration::from_millis(200), move || self.fetch(&project, &clip, then));
+            _ = after(Duration::from_millis(200), move || {
+                if self.api().as_ref() == Some(&api) { self.fetch(&project, &clip, then) }
+            });
             return;
         }
         self.local.update(|l| _ = l.insert(clip.id.clone(), Local::Coming(None)));
@@ -686,6 +786,7 @@ impl Store {
         self.save_next(project.to_string(), clips.into_iter().collect(), vec![], self.folder.peek());
     }
     fn save_next(self, project: String, mut left: std::collections::VecDeque<Clip>, mut done: Vec<PathBuf>, folder: PathBuf) {
+        let Some(api) = self.api() else { return };
         let Some(clip) = left.pop_front() else {
             let Some(first) = done.first().cloned() else { return };
             self.used("saved", Some(project), done.len());
@@ -698,6 +799,7 @@ impl Store {
             let Some(from) = r.map_err(|e| complain(&e)).ok() else { return };
             let to = folder.clone();
             background(move || copy(&from, &to, &cache::file_name(&clip)), move |r| match r {
+                _ if self.api().as_ref() != Some(&api) => (),
                 Ok(at) => {
                     done.push(at);
                     self.save_next(project, left, done, folder)
@@ -724,7 +826,8 @@ impl Store {
     /// The picture of a clip, from here or from the server.
     pub fn poster(self, project: &str, clip: &str, version: &str) -> Signal<Option<PathBuf>> {
         let at = signal(None);
-        let Ok(to) = cache::poster(clip, version) else { return at };
+        let Some(api) = self.api() else { return at };
+        let Ok(to) = api.media.poster(clip, version) else { return at };
         if to.exists() {
             at.set(Some(to));
             return at;
@@ -743,6 +846,10 @@ impl Store {
     }
 }
 
+fn default_workflows() -> Rc<Vec<Workflow>> {
+    Rc::new(vec![Workflow { id: "highlights".into(), customizable: false, settings: vec![], min_source_seconds: 0 }])
+}
+
 fn copy(from: &Path, folder: &Path, name: &str) -> Result<PathBuf> {
     std::fs::create_dir_all(folder)?;
     let to = cache::free_place(folder, name);
@@ -757,5 +864,6 @@ fn complain(e: &Error) {
 
 /// What to call a project.
 pub fn name_of(own: &Option<String>, source: &Option<String>) -> String {
-    [own, source].into_iter().flatten().map(|t| t.trim()).find(|t| !t.is_empty()).unwrap_or("Untitled video").into()
+    // A rename changes the source title. The generated workflow title stays as a fallback.
+    [source, own].into_iter().flatten().map(|t| t.trim()).find(|t| !t.is_empty()).unwrap_or("Untitled video").into()
 }

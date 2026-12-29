@@ -10,7 +10,7 @@ vi.mock("@/server/prisma", () => ({ getPrismaClient: vi.fn() }));
 const post = (body: unknown) => POST(new Request("http://localhost/api/feature-tours", { method: "POST", body: JSON.stringify(body) }) as never);
 
 describe("/api/feature-tours", () => {
-  const tours = { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() };
+  const tours = { findUnique: vi.fn(), create: vi.fn(), createMany: vi.fn(), update: vi.fn() };
 
   beforeEach(() => {
     vi.resetAllMocks();
@@ -38,6 +38,21 @@ describe("/api/feature-tours", () => {
     await post({ id: "workflows" });
     expect(tours.create).toHaveBeenCalledOnce();
     expect(tours.update).not.toHaveBeenCalled();
+  });
+
+  it("opens the film only on the device that recorded its first showing", async () => {
+    tours.createMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+    const show = () => post({ id: "redesign", event: "shown" }).then((response) => response.json());
+    expect(await show()).toEqual({ ok: true, firstShow: true });
+    expect(await show()).toEqual({ ok: true, firstShow: false });
+    expect(tours.createMany).toHaveBeenCalledWith({ data: [{ user_id: "user-1", tour_id: "redesign" }], skipDuplicates: true });
+  });
+
+  it.each(["2026-12-28T23:33:39Z", "2026-12-29T01:00:00Z"])("excludes signups at or after launch (%s)", async (date) => {
+    vi.mocked(getPrismaClient().user.findUnique).mockResolvedValueOnce({ createdAt: new Date(date) } as never);
+    const response = await post({ id: "redesign", event: "shown" });
+    expect(await response.json()).toEqual({ ok: true, firstShow: false });
+    expect(tours.createMany).not.toHaveBeenCalled();
   });
 
   it("keeps the first ending and the step it ended on", async () => {
