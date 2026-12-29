@@ -10,8 +10,8 @@ import pytest
 from src.media import fleece
 
 
-@pytest.mark.parametrize("supported", [True, False])
-def test_tour_and_plan_share_one_scan_only_when_supported(tmp_path, monkeypatch, supported):
+@pytest.mark.parametrize("mode", ["shared", "unsupported", "timeout"])
+def test_tour_and_plan_share_one_scan_only_when_supported(tmp_path, monkeypatch, mode):
     words = [{"text": f"word{i}", "start": i, "end": i + 0.5} for i in range(20)]
     cut = tmp_path / "part.one.mp4"
     shots = [{"start": 0, "end": 10}, {"start": 10, "end": 20}]
@@ -34,14 +34,16 @@ def test_tour_and_plan_share_one_scan_only_when_supported(tmp_path, monkeypatch,
             assert "--thumbnails" in args and "--no-faces" in args
             folder = Path(args[args.index("--dir") + 1])
             scans.append(folder)
-            if not supported:
+            if mode == "timeout":
+                raise fleece.FleeceError(stage, "timeout after 180s")
+            if mode == "unsupported":
                 raise fleece.FleeceError(stage, "unknown option")
             (folder / "part.one.thumbnails.mjpeg").write_bytes(jpeg * 40)
             (folder / "part.one.shots.json").write_text(json.dumps(shots))
             return {}
         assert stage == "plan"
         project = json.loads(Path(args[1]).read_text())
-        assert project["sources"]["main"].get("shots") == (shots if supported else None)
+        assert project["sources"]["main"].get("shots") == (shots if mode == "shared" else None)
         Path(args[args.index("-o") + 1]).write_text("{}")
         return {}
 
@@ -49,8 +51,8 @@ def test_tour_and_plan_share_one_scan_only_when_supported(tmp_path, monkeypatch,
     monkeypatch.setattr(fleece.tour, "_looks", lambda path: reads.append(path) or [frame] * 40)
     monkeypatch.setattr(fleece.tour, "long_views", lambda frames: seen.append(len(frames)) or [])
     fleece._plan(job, cut, words, tmp_path, tmp_path, lambda: False)
-    assert seen == [40]
-    assert reads == ([] if supported else [cut])
+    assert seen == ([] if mode == "timeout" else [40])
+    assert reads == ([cut] if mode == "unsupported" else [])
     assert len(scans) == 1 and not scans[0].exists()
 
 

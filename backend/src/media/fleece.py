@@ -88,7 +88,7 @@ _FEEL = {
 
 
 class FleeceError(RuntimeError):
-    """The layer could not be made. ``stage`` is setup, base, plan, analyze, render, check or cancelled."""
+    """The layer could not be made. ``stage`` is setup, base, scan, plan, analyze, render, check or cancelled."""
 
     def __init__(self, stage: str, detail: str) -> None:
         super().__init__(f"{stage}: {detail}")
@@ -811,7 +811,11 @@ def _tour_scan(footage: Path, work: Path, cancelled: Callable[[], bool]) -> tupl
             raise
         if cancelled():
             raise FleeceError("cancelled", "scan") from None
-        logger.debug("fleece_separate_scans reason=%s", type(exc).__name__)
+        if isinstance(exc, FleeceError) and "timeout" in str(exc):
+            # Do not repeat an expensive optional read when the worker is already overloaded.
+            logger.warning("fleece_scan_timeout")
+            return [], []
+        logger.warning("fleece_separate_scans reason=%s", str(exc)[:200] if isinstance(exc, FleeceError) else type(exc).__name__)
     return [], None
 
 
@@ -826,6 +830,8 @@ def _beside(
     if len({normalize_token(str(word["text"])) for word in words}) < tour.FEWEST_WORDS:
         return [], [], None, []
     shots, frames = _tour_scan(footage, work, cancelled) if job.duration <= 120 else ([], None)
+    if frames is not None and not frames:
+        return [], [], None, shots
     try:
         shown, looks, cost = tour.beside(
             footage, words, lambda: recording.elsewhere(recorded.path, recorded.used, cancelled, closely=True),
