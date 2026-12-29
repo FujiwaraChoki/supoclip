@@ -15,13 +15,11 @@ it on any later cut of the same footage, so a trim, a merge or a caption edit ne
 
 from __future__ import annotations
 
-import bisect
 import json
 import logging
 import os
 import re
 import signal
-import struct
 import subprocess
 import tempfile
 import threading
@@ -1012,243 +1010,7 @@ WRITING_WIDTH = 480
 WRITING_LINES = 60      # in one look
 BUSY_STRIPS, BUSY_CELL, BUSY_EDGE = 32, 8, 12.0      # strips of the picture, pixels, levels of brightness
 BUSY_USUAL = 0.35       # of a strip: any picture of the world has that much in it
-MIN_GOP_SKIP_SECONDS = 0.6       # shorter skipped GOP tails cost more to reopen than to decode through
-MAX_DECODE_SEGMENTS = 32         # upper bound on input handles in one multi-seek ffmpeg invocation
-SUBJECT_WIDTH = 360
-SUBJECT_JPEG_QUALITY = 85
-_MP4_INDEX_SUFFIXES = frozenset({".mp4", ".m4v", ".mov"})
-
-
-def _mp4_cfr_index(path: Path) -> Optional[tuple[list[int], int, float]]:
-    """Sync-sample indices, total frame count, and FPS of a standard CFR MP4 video track, or None."""
-    if path.suffix.lower() not in _MP4_INDEX_SUFFIXES:
-        return None
-    try:
-        file_size = path.stat().st_size
-        if file_size < 32:
-            return None
-        with path.open("rb") as fh:
-            pos = 0
-            moov = None
-            while pos + 8 <= file_size:
-                fh.seek(pos)
-                header = fh.read(8)
-                if len(header) < 8:
-                    break
-                size, box_type = struct.unpack(">I4s", header)
-                header_len = 8
-                if size == 1:
-                    ext = fh.read(8)
-                    if len(ext) < 8:
-                        break
-                    size = struct.unpack(">Q", ext)[0]
-                    header_len = 16
-                elif size == 0:
-                    size = file_size - pos
-                if size < header_len or pos + size > file_size:
-                    break
-                if box_type == b"moov":
-                    if size - header_len > 32 * 1024 * 1024:
-                        return None
-                    moov = fh.read(size - header_len)
-                    break
-                pos += size
-    except (OSError, struct.error):
-        return None
-    if not moov:
-        return None
-
-    def iter_boxes(start: int = 0, end: int = len(moov)) -> Iterator[tuple[bytes, int, int]]:
-        cursor = start
-        while cursor + 8 <= end:
-            sz, btype = struct.unpack(">I4s", moov[cursor:cursor + 8])
-            hlen = 8
-            if sz == 1:
-                if cursor + 16 > end:
-                    break
-                sz = struct.unpack(">Q", moov[cursor + 8:cursor + 16])[0]
-                hlen = 16
-            elif sz == 0:
-                sz = end - cursor
-            if sz < hlen or cursor + sz > end:
-                break
-            yield btype, cursor + hlen, cursor + sz
-            cursor += sz
-
-    for btype, _, _ in iter_boxes():
-        if btype == b"mvex":
-            return None
-
-    for btype, ts, te in iter_boxes():
-        if btype != b"trak":
-            continue
-        mdia = edts = None
-        for b, s, e in iter_boxes(ts, te):
-            if b == b"mdia":
-                mdia = (s, e)
-            elif b == b"edts":
-                edts = (s, e)
-        if not mdia:
-            continue
-        is_video, timescale, minf = False, 0, None
-        for b, s, e in iter_boxes(mdia[0], mdia[1]):
-            if b == b"hdlr" and e - s >= 12 and moov[s + 8:s + 12] == b"vide":
-                is_video = True
-            elif b == b"mdhd" and e - s >= 20:
-                ver = moov[s]
-                if ver == 0:
-                    timescale = struct.unpack(">I", moov[s + 12:s + 16])[0]
-                elif ver == 1 and e - s >= 28:
-                    timescale = struct.unpack(">I", moov[s + 20:s + 24])[0]
-            elif b == b"minf":
-                minf = (s, e)
-        if not is_video or timescale <= 0 or not minf:
-            continue
-        if edts:
-            for b, s, e in iter_boxes(edts[0], edts[1]):
-                if b == b"elst" and e - s >= 8:
-                    ver = moov[s]
-                    cnt = struct.unpack(">I", moov[s + 4:s + 8])[0]
-                    if cnt != 1:
-                        return None
-                    if ver == 0 and e - s >= 20:
-                        _, media_time = struct.unpack(">Ii", moov[s + 8:s + 16])
-                    elif ver == 1 and e - s >= 28:
-                        _, media_time = struct.unpack(">Qq", moov[s + 8:s + 24])
-                    else:
-                        return None
-                    if media_time < 0 or media_time > timescale * 0.15:
-                        return None
-        stbl = next(((s, e) for b, s, e in iter_boxes(minf[0], minf[1]) if b == b"stbl"), None)
-        if not stbl:
-            continue
-        stts = stss = None
-        for b, s, e in iter_boxes(stbl[0], stbl[1]):
-            if b == b"stts" and e - s >= 8:
-                cnt = struct.unpack(">I", moov[s + 4:s + 8])[0]
-                if s + 8 + cnt * 8 <= e:
-                    stts = struct.unpack(f">{cnt * 2}I", moov[s + 8:s + 8 + cnt * 8])
-            elif b == b"stss" and e - s >= 8:
-                cnt = struct.unpack(">I", moov[s + 4:s + 8])[0]
-                if s + 8 + cnt * 4 <= e:
-                    stss = struct.unpack(f">{cnt}I", moov[s + 8:s + 8 + cnt * 4])
-        if not stts:
-            return None
-        pairs = [(stts[i], stts[i + 1]) for i in range(0, len(stts), 2) if stts[i] > 0]
-        if not pairs:
-            return None
-        total = sum(cnt for cnt, _ in pairs)
-        main_delta = max(pairs, key=lambda pair: pair[0])[1]
-        if main_delta <= 0 or sum(cnt for cnt, delta in pairs if delta != main_delta) > 2:
-            return None
-        fps = timescale / main_delta
-        kfs = list(range(total)) if stss is None else [sample - 1 for sample in stss if 1 <= sample <= total]
-        return (kfs, total, fps) if kfs else None
-    return None
-
-
-def _decode_multi_seeks(
-    base: Path,
-    times: Sequence[float],
-    width: int,
-    height: int,
-    *,
-    accurate: bool = True,
-    scale_flags: str = "fast_bilinear",
-) -> Optional[list[np.ndarray]]:
-    """Decode one frame at each timestamp in ``times`` in a single ffmpeg process, or None on mismatch."""
-    if not times:
-        return []
-    cmd = ["ffmpeg", "-v", "error", "-nostdin"]
-    filters: list[str] = []
-    for index, ts in enumerate(times):
-        seek = (
-            ["-threads", "1", "-flags2", "fast", "-skip_loop_filter", "all", "-ss", f"{max(0.0, ts):.4f}"]
-            if accurate
-            else ["-threads", "1", "-noaccurate_seek", "-ss", f"{max(0.0, ts):.4f}"]
-        )
-        cmd += [*seek, "-i", str(base)]
-        filters.append(f"[{index}:v:0]trim=end_frame=1,setpts=PTS-STARTPTS,scale={width}:{height}:flags={scale_flags}[v{index}]")
-    if len(times) == 1:
-        graph, pad = filters[0], "[v0]"
-    else:
-        concat = "".join(f"[v{i}]" for i in range(len(times))) + f"concat=n={len(times)}:v=1:a=0[out]"
-        graph, pad = ";".join(filters) + ";" + concat, "[out]"
-    cmd += ["-an", "-sn", "-filter_complex_threads", "1", "-filter_complex", graph,
-            "-map", pad, "-fps_mode", "passthrough", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"]
-    try:
-        raw = subprocess.run(cmd, capture_output=True, timeout=120, check=True).stdout
-    except (OSError, subprocess.SubprocessError):
-        return None
-    size = width * height * 3
-    if len(raw) != len(times) * size:
-        return None
-    return [np.frombuffer(raw, np.uint8, size, i * size).reshape(height, width, 3) for i in range(len(times))]
-
-
-def _decode_frames_at(
-    base: Path,
-    times: Sequence[float],
-    width: int,
-    height: int,
-    *,
-    scale_flags: str = "fast_bilinear",
-) -> Optional[list[np.ndarray]]:
-    """Decode exact frames at ``times`` from a CFR MP4 in one GOP-pruned ffmpeg call, or None to fall back."""
-    if not times:
-        return []
-    index = _mp4_cfr_index(base)
-    if index is None:
-        return None
-    kfs, total, fps = index
-    target_ns = [max(0, min(total - 1, int(round(max(0.0, ts) * fps)))) for ts in times]
-    unique_ns = sorted(set(target_ns))
-    gop_targets: dict[int, list[int]] = {}
-    for n in unique_ns:
-        gop = max(0, bisect.bisect_right(kfs, n) - 1)
-        gop_targets.setdefault(gop, []).append(n)
-    min_skip = int(round(MIN_GOP_SKIP_SECONDS * fps))
-    segments: list[tuple[int, list[int]]] = []
-    for gop in sorted(gop_targets):
-        ns = gop_targets[gop]
-        if segments and kfs[gop] - segments[-1][1][-1] < min_skip:
-            segments[-1][1].extend(ns)
-        else:
-            segments.append((kfs[gop], list(ns)))
-    while len(segments) > MAX_DECODE_SEGMENTS:
-        merge_at = min(range(len(segments) - 1), key=lambda i: segments[i + 1][0] - segments[i][1][-1])
-        segments[merge_at][1].extend(segments[merge_at + 1][1])
-        del segments[merge_at + 1]
-
-    cmd = ["ffmpeg", "-v", "error", "-nostdin"]
-    filters: list[str] = []
-    for si, (_kf, ns) in enumerate(segments):
-        n0 = ns[0]
-        ss_t = max(0.0, (n0 - 0.25) / fps)
-        t_dur = (ns[-1] - n0 + 2.5) / fps
-        cmd += ["-threads", "1", "-flags2", "fast", "-skip_loop_filter", "all",
-                "-ss", f"{ss_t:.6f}", "-t", f"{t_dur:.6f}", "-i", str(base)]
-        if len(ns) == 1:
-            filters.append(f"[{si}:v:0]trim=end_frame=1,setpts=PTS-STARTPTS,scale={width}:{height}:flags={scale_flags}[v{si}]")
-        else:
-            expr = "+".join(f"eq(n\\,{n - n0})" for n in ns)
-            filters.append(f"[{si}:v:0]select='{expr}',setpts=PTS-STARTPTS,scale={width}:{height}:flags={scale_flags}[v{si}]")
-    if len(segments) == 1:
-        graph, pad = filters[0], "[v0]"
-    else:
-        concat = "".join(f"[v{i}]" for i in range(len(segments))) + f"concat=n={len(segments)}:v=1:a=0[out]"
-        graph, pad = ";".join(filters) + ";" + concat, "[out]"
-    cmd += ["-an", "-sn", "-filter_complex_threads", "1", "-filter_complex", graph,
-            "-map", pad, "-fps_mode", "passthrough", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"]
-    try:
-        raw = subprocess.run(cmd, capture_output=True, timeout=120, check=True).stdout
-    except (OSError, subprocess.SubprocessError):
-        return None
-    size = width * height * 3
-    if len(raw) != len(unique_ns) * size:
-        return None
-    by_n = {n: np.frombuffer(raw, np.uint8, size, i * size).reshape(height, width, 3) for i, n in enumerate(unique_ns)}
-    return [by_n[n] for n in target_ns]
+COLOUR_SPARSE_MIN_SECONDS = 10.0
 
 
 def _busy(frame: Any) -> list[float]:
@@ -1271,139 +1033,71 @@ COLOUR_LEAST = 8.0         # levels between a picture's colours: a black-and-whi
 COLOUR_GREYS = 0.4         # of the picture is neither black nor white, as in a film and unlike a page of text
 
 
-def _is_colourless_frames(frames: np.ndarray) -> bool:
-    if not len(frames):
-        return False
-    pixels = frames.reshape(len(frames), -1, 3).astype(np.int16)
-    # Red less green and blue less green: the same everywhere in a tinted film.
-    apart = np.stack([pixels[..., 2] - pixels[..., 1], pixels[..., 0] - pixels[..., 1]], axis=-1)
-    colour = (np.percentile(apart, 97, axis=1) - np.percentile(apart, 3, axis=1)).max(axis=1)
-    grey_sum = pixels.sum(axis=2)
-    return bool(np.percentile(colour, 80) < COLOUR_LEAST and ((grey_sum > 105) & (grey_sum < 645)).mean() >= COLOUR_GREYS)
-
-
 def _colourless(base: Path, duration: float) -> bool:
     """Whether the footage is a black-and-white film. A photo of today in the middle of it, in colour or not, looks like a mistake."""
     try:
         width, height = ffprobe_video_size(base)
         tall = max(2, int(COLOUR_WIDTH * height / width / 2) * 2)
-        sampled: Optional[list[np.ndarray]] = None
-        if (index := _mp4_cfr_index(base)) is not None:
-            kfs, _, fps = index
-            inside = [kf / fps for kf in kfs if kf / fps < duration - 0.05]
-            if len(inside) >= COLOUR_LOOKS:
-                nudge = min(0.01, 0.25 / max(fps, 1.0))
-                picks = [inside[int((i + 0.5) * len(inside) / COLOUR_LOOKS)] + nudge for i in range(COLOUR_LOOKS)]
-                sampled = _decode_multi_seeks(base, picks, COLOUR_WIDTH, tall, accurate=False)
-        if not sampled and duration > 4.0:
-            span = max(duration, 1.0)
-            picks = [(i + 0.5) * span / COLOUR_LOOKS for i in range(COLOUR_LOOKS)]
-            sampled = _decode_multi_seeks(base, picks, COLOUR_WIDTH, tall, accurate=True)
-        if sampled:
-            return _is_colourless_frames(np.stack(sampled))
-        raw = subprocess.run(
-            ["ffmpeg", "-v", "error", "-nostdin", "-threads", "1", "-flags2", "fast", "-skip_loop_filter", "all",
-             "-i", str(base), "-an", "-sn", "-vf",
-             f"fps={COLOUR_LOOKS / max(duration, 1.0):.6f},scale={COLOUR_WIDTH}:{tall}:flags=fast_bilinear",
-             "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
-            capture_output=True, timeout=120, check=True).stdout
+        rate = COLOUR_LOOKS / max(duration, 1.0)
+        raw = b""
+        if duration >= COLOUR_SPARSE_MIN_SECONDS:
+            period = 1.0 / float(f"{rate:.6f}")
+            picks = [max(0.0, min(duration - 0.05, (i + 0.5) * period - 1.0 / OUTPUT_FPS)) for i in range(COLOUR_LOOKS)]
+            cmd = ["ffmpeg", "-v", "error", "-nostdin"]
+            filters = []
+            for idx, ts in enumerate(picks):
+                cmd += ["-threads", "1", "-ss", f"{ts:.4f}", "-t", "0.25", "-i", str(base)]
+                filters.append(f"[{idx}:v:0]trim=end_frame=1,setpts=PTS-STARTPTS,scale={COLOUR_WIDTH}:{tall}[v{idx}]")
+            concat = "".join(f"[v{i}]" for i in range(len(picks))) + f"concat=n={len(picks)}:v=1:a=0[out]"
+            cmd += ["-an", "-sn", "-filter_complex_threads", "1", "-filter_complex", ";".join(filters) + ";" + concat,
+                    "-map", "[out]", "-fps_mode", "passthrough", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"]
+            probe_run = subprocess.run(cmd, capture_output=True, timeout=120, check=False)
+            if probe_run.returncode == 0 and len(probe_run.stdout) == COLOUR_LOOKS * COLOUR_WIDTH * tall * 3:
+                raw = probe_run.stdout
+        if not raw:
+            raw = subprocess.run(
+                ["ffmpeg", "-v", "error", "-nostdin", "-threads", "1", "-i", str(base), "-an", "-sn", "-vf",
+                 f"fps={rate:.6f},scale={COLOUR_WIDTH}:{tall}", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
+                capture_output=True, timeout=120, check=True).stdout
     except Exception as exc:  # noqa: BLE001 - the pictures then keep their colours
         logger.warning("fleece_colour_failed error=%s", type(exc).__name__)
         return False
     size = COLOUR_WIDTH * tall * 3
-    frames = np.frombuffer(raw, np.uint8)[:len(raw) // size * size].reshape(-1, COLOUR_WIDTH * tall, 3)
-    return _is_colourless_frames(frames)
+    frames = np.frombuffer(raw, np.uint8)[:len(raw) // size * size].reshape(-1, COLOUR_WIDTH * tall, 3).astype(np.int16)
+    if not len(frames):
+        return False
+    # Red less green and blue less green: the same everywhere in a tinted film.
+    apart = np.stack([frames[..., 2] - frames[..., 1], frames[..., 0] - frames[..., 1]], axis=-1)
+    colour = (np.percentile(apart, 97, axis=1) - np.percentile(apart, 3, axis=1)).max(axis=1)
+    grey_sum = frames.sum(axis=2)
+    return bool(np.percentile(colour, 80) < COLOUR_LEAST and ((grey_sum > 105) & (grey_sum < 645)).mean() >= COLOUR_GREYS)
 
 
-def _writing_times(duration: float) -> tuple[float, list[float]]:
-    step = max(1.0, duration / WRITING_LOOKS)
-    if duration <= 0:
-        return step, []
-    start = min(step / 2, duration / 2)
-    times = [start + i * step for i in range(WRITING_LOOKS) if start + i * step < duration - 1e-4]
-    return step, times or [start]
-
-
-def _writing_detect(frame: np.ndarray, aspect: float) -> list[tuple[float, float, float, float]]:
-    """Detect text lines directly at ``frame``'s native width (rounded to 32) without upscaling to 736w."""
-    import cv2
-
-    from .caption_paint import detect_text, join_pieces
-
-    height, width = frame.shape[:2]
-    det_w = max(32, int(round(width / 32)) * 32)
-    det_h = max(32, int(round(height * det_w / width / 32)) * 32)
-    if width == det_w and height == det_h:
-        resized = frame
-    else:
-        interp = cv2.INTER_LINEAR if det_w > width or det_h > height else cv2.INTER_AREA
-        resized = cv2.resize(frame, (det_w, det_h), interpolation=interp)
-    return join_pieces(detect_text(resized), aspect)
-
-
-def _writing(
-    base: Path,
-    duration: float,
-    *,
-    frames: Optional[Sequence[np.ndarray]] = None,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def _writing(base: Path, duration: float) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Lines of writing in the finished base and when they are there, and how busy its strips are. Empty when that cannot be told."""
-    from .screen_text import DEDUP_MAX_DIFF, dedup_thumb, same_picture
+    from .caption_paint import detect_text_in_frame, join_pieces
 
-    step, times = _writing_times(duration)
+    step = max(1.0, duration / WRITING_LOOKS)
     try:
-        if frames is None:
-            width, height = ffprobe_video_size(base)
-            tall = max(2, int(WRITING_WIDTH * height / width / 2) * 2)
-            decoded = _decode_frames_at(base, times, WRITING_WIDTH, tall)
-            if decoded is not None:
-                frames = decoded
-            else:
-                raw = subprocess.run(
-                    ["ffmpeg", "-v", "error", "-nostdin", "-threads", "1", "-flags2", "fast", "-skip_loop_filter", "all",
-                     "-ss", f"{min(step / 2, duration / 2):.3f}", "-i", str(base), "-an", "-sn",
-                     "-vf", f"fps={1 / step:.6f}:round=down:start_time=0,scale={WRITING_WIDTH}:{tall}:flags=fast_bilinear",
-                     "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
-                    capture_output=True, timeout=120, check=True).stdout
-                size = WRITING_WIDTH * tall * 3
-                frames = [np.frombuffer(raw, np.uint8, size, at).reshape(tall, WRITING_WIDTH, 3) for at in range(0, len(raw) - size + 1, size)]
-        if not frames:
-            return [], []
-        tall, wide = frames[0].shape[:2]
-        aspect = wide / tall
-        # Deduplicate repeated or held frames (slides, covers, frozen screens) before running OCR.
-        unique: list[tuple[int, Optional[np.ndarray], Optional[np.ndarray]]] = []
-        first_of: list[int] = []
-        for idx, frame in enumerate(frames):
-            thumb = dedup_thumb(frame)
-            tiny = thumb[::8, ::8] if thumb is not None else None
-            match = None
-            if thumb is not None and tiny is not None:
-                for u_idx, u_thumb, u_tiny in reversed(unique):
-                    if u_tiny is not None and int(np.abs(tiny - u_tiny).max()) < DEDUP_MAX_DIFF and same_picture(thumb, u_thumb):
-                        match = u_idx
-                        break
-            if match is not None:
-                first_of.append(match)
-            else:
-                unique.append((idx, thumb, tiny))
-                first_of.append(idx)
-        todo = [u_idx for u_idx, _, _ in unique]
-        if len(todo) == 1:
-            detected = {todo[0]: _writing_detect(frames[todo[0]], aspect)}
-        else:
-            with ContextPool(max_workers=2) as pool:
-                detected = dict(zip(todo, pool.map(lambda idx: _writing_detect(frames[idx], aspect), todo)))
-        busy_by = {idx: _busy(frames[idx]) for idx in todo}
+        width, height = ffprobe_video_size(base)
+        tall = int(WRITING_WIDTH * height / width / 2) * 2
+        raw = subprocess.run(
+            ["ffmpeg", "-v", "error", "-threads", "2", "-ss", f"{min(step / 2, duration / 2):.3f}", "-i", str(base), "-an",
+             "-vf", f"fps={1 / step:.6f}:round=down:start_time=0,scale={WRITING_WIDTH}:{tall}", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
+            capture_output=True, timeout=120, check=True).stdout
+        size = WRITING_WIDTH * tall * 3
+        frames = [np.frombuffer(raw, np.uint8, size, at).reshape(tall, WRITING_WIDTH, 3) for at in range(0, len(raw) - size + 1, size)]
+        with ContextPool(max_workers=3) as pool:
+            looks = list(pool.map(lambda frame: join_pieces(detect_text_in_frame(frame), WRITING_WIDTH / tall), frames))
     except Exception as exc:  # noqa: BLE001 - the captions then stand where they usually do
         logger.warning("fleece_writing_failed error=%s", type(exc).__name__)
         return [], []
-    busy = [{"start": round(i * step, 3), "end": round((i + 1) * step, 3), "strips": busy_by[first]} for i, first in enumerate(first_of)]
+    busy = [{"start": round(i * step, 3), "end": round((i + 1) * step, 3), "strips": _busy(frame)} for i, frame in enumerate(frames)]
     if busy:
         busy[-1]["end"] = round(max(busy[-1]["end"], duration), 3)      # nobody looked at the last moment
     found = []
-    for i, first in enumerate(first_of):
-        for left, top, right, bottom in detected[first][:WRITING_LINES]:
+    for i, lines in enumerate(looks):
+        for left, top, right, bottom in lines[:WRITING_LINES]:
             left, top, right, bottom = max(0.0, float(left)), max(0.0, float(top)), min(1.0, float(right)), min(1.0, float(bottom))
             if right - left >= 0.01 and bottom - top >= 0.004:
                 box = {"x": round(left, 4), "y": round(top, 4), "w": round(right - left, 4), "h": round(bottom - top, 4)}
@@ -1445,61 +1139,36 @@ def _looks_for_subjects(shots: Sequence[Mapping[str, Any]], faces: Sequence[Mapp
 
 def _look_at(base: Path, at: float) -> Optional[bytes]:
     """The finished base at this very moment: a frame early is another shot."""
-    done = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-threads", "2", "-ss", f"{at:.3f}", "-i", str(base), "-frames:v", "1", "-an",
+    done = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-threads", "1", "-ss", f"{at:.3f}", "-i", str(base), "-frames:v", "1", "-an",
                            "-vf", "scale=360:-2", "-q:v", "4", "-threads", "1", "-f", "mjpeg", "pipe:1"], capture_output=True, timeout=30, check=False)
     return done.stdout if done.returncode == 0 and len(done.stdout) > 500 else None
 
 
-_DEFAULT_LOOK_AT = _look_at
-
-
-def _encode_subject_jpeg(frame: np.ndarray, *, target_height: Optional[int] = None) -> Optional[bytes]:
-    import cv2
-
-    height, width = frame.shape[:2]
-    tall = target_height or max(2, int(round(SUBJECT_WIDTH * height / width / 2)) * 2)
-    if width != SUBJECT_WIDTH or height != tall:
-        frame = cv2.resize(frame, (SUBJECT_WIDTH, tall), interpolation=cv2.INTER_AREA)
-    ok, encoded = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, SUBJECT_JPEG_QUALITY])
-    if not ok:
+def _look_at_many(base: Path, times: Sequence[float]) -> Optional[dict[float, bytes]]:
+    """Decode all subject JPEGs in one multi-seek FFmpeg process (bit-exact to ``_look_at``), or None to fall back."""
+    if len(times) < 2 or not base.is_file():
         return None
-    data = encoded.tobytes()
-    return data if len(data) > 500 else None
-
-
-def _decode_writing_and_subjects(
-    base: Path,
-    length: float,
-    subject_times: Sequence[float],
-) -> tuple[Optional[list[np.ndarray]], Optional[dict[float, bytes]]]:
-    """Decode both ``_writing`` and ``_subjects`` frames in one GOP-pruned pass."""
     try:
-        width, height = ffprobe_video_size(base)
-        tall = max(2, int(WRITING_WIDTH * height / width / 2) * 2)
-        subject_tall = max(2, int(round(SUBJECT_WIDTH * height / width / 2)) * 2)
-        _, w_times = _writing_times(length)
-        decoded = _decode_frames_at(base, [*w_times, *subject_times], WRITING_WIDTH, tall)
-    except Exception:  # noqa: BLE001 - each stage keeps its own fallback
-        return None, None
-    if decoded is None:
-        return None, None
-    writing_frames = decoded[:len(w_times)]
-    subject_jpegs = {
-        ts: jpg
-        for ts, frame in zip(subject_times, decoded[len(w_times):])
-        if (jpg := _encode_subject_jpeg(frame, target_height=subject_tall)) is not None
-    }
-    return writing_frames, subject_jpegs
+        with tempfile.TemporaryDirectory(prefix="fleece-subj-") as folder:
+            cmd = ["ffmpeg", "-v", "error", "-nostdin"]
+            filters = []
+            for idx, ts in enumerate(times):
+                cmd += ["-threads", "1", "-ss", f"{ts:.3f}", "-t", "0.25", "-i", str(base)]
+                filters.append(f"[{idx}:v:0]trim=end_frame=1,setpts=PTS-STARTPTS,scale=360:-2[v{idx}]")
+            concat = "".join(f"[v{i}]" for i in range(len(times))) + f"concat=n={len(times)}:v=1:a=0,setpts=N/TB[out]"
+            cmd += ["-an", "-sn", "-filter_complex_threads", "1", "-filter_complex", ";".join(filters) + ";" + concat,
+                    "-map", "[out]", "-fps_mode", "passthrough", "-q:v", "4", "-threads", "1",
+                    "-f", "image2", str(Path(folder) / "s%03d.jpg")]
+            subprocess.run(cmd, capture_output=True, timeout=120, check=True)
+            files = sorted(Path(folder).glob("s*.jpg"))
+            if len(files) != len(times):
+                return None
+            return {ts: data for ts, path in zip(times, files) if len(data := path.read_bytes()) > 500}
+    except (OSError, subprocess.SubprocessError):
+        return None
 
 
-def _subjects(
-    base: Path,
-    found: Mapping[str, Any],
-    duration: float,
-    panels: bool = False,
-    *,
-    jpegs: Optional[Mapping[float, bytes]] = None,
-) -> tuple[list[dict[str, float]], bool]:
+def _subjects(base: Path, found: Mapping[str, Any], duration: float, panels: bool = False) -> tuple[list[dict[str, float]], bool]:
     """What no text may cover, where that is no face: boxes in shares of the finished base. And whether what is seen there is read from corner to corner."""
     from .vision import ask
 
@@ -1507,23 +1176,12 @@ def _subjects(
     if not key or not times:
         return [], False
     try:
-        pictures_at: list[tuple[float, bytes]] = []
-        if jpegs is not None:
-            pictures_at = [(t, jpegs[t]) for t in times if t in jpegs]
-        elif _look_at is _DEFAULT_LOOK_AT:
-            try:
-                width, height = ffprobe_video_size(base)
-                tall = max(2, int(round(SUBJECT_WIDTH * height / width / 2)) * 2)
-                decoded = _decode_frames_at(base, times, SUBJECT_WIDTH, tall) or _decode_multi_seeks(base, times, SUBJECT_WIDTH, tall, accurate=True)
-                if decoded is not None:
-                    pictures_at = [(t, jpg) for t, frame in zip(times, decoded) if (jpg := _encode_subject_jpeg(frame, target_height=tall)) is not None]
-            except Exception:  # noqa: BLE001 - fall back to per-timestamp _look_at
-                pictures_at = []
-        if not pictures_at and jpegs is None:
+        batched = _look_at_many(base, times)
+        if batched is not None:
+            pictures_at = [(t, batched[t]) for t in times if t in batched]
+        else:
             with ContextPool(max_workers=3) as pool:
                 pictures_at = [(t, jpeg) for t, jpeg in zip(times, pool.map(lambda t: _look_at(base, t), times)) if jpeg]
-        if not pictures_at:
-            return [], False
         parts: list[Any] = []
         for number, (_, jpeg) in enumerate(pictures_at, start=1):
             parts += [f"Picture {number}:", jpeg]
@@ -1895,21 +1553,7 @@ def render_layer(
         found = timed("analyze", lambda: _faces(work, base_path, root, job.text_band, cancelled))
         project = _base_project(job, base_path, shown, "fill", length)
         project["sources"]["main"].update(found)
-        writing_frames: Optional[list[np.ndarray]] = None
-        subject_jpegs: Optional[dict[float, bytes]] = None
-        if fx_env.aim_enabled():
-            subject_times = _looks_for_subjects(found.get("shots") or [], found.get("faces") or [], job.duration, bool(job.panels)) if model_key() else []
-            if job.zooms and subject_times and _look_at is _DEFAULT_LOOK_AT:
-                def _run_subjects_shared() -> tuple[list[dict[str, float]], bool]:
-                    nonlocal writing_frames, subject_jpegs
-                    writing_frames, subject_jpegs = _decode_writing_and_subjects(base_path, length, subject_times)
-                    return _subjects(base_path, found, job.duration, bool(job.panels), jpegs=subject_jpegs)
-
-                matters, read = timed("subjects", _run_subjects_shared)
-            else:
-                matters, read = timed("subjects", lambda: _subjects(base_path, found, job.duration, bool(job.panels)))
-        else:
-            matters, read = [], False
+        matters, read = timed("subjects", lambda: _subjects(base_path, found, job.duration, bool(job.panels))) if fx_env.aim_enabled() else ([], False)
         if matters:
             project["sources"]["main"]["subjects"] = matters
         project["scenes"] = scenes
@@ -1925,8 +1569,7 @@ def render_layer(
         picture = project["clips"][0]
         picture["grade"] = "auto"
         if job.zooms:
-            writing, busy = timed("writing", lambda: _writing(base_path, length, frames=writing_frames))
-            writing_frames = None
+            writing, busy = timed("writing", lambda: _writing(base_path, length))
             picture["framing"] = {
                 "energy": job.look.energy, "jumps": [round(t, 3) for t in job.jumps if 0 < t < job.duration],
                 "panels": [{**_to_the_end(panel, job.duration, length), **({"read": True} if read and panel.get("face") else {})} for panel in job.panels],

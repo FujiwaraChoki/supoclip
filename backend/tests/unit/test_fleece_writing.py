@@ -4,7 +4,7 @@ import subprocess
 import cv2
 import numpy as np
 
-from src.media import fleece
+from src.media import caption_paint, fleece
 from src.media.ffmpeg import build_layer_base_encode_args
 
 
@@ -49,125 +49,48 @@ def test_busy_matches_reference_float64_std():
     assert fleece._busy(frame) == expected
 
 
-def test_writing_deduplicates_repeated_frames_and_falls_back_when_cfr_index_missing(tmp_path, monkeypatch):
-    video = tmp_path / "slides.mp4"
-    out = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"mp4v"), 10, (540, 960))
-    plain = np.full((960, 540, 3), 40, np.uint8)
-    with_text = plain.copy()
-    cv2.putText(with_text, "Process finished with 0", (40, 720), cv2.FONT_HERSHEY_SIMPLEX, 1.1, (240, 240, 240), 2)
-    # 2s plain, 2s text, 2s plain -> 6 buckets, only 2 distinct pictures
-    for i in range(60):
-        out.write(with_text if 20 <= i < 40 else plain)
-    out.release()
+def test_batched_subjects_matches_look_at_bit_for_bit(tmp_path, monkeypatch):
+    from src.media import vision
 
-    calls = 0
-    real_detect = fleece._writing_detect
-
-    def counted(frame, aspect):
-        nonlocal calls
-        calls += 1
-        return real_detect(frame, aspect)
-
-    monkeypatch.setattr(fleece, "_writing_detect", counted)
-    found, busy = fleece._writing(video, 6.0)
-    assert calls == 2, "identical and returning frames reuse one OCR pass"
-    assert len(busy) == 6 and busy[-1]["end"] == 6.0
-    assert found and all(2.0 <= line["start"] < 4.0 for line in found)
-
-    # Force single-pass fallback when GOP-pruned decoding is unavailable.
-    calls = 0
-    monkeypatch.setattr(fleece, "_decode_frames_at", lambda *a, **k: None)
-    found_fb, busy_fb = fleece._writing(video, 6.0)
-    assert calls == 2 and found_fb and len(busy_fb) >= 5
-
-
-def test_mp4_cfr_index_and_gop_pruned_decode_match_exact_frames(tmp_path):
-    video = tmp_path / "layer.mp4"
+    video = tmp_path / "base.mp4"
     subprocess.run([
         "ffmpeg", "-y", "-v", "error", "-threads", "1",
-        "-f", "lavfi", "-i", "testsrc2=s=180x320:r=30:d=8",
+        "-f", "lavfi", "-i", "testsrc2=s=540x960:r=30:d=14",
         *build_layer_base_encode_args(), str(video),
     ], check=True)
-    index = fleece._mp4_cfr_index(video)
-    assert index is not None
-    kfs, total, fps = index
-    assert kfs == [0, 60, 120, 180] and total == 240 and fps == 30.0
+    s_times = [0.25, 4.333, 11.75]
+    base_jpegs = {ts: fleece._look_at(video, ts) for ts in s_times}
+    assert fleece._look_at_many(video, s_times) == base_jpegs
+    assert fleece._look_at_many(tmp_path / "missing.mp4", s_times) is None
 
-    # Ground truth full decode
-    raw = subprocess.run(
-        ["ffmpeg", "-v", "error", "-nostdin", "-threads", "1", "-i", str(video), "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
-        capture_output=True, check=True).stdout
-    sz = 180 * 320 * 3
-    gt = [np.frombuffer(raw, np.uint8, sz, i * sz).reshape(320, 180, 3) for i in range(len(raw) // sz)]
-
-    times = [0.5, 1.5, 3.2, 4.0, 6.8]
-    decoded = fleece._decode_frames_at(video, times, 180, 320)
-    assert decoded is not None and len(decoded) == len(times)
-    for ts, frame in zip(times, decoded):
-        assert np.array_equal(frame, gt[int(round(ts * 30.0))])
-
-    # Fragmented MP4 and non-MP4 return None cleanly so callers fall back.
-    frag = tmp_path / "frag.mp4"
-    subprocess.run([
-        "ffmpeg", "-y", "-v", "error", "-i", str(video), "-c", "copy",
-        "-movflags", "frag_keyframe+empty_moov", str(frag),
-    ], check=True)
-    assert fleece._mp4_cfr_index(frag) is None
-    assert fleece._mp4_cfr_index(tmp_path / "other.mkv") is None
-    assert fleece._mp4_cfr_index(tmp_path / "missing.mp4") is None
+    seen_jpegs = []
+    monkeypatch.setattr(fleece, "model_key", lambda: "test-key")
+    monkeypatch.setattr(vision, "ask", lambda system, parts, schema, key, model: (
+        seen_jpegs.extend(p for p in parts if isinstance(p, (bytes, bytearray))) or {
+            "cost": 0.0,
+            "pictures": [{"picture": i + 1, "thing": "item", "whole": False, "read": False, "left": 10, "top": 20, "right": 50, "bottom": 60}
+                         for i in range(len(seen_jpegs))],
+        }
+    ))
+    boxes, read = fleece._subjects(video, {"shots": [{"start": 0.0, "end": 14.0}], "faces": []}, 14.0)
+    assert len(seen_jpegs) == 3 and len(boxes) == 3 and read is False
+    assert all(cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR).shape[:2] == (640, 360) for jpg in seen_jpegs)
 
 
-def test_colourless_keyframe_fast_path_on_long_clip(tmp_path):
+def test_colourless_exact_sparse_seeks_on_long_clip(tmp_path):
     for name, src, expected in [
-        ("bw.mp4", "testsrc2=s=96x168:r=30:d=18,hue=s=0", True),
-        ("col.mp4", "testsrc2=s=96x168:r=30:d=18", False),
+        ("bw.mp4", "testsrc2=s=96x168:r=30:d=14,hue=s=0", True),
+        ("col.mp4", "testsrc2=s=96x168:r=30:d=14", False),
     ]:
         video = tmp_path / name
         subprocess.run([
             "ffmpeg", "-y", "-v", "error", "-threads", "1",
             "-f", "lavfi", "-i", src, *build_layer_base_encode_args(), str(video),
         ], check=True)
-        index = fleece._mp4_cfr_index(video)
-        assert index is not None and len(index[0]) >= fleece.COLOUR_LOOKS
-        assert fleece._colourless(video, 18.0) is expected
-
-
-def test_shared_writing_and_subjects_decode_preserves_subject_geometry(tmp_path, monkeypatch):
-    from src.media import vision
-
-    video = tmp_path / "base.mp4"
-    subprocess.run([
-        "ffmpeg", "-y", "-v", "error", "-threads", "1",
-        "-f", "lavfi", "-i", "testsrc2=s=540x960:r=30:d=6",
-        *build_layer_base_encode_args(), str(video),
-    ], check=True)
-    w_frames, s_jpegs = fleece._decode_writing_and_subjects(video, 6.0, [1.2, 4.5])
-    assert w_frames is not None and len(w_frames) == 6
-    assert s_jpegs is not None and set(s_jpegs) == {1.2, 4.5}
-    img = cv2.imdecode(np.frombuffer(s_jpegs[1.2], np.uint8), cv2.IMREAD_COLOR)
-    assert img.shape[:2] == (640, 360)
-
-    # Standalone _subjects uses batched decode (not per-timestamp _look_at) and yields 360x640 JPEGs.
-    seen_jpegs = []
-    monkeypatch.setattr(fleece, "model_key", lambda: "test-key")
-
-    def fake_ask(system, parts, schema, key, model):
-        seen_jpegs[:] = [p for p in parts if isinstance(p, (bytes, bytearray))]
-        return {"cost": 0.0, "pictures": [
-            {"picture": i + 1, "thing": "item", "whole": False, "read": False, "left": 10, "top": 20, "right": 50, "bottom": 60}
-            for i in range(len(seen_jpegs))
-        ]}
-
-    monkeypatch.setattr(vision, "ask", fake_ask)
-    boxes, read = fleece._subjects(video, {"shots": [{"start": 0.0, "end": 6.0}], "faces": []}, 6.0)
-    assert len(seen_jpegs) == 1 and len(boxes) == 1 and read is False
-    decoded = cv2.imdecode(np.frombuffer(seen_jpegs[0], np.uint8), cv2.IMREAD_COLOR)
-    assert decoded.shape[:2] == (640, 360)
+        assert fleece._colourless(video, 14.0) is expected
 
 
 def test_empty_and_slices_writing_share_sampled_frames(tmp_path, monkeypatch):
-    from src.media import caption_paint
-
     film = tmp_path / "film.mp4"
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=10:d=1",
                     "-pix_fmt", "yuv420p", str(film)], check=True)
