@@ -85,7 +85,8 @@ settings (intensity, switches, mood, censoring, grade) and can switch the captio
 ### Through the API, MCP and iOS
 
 `POST /tasks/` takes `edit_style` ([API reference](api-reference.md#dynamic-edits)). The MCP tool
-`supoclip_create_clip_task` takes `intensity` and an `edit_style` passthrough; `supoclip_list_edit_styles` lists
+`supoclip_create_clip_task` takes `intensity` and an `edit_style` passthrough (`auto`, the default, is Bold for accounts
+with Fleece, like the website, and no edits for others); `supoclip_list_edit_styles` lists
 the choices, and `supoclip_list_caption_templates` includes the animated styles when they are enabled. The iOS app
 offers the same choices once `ios_enabled` is on for the `dynamic_edits` flag; clips rendered on the server carry
 their effects for every client.

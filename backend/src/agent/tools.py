@@ -23,6 +23,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 
+from .. import create_defaults
 from ..database import AsyncSessionLocal
 from . import store
 from .api_client import AgentAPI, AgentAPIError, _detail_text
@@ -493,50 +494,7 @@ async def get_clip_transcript(ctx: ToolContext, data: dict) -> ToolOutcome:
 async def _create_defaults(user_id: str) -> dict:
     """What the manual create screen would send for this person (their saved choices)."""
     async with AsyncSessionLocal() as db:
-        row = (
-            await db.execute(
-                text(
-                    "SELECT default_font_family, default_font_size, default_font_color, default_clip_length, "
-                    "create_settings FROM users WHERE id = :id"
-                ),
-                {"id": user_id},
-            )
-        ).fetchone()
-    if not row:
-        return {}
-    settings = row.create_settings if isinstance(row.create_settings, dict) else {}
-    if isinstance(row.create_settings, str):
-        try:
-            settings = json.loads(row.create_settings)
-        except ValueError:
-            settings = {}
-    defaults: dict[str, Any] = {
-        "clip_length": row.default_clip_length or "auto",
-        "font_options": {
-            k: v
-            for k, v in {
-                "font_family": row.default_font_family,
-                "font_size": row.default_font_size,
-                "font_color": row.default_font_color,
-            }.items()
-            if v
-        },
-    }
-    mapping = {
-        "captionTemplate": "caption_template",
-        "addSubtitles": "add_subtitles",
-        "outputFormat": "output_format",
-        "includeBroll": "include_broll",
-        "cutLongPauses": "cut_long_pauses",
-        "pauseThresholdMs": "pause_threshold_ms",
-        "removeFillerWords": "remove_filler_words",
-    }
-    for key, field_name in mapping.items():
-        if key in settings:
-            defaults[field_name] = settings[key]
-    if isinstance(settings.get("filteredWords"), str):
-        defaults["filtered_words"] = [w.strip().lower() for w in settings["filteredWords"].split(",") if w.strip()]
-    return defaults
+        return await create_defaults.load(db, user_id) or {}
 
 
 async def create_project(ctx: ToolContext, data: dict) -> ToolOutcome:

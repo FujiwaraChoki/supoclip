@@ -8,7 +8,7 @@
     "source": "github",
     "subfolder": "mcp"
   },
-  "version": "0.1.0",
+  "version": "0.2.0",
   "websiteUrl": "https://www.supoclip.com",
   "remotes": [{ "type": "streamable-http", "url": "https://mcp.supoclip.com/mcp" }]
 }

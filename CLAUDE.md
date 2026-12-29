@@ -705,7 +705,11 @@ a thin client over the REST API, like `mcp/`. Details in `desktop/README.md`.
 - **Auth:** a per-user API key in `SUPOCLIP_API_KEY` (see API keys above).
   Self-hosters may instead use `SUPOCLIP_USER_ID` (+ `SUPOCLIP_AUTH_SECRET` when
   signing is enforced).
-- **Tools:** create/list/get/wait/cancel/resume/delete tasks (any workflow),
-  list workflows, list/download/export clips, and public discovery
-  (templates, transitions, fonts, B-roll).
+- **Tools:** everything the website does with videos, clips, presets and posts: `server.py` (creating and reading),
+  `clips.py`, `studio.py`, `library.py` (presets, uploads, defaults), `learning.py`, `social.py`; `core.py` is shared.
+  Paying, sign-in, connecting social accounts, teams and API keys stay in the browser (`website.py` links there).
+  **A feature added to the website for ordinary accounts gets its MCP tool too**, and its route must accept an API key.
+- **Hosted, files never pass through the server:** downloads are signed links, uploads a `curl` command with an upload
+  ticket (`sut_`, `backend/src/upload_tickets.py`: one hour, upload routes only, dies with its key).
+- **Edits:** `intensity` defaults to `auto`: Bold for accounts with Fleece, as on the website; `off` wins over a preset.
 - Run with `cd mcp && uv run supoclip-mcp`. Details in `mcp/README.md`.

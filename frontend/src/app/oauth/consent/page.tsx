@@ -180,7 +180,7 @@ function Consent() {
 
   const name = request.client_name;
   const blocked = !request.email_verified || request.at_key_limit;
-  const capabilities = ["generations", "clips", "minutes"] as const;
+  const capabilities = ["generations", "clips", "editing", "publishing", "minutes"] as const;
 
   return (
     <div>

@@ -11,27 +11,27 @@ By default it talks to the **official hosted SupoClip API** at
 
 ## What it can do
 
-| Tool | Auth | Description |
-|------|:----:|-------------|
-| `supoclip_health` | – | API status + how this server is configured |
-| `supoclip_list_caption_templates` | – | Available caption styles (default, hormozi, mrbeast, …; animated ones too when dynamic edits are on) |
-| `supoclip_list_transitions` | – | Available transition effects |
-| `supoclip_broll_status` | – | Whether B-roll overlays are configured |
-| `supoclip_list_fonts` | ✓ | Subtitle fonts available to your account |
-| `supoclip_billing_summary` | ✓ | Plan, usage and remaining quota |
-| `supoclip_list_workflows` | ✓ | What your account can make (highlights, series, topic, recap, trailer) and each one's limits |
-| `supoclip_list_edit_styles` | ✓ | Whether your account has dynamic edits (intensity, sound effects, music, animated captions) and their options |
-| `supoclip_list_presets` | ✓ | Your workspace's saved clip presets, each with its settings and show logo |
-| `supoclip_create_clip_task` | ✓ | Start clipping a video → returns a `task_id`; `workflow` picks what to make, `intensity` how hard it's edited |
-| `supoclip_list_tasks` | ✓ | List your tasks |
-| `supoclip_get_task` | ✓ | Task status, progress and clips |
-| `supoclip_wait_for_task` | ✓ | Poll until a task (or a queued clip edit, `clip_job_id`) finishes |
-| `supoclip_list_clips` | ✓ | List a task's generated clips |
-| `supoclip_download_clip` | ✓ | Save a clip's MP4 to disk |
-| `supoclip_export_clip` | ✓ | Re-encode + save with a platform preset (tiktok/reels/shorts) |
-| `supoclip_cancel_task` / `supoclip_resume_task` / `supoclip_delete_task` | ✓ | Manage tasks |
+Everything the website does with your videos, clips, presets and posts, an agent can do too. Every tool starts with
+`supoclip_`; the prefix is left out below.
 
-Tools marked ✓ require an API key (or self-host credentials, see below).
+| For | Tools |
+|---|---|
+| Looking things up (no key needed) | `health`, `list_caption_templates`, `list_transitions`, `broll_status` |
+| Your account | `billing_summary`, `list_workflows`, `list_edit_styles`, `list_fonts`, `get_defaults`, `update_defaults`, `website_links`, `send_feedback` |
+| Making clips | `check_source`, `upload_file`, `create_clip_task`, `create_clip`, `wait_for_task`, `unlock_task`, `list_live_sessions`, `stop_live_session` |
+| Projects | `list_tasks`, `get_task`, `rename_task`, `restyle_task`, `share_task`, `cancel_task`, `resume_task`, `delete_task` |
+| Clips | `list_clips`, `view_clip`, `download_clip`, `download_all_clips`, `export_clip`, `trim_clip`, `split_clip`, `merge_clips`, `update_captions`, `delete_clip` |
+| Clip studio | `open_editor`, `ai_edit_clip`, `edit_draft`, `set_effects`, `find_broll`, `render_clip`, `get_render`, `cancel_render`, `combine_clips`, `reset_draft` |
+| Presets, logos and fonts | `list_presets`, `save_preset`, `correct_preset`, `delete_preset`, `upload_file`, `delete_font` |
+| Learn from your clips | `learning_status`, `learning_add_clips`, `learning_start`, `learning_update_style`, `learning_save`, `learning_discard` |
+| Social posts | `list_social_accounts`, `publishing_options`, `draft_caption`, `publish_clip`, `list_posts`, `get_post`, `update_post`, `cancel_post`, `retry_post`, `delete_post`, `get_performance` |
+
+Plans, limits and features that are on for some accounts only are the same as on the website, and the API checks them.
+
+Some things need you, in a browser: paying, your sign-in and password, connecting a social account, inviting people to
+a team, and API keys. `website_links` gives the agent the right page to send you to.
+
+All other tools require an API key (or self-host credentials, see below).
 
 ## Getting an API key
 
@@ -127,9 +127,18 @@ Node.js). Add to `claude_desktop_config.json`:
 }
 ```
 
-On the hosted server, `supoclip_download_clip` and `supoclip_export_clip` save
-files on the server, not on your computer. To get the MP4s locally, run the
-server locally (below) or download clips from the task page.
+### Files on the hosted server
+
+The hosted server can't see your computer, so files go directly between your
+computer and SupoClip:
+
+- **Downloads, exports and renders** come back as a link that works for a
+  limited time.
+- **Uploads** (`supoclip_upload_file`, `supoclip_learning_add_clips`) come back
+  as a `curl` command that an agent with a terminal can run. The token in it can only
+  upload, and for a limited time. An agent without a terminal sends you to the website.
+
+Run the server locally (below) and it reads and saves the files itself.
 
 ### Older clients that only speak SSE
 
@@ -276,8 +285,10 @@ clip carries `workflow_role` and `workflow_meta`.
 
 ## Presets and show logos
 
-Save a preset per show on the SupoClip website (settings, caption style and the
-show's logo), then pass its id from `supoclip_list_presets` as `preset_id`. Every
+Save a preset per show (settings, caption style and the show's logo) with
+`supoclip_save_preset` or on the website, then pass its id as `preset_id`. For the
+logo, upload it with `supoclip_upload_file` first. `supoclip_correct_preset`
+changes a preset by saying what is wrong with it. Every
 clip of the task gets the preset's look, with the logo drawn on it. An argument
 you pass wins over the preset; one left at its default follows the preset, so a
 preset without subtitles can't be given subtitles from here. `use_logo=false`
@@ -291,7 +302,8 @@ swears) and the intensity decides how hard each one hits.
 
 | `intensity` | Adds |
 |---|---|
-| `off` (default) | Nothing: the request is exactly what it was before dynamic edits |
+| `auto` (default) | Follows `preset_id`, if it says something about edits. Otherwise `bold` for accounts with SupoClip's own engine (`graphics_available`), as on the website, and nothing for others |
+| `off` | Nothing, whatever the preset says |
 | `subtle` | Outlined subtitles, a reframe now and then, a steady music bed, almost no sound effects |
 | `bold` | Hormozi-style captions on a dark pill, punch-ins that hold, hits on some reframes, a quiet music bed |
 | `max` | Heavy outlined caps, reframes on almost every line, louder hits, a louder bed, the odd flash at a cut |
@@ -308,8 +320,8 @@ swear words are bleeped and the captions show them as `f***`.
 `funny`, `inspiring`, `dark`, `aggressive`; 53 built-in beds across them), `censor` (`off`, `bleep`, `bleep_bar`, `bleep_pixelate`) and `grade`
 (`auto`, `none`, `punchy`, `warm`, `teal_orange`, `noir`, `vhs`, `dream`).
 `intensity` can go inside `edit_style` too; the argument wins when it isn't
-`off`. The request carries `edit_style` only when the intensity isn't `off`,
-and bad keys or values fail locally before anything is created.
+`auto`. The result says which edits were used, and bad keys or values fail
+locally before anything is created.
 
 Animated caption templates (`highlighter_swipe`, `emoji_drop`,
 `behind_head`) go in `caption_template` and work with intensity `off` too.
@@ -321,7 +333,7 @@ that already use them.
 
 `graphics_available: true` in `supoclip_list_edit_styles` means this account's
 clips with edits are made with Fleece, SupoClip's own engine. There is nothing
-to set.
+to set: new projects get edits unless you say `off`.
 
 Dynamic edits may be gated per account: call `supoclip_list_edit_styles` first.
 `supoclip_list_caption_templates` lists the animated templates only when it
@@ -329,9 +341,28 @@ says `enabled: true`. Otherwise turning edits on, or picking an animated
 template, is refused with 403 `DYNAMIC_EDITS_NOT_AVAILABLE` before anything is
 charged.
 
-Changing a task's look re-renders clips that have dynamic edits on the video
+Changing a task's look (`supoclip_restyle_task`) re-renders clips that have dynamic edits on the video
 worker: the API answers 202 with `{"status": "queued", "job_id", "kind"}`.
 Pass the `job_id` to `supoclip_wait_for_task` as `clip_job_id` to wait for it.
+
+## Editing a clip
+
+`supoclip_ai_edit_clip` takes a sentence ("cut the first question and make the
+title shorter"). `supoclip_edit_draft` sets exact values, and
+`supoclip_set_effects` changes zooms, sounds and music. All three change the
+clip's draft, the same one the studio on the website shows; the clip stays as it
+was until `supoclip_render_clip`.
+
+`supoclip_trim_clip`, `supoclip_split_clip`, `supoclip_merge_clips` and
+`supoclip_update_captions` change the finished clip at once.
+
+## Posting
+
+Connect accounts on the website under Settings → Social. Then
+`supoclip_publish_clip` posts a clip now, or at `scheduled_for` (Creator plan),
+a time with its UTC offset such as `2030-05-01T18:00:00+02:00`.
+`supoclip_list_posts` reads the calendar, and `supoclip_get_performance` says
+what worked.
 
 ## Example prompts
 
@@ -342,6 +373,11 @@ Pass the `job_id` to `supoclip_wait_for_task` as `clip_job_id` to wait for it.
 - "Clip https://youtu.be/… with bold edits and the highlighter captions, no music."
 - "List my recent supoclip tasks and show the virality scores of the latest one's clips."
 - "Export clip <id> from task <id> as a TikTok preset."
+- "Clip ~/Videos/episode-12.mp4 with my podcast preset."
+- "In the second clip, cut the first question, fix the spelling of the guest's name and render it."
+- "Make a preset for my show with yellow captions and this logo in the top left."
+- "Schedule the three best clips for this week at 6 pm, and write the captions."
+- "Which hooks got the most views last month?"
 
 ## License
 

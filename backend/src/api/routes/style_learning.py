@@ -1,6 +1,6 @@
 """Learn from your clips: a person's run (``/style-learning``) and the door for their own AI agent (``/learn``).
 
-The first takes only a session of the web app, the second only a learn key. See docs/learn-from-clips.md.
+The first takes a session of the web app or the person's own API key, the second only a learn key. See docs/learn-from-clips.md.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from sse_starlette.sse import EventSourceResponse
 from starlette.datastructures import UploadFile
 from starlette.requests import ClientDisconnect
 
-from ...auth_headers import get_authenticated_user_id, resolve_auth_context
+from ...auth_headers import resolve_auth_context, resolve_authenticated_user_id
 from ...clip_presets import PresetError, clean_name, clean_settings, owned_logo
 from ...config import get_config
 from ...database import AsyncSessionLocal, get_db
@@ -70,8 +70,8 @@ def _locale(raw: Any) -> str:
 
 
 async def _person(request: Request, db: AsyncSession) -> str:
-    """The signed-in person, who may use this. API keys of any kind aren't looked at, so they are nobody."""
-    user_id = get_authenticated_user_id(request, get_config())
+    """The person, who may use this. A learn key is nobody here."""
+    user_id = await resolve_authenticated_user_id(request, db, get_config())
     if not await can_learn(db, request, user_id):
         raise _no(404, "NOT_AVAILABLE", "This isn't available for your account.")
     return user_id
@@ -146,7 +146,7 @@ def _refused(bad: media.BadClip) -> HTTPException:
 @router.get("")
 async def overview(request: Request, db: AsyncSession = Depends(get_db)):
     """May this account learn from its clips, and the run it has going."""
-    user_id = get_authenticated_user_id(request, get_config())
+    user_id = await resolve_authenticated_user_id(request, db, get_config())
     if not await can_learn(db, request, user_id):
         return {"enabled": False, "run": None, "after": "0-0"}
     run = await Repo.open_run(db, user_id)
@@ -168,7 +168,7 @@ async def open_run(request: Request, db: AsyncSession = Depends(get_db)):
     payload = await _read_json_object(request)
     run = await Repo.open_run(db, user_id)
     if run is None:
-        ctx = await resolve_auth_context(request, db, get_config(), session_only=True)
+        ctx = await resolve_auth_context(request, db, get_config())
         await _count("runs", user_id, NEW_RUNS_PER_DAY)
         run = await Repo.create_run(db, user_id, ctx.team_id, _locale(payload.get("locale")))
     return await _with_after(db, run)
@@ -198,6 +198,12 @@ async def create_key(run_id: str, request: Request, db: AsyncSession = Depends(g
         raise _over()
     await _count("keys", run["user_id"], KEYS_PER_DAY)
     return await make_key(db, run["id"])
+
+
+@router.post("/runs/{run_id}/notes")
+async def write_notes(run_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    """What should be different from the clips, from the person or an agent on their API key."""
+    return await _agent_says(db, await _own_run(run_id, request, db), notes=await _notes(request))
 
 
 @router.post("/runs/{run_id}/clips", status_code=201)
@@ -441,15 +447,18 @@ async def _agent_says(db: AsyncSession, run: dict[str, Any], **words: Any) -> di
     return {"ok": True}
 
 
-@agent_router.post("/notes")
-async def agent_notes(request: Request, db: AsyncSession = Depends(get_db)):
-    """What the person would like to be different from their clips. Sent again, it replaces what was there."""
-    run = await run_of_key(request, db)
+async def _notes(request: Request) -> str:
     notes = (await _read_json_object(request)).get("notes")
     notes = notes.replace("\x00", "").strip() if isinstance(notes, str) else ""
     if not 0 < len(notes) <= MAX_AGENT_NOTES_CHARS:
         raise _no(422, "INVALID_NOTES", f"Send `notes` as text of up to {MAX_AGENT_NOTES_CHARS} characters.")
-    return await _agent_says(db, run, notes=notes)
+    return notes
+
+
+@agent_router.post("/notes")
+async def agent_notes(request: Request, db: AsyncSession = Depends(get_db)):
+    """What the person would like to be different from their clips. Sent again, it replaces what was there."""
+    return await _agent_says(db, await run_of_key(request, db), notes=await _notes(request))
 
 
 @agent_router.post("/done")
