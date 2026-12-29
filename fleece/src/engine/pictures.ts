@@ -37,17 +37,9 @@ const frameNumbers = (video: ResolvedVideo, seconds: number[]) => seconds.map((s
 /** Finished frames, footage and scenes together, exactly as the render has them. One JPEG per entry of `seconds`. */
 export async function drawFrames(video: ResolvedVideo, seconds: number[], dir: string, options: CaptureOptions): Promise<string[]> {
   await mkdir(dir, { recursive: true });
-  const numbers = frameNumbers(video, seconds);
-  if (video.layers.length === 0) {
-    const batched = await planningFrames(video, numbers, dir, options.signal);
-    if (batched) return batched;
-  }
   return withScratch("frames", async (scratch) => {
+    const numbers = frameNumbers(video, seconds);
     const overlays = video.layers.length > 0 ? await captureFrames(video, numbers.map((n) => n / video.fps), scratch, options) : [];
-    if (video.layers.length > 0) {
-      const batched = await planningFrames(video, numbers, dir, options.signal, new Map(numbers.map((n, i) => [n, overlays[i]!])));
-      if (batched) return batched;
-    }
     const path = (n: number): string => join(dir, `frame-${String(n).padStart(6, "0")}.jpg`);
     const left = [...new Map(numbers.map((n, i) => [n, overlays[i]]))];
     const done = await Promise.allSettled(Array.from({ length: PARALLEL }, async () => {
@@ -68,7 +60,8 @@ export async function drawFrames(video: ResolvedVideo, seconds: number[], dir: s
 /** Contact sheets of these moments in `dir`, with the time and the scene under each frame. */
 export async function drawSheets(video: ResolvedVideo, moments: Moment[], dir: string, options: CaptureOptions): Promise<string[]> {
   const seconds = moments.map((m) => m.time), folder = join(dir, "frames");
-  const frames = await drawFrames(video, seconds, folder, options);
+  const frames = await planningFrames(video, frameNumbers(video, seconds), folder, options.signal)
+    ?? await drawFrames(video, seconds, folder, options);
   const cells = moments.map(({ time, label }, i) => ({ path: frames[i]!, label: `${time.toFixed(1)}s ${label}`.trim() }));
   const sheets: string[] = [];
   for (let from = 0; from < cells.length; from += PER_SHEET) {
