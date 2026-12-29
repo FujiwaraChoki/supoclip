@@ -230,5 +230,19 @@
       "title": "Ahora dale un vídeo",
       "body": "No tienes que activar nada: desde ahora tus clips se hacen con Fleece. Pega un enlace y pulsa la flecha. Puede tardar un poco más que antes, porque Fleece revisa su trabajo."
     }
+  },
+  "learn-from-clips": {
+    "intro": {
+      "title": "SupoClip puede aprender tu estilo",
+      "body": "Enséñale clips que ya hiciste. Mira tus subtítulos, títulos, encuadre y cortes, y convierte cada estilo que encuentra en un preajuste para videos nuevos."
+    },
+    "add": {
+      "title": "Empieza aquí",
+      "body": "Suelta de 10 a 20 clips terminados, o deja que tu propio agente de IA los busque y los suba. Aprender lleva unos minutos y puedes irte mientras tanto."
+    },
+    "use": {
+      "title": "Luego úsalos en cada video",
+      "body": "Ves cada estilo junto a uno de tus clips y puedes cambiarle el nombre o decir qué corregir. Los que conservas están en este menú: elige uno y tus próximos clips se verán como los tuyos."
+    }
   }
 }

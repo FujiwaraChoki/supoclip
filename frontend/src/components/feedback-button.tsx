@@ -78,7 +78,7 @@ export function FeedbackButton() {
           className="fixed bottom-5 right-5 z-50 size-11 rounded-full shadow-lg
             max-xl:[body:has([data-app-shell])_&]:right-1.5 max-xl:[body:has([data-app-shell])_&]:size-9
             max-md:[body:has([data-app-shell])_&]:bottom-[calc(4.5rem+env(safe-area-inset-bottom))]
-            max-lg:[body:has([data-batch-actions])_&]:-translate-y-16
+            max-lg:[body:has([data-batch-actions])_&]:-translate-y-16 [body:has([data-page-foot])_&]:-translate-y-16
             [body:has([data-editor-studio])_&]:hidden max-md:[body:has([data-agent-chat])_&]:hidden [body:has([data-pebble-dock])_&]:hidden"
         >
           <MessageIcon className="h-5 w-5" />

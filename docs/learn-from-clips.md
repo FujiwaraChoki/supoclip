@@ -7,14 +7,24 @@ nothing of it.
 
 ## The way through
 
-1. **Create → Presets → Learn from your clips** opens `/learn` (the run is made there, or the open one is shown).
-2. **Add clips**, two ways that end in the same tray: files or a folder dropped on the page, or a prompt for the
-   person's own AI agent. The prompt carries a key that can only add clips and notes to this one run and stops
-   working after 24 hours. It is blurred until the person asks to see it.
+1. **Create → Presets → Learn from your clips** opens `/learn`. The page follows the run's status, so every tab and
+   device shows the same step, and it makes a run when there is none (`components/style-learning/learn-page.tsx`).
+2. **Add clips**, two ways that end in the same tray: files or a folder dropped on the page (three at a time, each with
+   its own progress, retry and reason when it can't be used), or a prompt for the person's own AI agent. The prompt
+   carries a key that can only add clips and notes to this one run and stops working after 24 hours. It is made when the
+   prompt is first copied or shown, kept in the tab, and is not on the page while it is blurred. The agent reads
+   `/learn.md` (`agent-guide.ts`), and its clips and notes appear as they arrive.
 3. **Start learning** (3 to 20 clips). A job on the AI worker looks at them. The screen shows its remarks as they
    come. Nobody has to stay: the sidebar shows the progress on every page, and an email goes out when it is done.
-4. **Results**: every style with the person's clip beside a preview of the preset. Rename, remove, put back, or say
-   what is wrong and Claude corrects it. **Save** makes the presets, with a burst of confetti.
+   Whoever watched sees the finale first; whoever comes back later gets the results at once.
+4. **Results**: every style with the person's clip beside a preview of the preset, and its settings in words. Rename,
+   remove, put back, or say what is wrong and Claude corrects it, with Undo. Each change is stored as it is made and put
+   back when that fails (`use-style-edits.ts`). **Save** makes the presets, with a burst of confetti, and opens the
+   presets menu on Create.
+
+Every preset, learned or not, can be edited from that menu (`preset-dialog.tsx`): name, framing, cuts and length, and
+for a learned look its captions and title too. Only what is touched changes. **Tell AI what to change** is there for
+people who have learning.
 
 A person has one open run (`adding`, `learning`, `ready` or `failed`) at a time.
 

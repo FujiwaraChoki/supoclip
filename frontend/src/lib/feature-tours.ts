@@ -40,7 +40,7 @@ export type TourStep = {
 };
 
 /** Feature flags a tour can wait for (`GET /api/feature-flags`). */
-export type TourFlag = "dynamic_edits" | "live_clipping" | "fleece";
+export type TourFlag = "dynamic_edits" | "live_clipping" | "fleece" | "learn_from_clips";
 
 export type FeatureTour = {
   id: string;
@@ -221,6 +221,19 @@ export const FEATURE_TOURS: readonly FeatureTour[] = [
     steps: [
       { target: "app", message: "intro", intro: true },
       { path: "/", target: "composer-source", message: "try", side: "bottom" },
+    ],
+  },
+  {
+    // Presets learned from clips somebody already made, for the accounts that have it. The mark it opens on is only on
+    // the presets button while `useLearning` says so: the flag alone isn't enough (Fleece on the account, a model key).
+    id: "learn-from-clips",
+    audience: "granted",
+    releasedAt: "2026-12-29T00:00:00Z",
+    requiresFlag: "learn_from_clips",
+    steps: [
+      { target: "learn-presets", message: "intro", side: "bottom", intro: true },
+      { target: "learn-from-clips", message: "add", side: "right", settingsSection: "presets" },
+      { target: "learn-presets", message: "use", side: "top" },
     ],
   },
   {

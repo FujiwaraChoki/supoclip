@@ -28,6 +28,8 @@ const wantsMarkdown = [{ type: "header" as const, key: "accept", value: ".*text/
 
 /** `/page.md`, and the page's own URL when the client asks for `text/markdown`. */
 export const markdownRewrites = [
+  // Written for agents, not a copy of the page people see at /learn.
+  { source: "/learn.md", destination: "/learn/agent-guide" },
   { source: "/index.md", destination: "/md" },
   { source: "/:path*.md", destination: "/md/:path*" },
   { source: "/", has: wantsMarkdown, destination: "/md" },
