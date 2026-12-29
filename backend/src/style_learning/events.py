@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from typing import Any, AsyncIterator, Optional
+
+from anyio import CancelScope
 
 from ..config import get_config
 from ..workers.job_queue import JobQueue
@@ -18,6 +21,9 @@ logger = logging.getLogger(__name__)
 
 STREAM_TTL_SECONDS = 24 * 3600
 STREAM_MAX_LEN = 1000
+# An open page says it is there at least every ``block_ms`` of ``listen``. One that disappears without a word is
+# forgotten after this long.
+WATCH_SECONDS = 40
 
 
 def stream_key(run_id: str) -> str:
@@ -52,6 +58,36 @@ async def latest_id(run_id: str) -> str:
     return "0-0"
 
 
+def _watchers_key(run_id: str) -> str:
+    return f"style-learning:{run_id}:watchers"
+
+
+async def watch(run_id: str, watcher: str) -> None:
+    """A page is open on this run. Never raises: at worst its owner gets an email they didn't need."""
+    try:
+        redis = await JobQueue.get_pool()
+        key = _watchers_key(run_id)
+        await redis.zadd(key, {watcher: time.time() + WATCH_SECONDS})
+        await redis.expire(key, WATCH_SECONDS)
+    except Exception:  # noqa: BLE001
+        logger.warning("Could not note who watches a learning run", exc_info=True)
+
+
+async def unwatch(run_id: str, watcher: str) -> None:
+    try:
+        await (await JobQueue.get_pool()).zrem(_watchers_key(run_id), watcher)
+    except Exception:  # noqa: BLE001
+        logger.warning("Could not note who stopped watching a learning run", exc_info=True)
+
+
+async def somebody_watches(run_id: str) -> bool:
+    try:
+        return bool(await (await JobQueue.get_pool()).zcount(_watchers_key(run_id), time.time(), "+inf"))
+    except Exception:  # noqa: BLE001
+        logger.warning("Could not read who watches a learning run", exc_info=True)
+        return False
+
+
 async def listen(run_id: str, after: str, *, block_ms: int = 15000) -> AsyncIterator[tuple[str, str, dict[str, Any]]]:
     """Yield ``(id, event, data)`` after ``after``, and ``("", "ping", {})`` while idle.
 
@@ -78,4 +114,6 @@ async def listen(run_id: str, after: str, *, block_ms: int = 15000) -> AsyncIter
                         data = {}
                     yield entry_id, fields.get("event", "message"), data
     finally:
-        await client.aclose()
+        # The page going away cancels this; the connection still has to be closed.
+        with CancelScope(shield=True):
+            await client.aclose()

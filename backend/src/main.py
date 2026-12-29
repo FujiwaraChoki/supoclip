@@ -253,6 +253,8 @@ def create_app(
     from .api.routes.live_sessions import router as live_sessions_router
     from .api.routes.fx import router as fx_router
     from .api.routes.stripe_cancellations import router as stripe_cancellations_router
+    from .api.routes.style_learning import agent_router as learn_router
+    from .api.routes.style_learning import router as style_learning_router
     from .api.routes.teams import router as teams_router
     from .api.routes.desktop import router as desktop_router
     from .api.routes.desktop_oauth import router as desktop_oauth_router
@@ -274,6 +276,8 @@ def create_app(
     app.include_router(live_sessions_router)
     app.include_router(fx_router)
     app.include_router(stripe_cancellations_router)
+    app.include_router(style_learning_router)
+    app.include_router(learn_router)
     app.include_router(teams_router)
     app.include_router(mcp_oauth_internal_router)
     app.include_router(mcp_oauth_consent_router)
