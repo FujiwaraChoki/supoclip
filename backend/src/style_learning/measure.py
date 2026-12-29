@@ -15,6 +15,7 @@ import numpy as np
 
 from ..media.caption_paint import Rect, detect_text_in_frame, join_pieces
 from ..media.ffmpeg import ffprobe_duration, ffprobe_has_audio, ffprobe_video_size
+from .contracts import MAX_CLIP_SECONDS
 
 TIMEOUT_SECONDS = 120
 CUT_FPS = 8
@@ -32,6 +33,8 @@ CANDIDATES = 9                  # moments that are searched for captions
 CHOSEN = 3
 BURST = (0.35, 0.7, 1.05)       # after the middle one of them: a highlight that moves with the voice shows here
 SAME_ROW = 0.05                 # of the frame height
+# A file can say it is short and go on for hours. No more than this of it is decoded into memory.
+LIMIT = ("-t", str(MAX_CLIP_SECONDS + 5))
 
 
 class UnreadableClip(Exception):
@@ -85,7 +88,7 @@ def count_cuts(frames: np.ndarray) -> int:
 def _cuts(path: Path) -> int:
     width, height = CUT_SIZE
     raw = _decode(["-i", str(path), "-an", "-vf", f"fps={CUT_FPS},scale={width}:{height}", "-pix_fmt", "gray",
-                   "-f", "rawvideo", "-"])
+                   *LIMIT, "-f", "rawvideo", "-"])
     frames = np.frombuffer(raw[:len(raw) // (width * height) * width * height], np.uint8).reshape(-1, height, width)
     if not len(frames):
         raise UnreadableClip("no picture could be decoded")
@@ -115,7 +118,7 @@ def find_pauses(loudness: Sequence[float]) -> Optional[list[float]]:
 def _pauses(path: Path) -> Optional[list[float]]:
     if not ffprobe_has_audio(path):
         return None
-    raw = _decode(["-i", str(path), "-vn", "-ac", "1", "-ar", str(SOUND_RATE), "-f", "s16le", "-"])
+    raw = _decode(["-i", str(path), "-vn", "-ac", "1", "-ar", str(SOUND_RATE), *LIMIT, "-f", "s16le", "-"])
     window = int(SOUND_RATE * SOUND_WINDOW)
     samples = np.frombuffer(raw[:len(raw) // 2 * 2], np.int16).astype(np.float64)
     samples = samples[:len(samples) // window * window].reshape(-1, window)

@@ -1,5 +1,6 @@
 """Measuring made-up clips whose cuts, pauses, borders, colours and letter sizes are known."""
 
+import struct
 import subprocess
 from pathlib import Path
 
@@ -43,6 +44,19 @@ def test_a_silent_wide_clip_and_a_file_that_is_no_video(tmp_path):
     broken.write_bytes(b"not a video" * 100)
     with pytest.raises((UnreadableClip, RuntimeError)):
         measure(broken)
+
+
+def test_a_file_that_is_longer_than_it_says_is_not_decoded_to_its_end(tmp_path, monkeypatch):
+    path = tmp_path / "clip.mkv"
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=s=32x32:r=1:d=400", "-f", "lavfi", "-i", "sine=r=8000:d=400", "-c:v", "mpeg4", "-c:a", "aac", path)
+    data = path.read_bytes()
+    at = data.index(b"\x44\x89\x88") + 3      # the duration in the header, in milliseconds
+    path.write_bytes(data[:at] + struct.pack(">d", 10_000.0) + data[at + 8:])
+    assert measuring.ffprobe_duration(path) == 10
+    monkeypatch.setattr(measuring, "count_cuts", len)
+    monkeypatch.setattr(measuring, "find_pauses", len)
+    assert measuring._cuts(path) == 305 * measuring.CUT_FPS
+    assert measuring._pauses(path) == 305 / measuring.SOUND_WINDOW
 
 
 def test_music_that_never_stops_says_nothing_about_pauses():
