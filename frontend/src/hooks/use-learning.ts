@@ -83,21 +83,22 @@ function openStream(client: QueryClient, user: string | undefined, run: string):
 
 /**
  * May this account learn from its clips, and the run it has going. One cache for the presets menu, the sidebar and
- * the pages, so they never disagree. `replace` puts in a run another call answered with.
+ * the pages, so they never disagree. `replace` puts in a run another call answered with. `unreachable`: there was no
+ * answer, which says nothing about whether the account may.
  */
 export function useLearning(): LearningAccess & {
-  loading: boolean; refresh: () => Promise<unknown>; replace: (run: LearningRun | null) => void;
+  loading: boolean; unreachable: boolean; refresh: () => Promise<unknown>; replace: (run: LearningRun | null) => void;
 } {
   const { data: session } = useSession();
   const client = useQueryClient();
   const user = session?.user?.id;
-  const { data, isLoading, refetch } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: learningKeys.of(user), queryFn: async () => catchUp(await fetchLearning()), enabled: !!user, staleTime: 60_000, retry: 1,
   });
   const replace = useCallback((run: LearningRun | null) => {
     client.setQueryData<LearningAccess>(learningKeys.of(user), (old) => old && { ...old, run });
   }, [client, user]);
-  return { ...(data ?? NO_LEARNING), loading: isLoading, refresh: refetch, replace };
+  return { ...(data ?? NO_LEARNING), loading: isLoading, unreachable: isError && !data, refresh: refetch, replace };
 }
 
 /**
