@@ -200,40 +200,34 @@
     }
   },
   "fleece": {
-    "badge": "Dein Konto hat jetzt Fleece",
     "standard": "Standard",
     "withFleece": "Fleece",
     "soundOn": "Ton einschalten",
     "soundOff": "Ton ausschalten",
     "later": "Später",
+    "watch": "Film ansehen",
+    "closeFilm": "Film schließen",
+    "credits": "Mitwirkende",
+    "filmError": "Der Film konnte nicht abgespielt werden. Versuche es noch einmal.",
+    "compare": "Unterschied ansehen",
     "showMe": "Clip machen",
     "intro": {
-      "title": "Die beste Clipping-Engine auf dem Markt",
-      "body": "Fleece ist unsere eigene Video-Engine. Sie schneidet und untertitelt dein Video nicht nur: Sie schaut es an, findet die Geschichte und schneidet sie wie ein Mensch."
+      "title": "Das ist <name>Fleece.</name>",
+      "body": "Die mit Abstand beste Clipping-Engine auf dem Markt. Dein Konto hat sie jetzt."
     },
     "chapters": {
       "story": {
         "title": "Schneidet eine Geschichte, keinen Abschnitt",
-        "body": "Fleece sieht sich an, was vor und nach einem Moment passiert, behält die wichtigen Sätze und lässt Umwege weg. So versteht den Clip auch, wer das Video nie gesehen hat."
+        "body": "Fleece behält die wichtigen Sätze und lässt Umwege weg."
       },
       "action": {
         "title": "Folgt dem Geschehen",
-        "body": "Fleece achtet auf das Bild und nicht nur auf die Worte. Der Ausschnitt zeigt das Gesicht, den Spielzug oder den Gegenstand, um den es geht, auch wenn niemand spricht."
+        "body": "Der Ausschnitt zeigt, worum es gerade geht, auch wenn niemand spricht."
       },
       "words": {
         "title": "Alles sitzt auf dem Wort",
-        "body": "Titel, Untertitel, Fotos, Schnitte und Töne kommen genau dann, wenn etwas gesagt wird, in einem klaren Look, der zur Art des Videos passt."
-      },
-      "critic": {
-        "title": "Prüft die eigene Arbeit",
-        "body": "Bevor du einen Clip siehst, schaut Fleece den Schnitt an wie jemand, der gerade scrollt. Ein schwacher wird neu geschnitten oder weggelassen."
+        "body": "Untertitel, Titel, Fotos und Schnitte kommen genau dann, wenn etwas gesagt wird."
       }
-    },
-    "checks": {
-      "hook": "Beginnt mit einem Hook",
-      "story": "Ist für sich verständlich",
-      "frame": "Zeigt, worauf es ankommt",
-      "ending": "Endet auf dem Punkt"
     },
     "try": {
       "title": "Jetzt gib ihm ein Video",

@@ -205,7 +205,7 @@ describe("FeatureTourHost: a feature an admin gave this account", () => {
   function Library({ navigate = stay, greet = true, start = false }: { navigate?: (path: string) => void; greet?: boolean; start?: boolean }) {
     return <div data-tour="app"><FeatureTourHost enabled pathname="/list" navigate={navigate} canStart={start} canGreet={greet} /></div>;
   }
-  const TITLE = "The Best Clipping Engine on the Market";
+  const TITLE = "The best clipping engine on the market, by far. Your account now has it.";
 
   beforeEach(() => {
     vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
@@ -237,7 +237,9 @@ describe("FeatureTourHost: a feature an admin gave this account", () => {
   it("goes to the create screen to show where it is", async () => {
     const navigate = vi.fn();
     render(<Library navigate={navigate} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Make a clip" }, { timeout: 2500 }));
+    fireEvent.click(await screen.findByRole("button", { name: "See the difference" }, { timeout: 2500 }));
+    expect(screen.getByRole("dialog")).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Make a clip" }));
     await waitFor(() => expect(navigate).toHaveBeenCalledWith("/"));
   });
 
@@ -260,13 +262,29 @@ describe("FeatureTourHost: a feature an admin gave this account", () => {
     expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
   });
 
+  it("plays the film in place, then shows what it does", async () => {
+    render(<Library />);
+    fireEvent.click(await screen.findByRole("button", { name: "Watch the film" }, { timeout: 2500 }));
+    const film = () => screen.getByLabelText("Watch the film", { selector: "video" });
+    expect(film()).toHaveAttribute("src", expect.stringContaining("/film.mp4"));
+    // Closing it is not closing the tour, which is shown only once.
+    fireEvent.click(screen.getByRole("button", { name: "Close the film" }));
+    fireEvent.click(screen.getByRole("button", { name: "Watch the film" }));
+    fireEvent.error(film());
+    expect(screen.getByRole("alert")).toHaveTextContent("couldn’t play");
+    fireEvent.click(screen.getByRole("button", { name: "Watch the film" }));
+    fireEvent.ended(film());
+    expect(screen.getByRole("heading", { name: /Cuts a story/ })).toBeInTheDocument();
+  });
+
   it("lets them look at what it does, one thing at a time", async () => {
     render(<Library />);
     await screen.findByText(TITLE, undefined, { timeout: 2500 });
-    expect(screen.getByRole("button", { name: /Cuts a story/ })).toHaveAttribute("aria-expanded", "true");
-    fireEvent.click(screen.getByRole("button", { name: /Checks its own work/ }));
-    expect(screen.getByRole("button", { name: /Checks its own work/ })).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("Ends on the point")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "See the difference" }));
+    expect(screen.getByRole("button", { name: /Cuts a story/ })).toHaveAttribute("aria-current", "true");
+    fireEvent.click(screen.getByRole("button", { name: /Everything lands on the word/ }));
+    expect(screen.getByRole("button", { name: /Everything lands on the word/ })).toHaveAttribute("aria-current", "true");
+    expect(screen.getByRole("heading", { name: /Everything lands on the word/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Turn the sound on" }));
     expect(screen.getByRole("button", { name: "Turn the sound off" })).toHaveAttribute("aria-pressed", "true");
   });
