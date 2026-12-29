@@ -8,6 +8,7 @@ import { withScratch } from "../cleanup.ts";
 import { type Extras, looks, planVideo, reviewVideo, timelineOf, type PlanResult, type ReviewResult } from "../director/index.ts";
 import { FleeceError, hasErrors, type Problem } from "../errors.ts";
 import { contactSheet, ffmpegVersion, renderVideo, type OutputLogo, type Preset } from "../media/index.ts";
+import type { MediaDetails } from "../media/probe.ts";
 import { engineVersion } from "../package.ts";
 import { fileProblem } from "../project/paths.ts";
 import type { Model, ProbeInfo, Project, ResolvedVideo } from "../types.ts";
@@ -124,12 +125,14 @@ export async function createFleece(options: FleeceOptions = {}): Promise<Fleece>
     const context: PrepareContext = { templatesDir, mediaRoots, maxDuration, strict: job.strict, signal: job.signal };
     return prepare(input, layout ? { ...context, browser } : context);
   };
-  const draw = async (video: ResolvedVideo, signal?: AbortSignal) => ({ signal, ...(video.layers.length > 0 ? { browser: await browser() } : {}) });
+  const draw = async (video: ResolvedVideo, signal?: AbortSignal, details?: Record<string, MediaDetails>) => ({
+    signal, ...(details ? { details } : {}), ...(video.layers.length > 0 ? { browser: await browser() } : {}),
+  });
   const report = ({ video, problems, dropped }: Prepared): Report => ({ duration: video.duration, frames: video.frames, problems, dropped });
 
   /** Pictures for a model to look at, which are gone when it has answered. */
-  const withSheets = <T>(video: ResolvedVideo, moments: Moment[], signal: AbortSignal | undefined, use: (sheets: string[]) => Promise<T>): Promise<T> =>
-    withScratch("sheets", async (dir) => use(await drawSheets(video, moments, dir, await draw(video, signal))));
+  const withSheets = <T>(video: ResolvedVideo, moments: Moment[], signal: AbortSignal | undefined, details: Record<string, MediaDetails>, use: (sheets: string[]) => Promise<T>): Promise<T> =>
+    withScratch("sheets", async (dir) => use(await drawSheets(video, moments, dir, await draw(video, signal, details))));
 
   return {
     async check(input, job = {}) {
@@ -145,16 +148,16 @@ export async function createFleece(options: FleeceOptions = {}): Promise<Fleece>
       const label = (time: number): string => video.layers.find((l) => l.kind === "scene" && time >= l.start && time < l.end)?.id ?? "";
       const moments = job.at?.map((time) => ({ time, label: label(time) })) ?? pickMoments(video);
       await withScratch("preview", async (dir) => {
-        const frames = await drawFrames(video, moments.map((m) => m.time), job.framesDir ? resolve(job.framesDir) : dir, await draw(video, job.signal));
+        const frames = await drawFrames(video, moments.map((m) => m.time), job.framesDir ? resolve(job.framesDir) : dir, await draw(video, job.signal, prepared.details));
         await contactSheet(frames.map((path, i) => ({ path, label: `${moments[i]!.time.toFixed(2)}s ${moments[i]!.label}`.trim() })), out, video);
       });
       return { out, moments, ...report(prepared) };
     },
 
     async frames(input, seconds, dir, job = {}) {
-      const { video } = await ready(input, job, false);
+      const { video, details } = await ready(input, job, false);
       checkTimes(video, seconds);
-      return drawFrames(video, seconds, dir, await draw(video, job.signal));
+      return drawFrames(video, seconds, dir, await draw(video, job.signal, details));
     },
 
     async render(input, out, job = {}) {
@@ -195,7 +198,7 @@ export async function createFleece(options: FleeceOptions = {}): Promise<Fleece>
         const encoding = performance.now();
         await renderVideo(video, drawn && overlay, soundtrack, out, {
           logo: job.logo,
-          crf, preset, threads, signal, timeoutMs,
+          crf, preset, threads, details: prepared.details, signal, timeoutMs,
           onFrames: (done) => onProgress?.({ stage: "encode", progress: DRAWN + (1 - DRAWN) * Math.min(1, done / video.frames) }),
         });
         timings.encode = since(encoding);
@@ -210,21 +213,21 @@ export async function createFleece(options: FleeceOptions = {}): Promise<Fleece>
     },
 
     async plan(input, model, { signal, ...wishes } = {}) {
-      const { project: given, probes, library } = await ready(input, { signal }, false);
+      const { project: given, probes, details, library } = await ready(input, { signal }, false);
       const project = wishes.extras?.pictures ? await withShots(given, signal) : given;
-      const { video } = await prepare(uncropped(project, probes), { templatesDir, mediaRoots, maxDuration, signal });
+      const { video } = await prepare(uncropped(project, probes), { templatesDir, mediaRoots, maxDuration, library, details, signal });
       const crops = project.clips.some((clip) => clip.layout !== "fit");
       const times = looks(timelineOf(project, probes), project, crops ? undefined : 24);
-      return withSheets(video, times.map((time, i) => ({ time, label: crops ? `picture ${i + 1}` : "" })), signal, (frames) => withMoments(wishes.extras?.beside?.length ? [] : wishes.recording ?? [], (sheets) => planVideo({
+      return withSheets(video, times.map((time, i) => ({ time, label: crops ? `picture ${i + 1}` : "" })), signal, details, (frames) => withMoments(wishes.extras?.beside?.length ? [] : wishes.recording ?? [], (sheets) => planVideo({
         project, probes, library, frames: [...frames, ...sheets], ...(crops ? { moments: times } : {}), signal, ...wishes,
         ...(sheets.length > 0 ? { extras: { ...wishes.extras, recording: wishes.recording!.length } } : {}),
       }, model)));
     },
 
     async review(input, model, { signal, context } = {}) {
-      const { project, probes, video } = await ready(input, { signal });
+      const { project, probes, details, video } = await ready(input, { signal });
       const count = Math.min(48, Math.max(8, Math.ceil(video.duration * 1.2)));
-      return withSheets(video, pickMoments(video, count), signal, (frames) => reviewVideo({ project, probes, frames, signal, ...(context ? { context } : {}) }, model));
+      return withSheets(video, pickMoments(video, count), signal, details, (frames) => reviewVideo({ project, probes, frames, signal, ...(context ? { context } : {}) }, model));
     },
 
     async close() {

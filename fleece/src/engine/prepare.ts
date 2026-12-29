@@ -2,7 +2,7 @@ import { stat } from "node:fs/promises";
 import { inspectLayers, type Browser } from "../capture/index.ts";
 import { checkFacts } from "../director/index.ts";
 import { FleeceError, hasErrors, type Problem } from "../errors.ts";
-import { probe } from "../media/index.ts";
+import { probeDetails, type MediaDetails } from "../media/probe.ts";
 import { fileProblem, isSoundFile, loadProject, resolveProject, validateProject, type ParsedVideo } from "../project/index.ts";
 import { loadLibrary, type Library } from "../template/index.ts";
 import type { ProbeInfo, Project, ResolvedVideo } from "../types.ts";
@@ -16,6 +16,8 @@ export interface Prepared {
   video: ResolvedVideo;
   library: Library;
   probes: Record<string, ProbeInfo>;
+  /** Full probe details from this prepare() run, reusable by renderVideo, planningFrames, and drawFrames. */
+  details: Record<string, MediaDetails>;
   problems: Problem[];
   /** Ids of scenes, b-roll and caption groups that are not in the video because they had errors. */
   dropped: string[];
@@ -31,6 +33,10 @@ export interface PrepareContext {
   strict?: boolean;
   /** Looks at every scene in Chrome, too. Left out, only what can be known without drawing is checked. */
   browser?: () => Promise<Browser>;
+  /** Already-loaded library to reuse within the same engine operation (e.g., plan()'s uncropped pass). */
+  library?: Library;
+  /** Already-probed media details to reuse within the same engine operation. */
+  details?: Record<string, MediaDetails>;
   signal?: AbortSignal;
 }
 
@@ -43,8 +49,10 @@ export async function prepare(input: Input, context: PrepareContext): Promise<Pr
   const { project: opened, problems: loading, locate, files: read = [] } = await open(input, mediaRoots);
   const place = (problems: Problem[]): Problem[] => (locate ? problems.map((p) => ({ ...p, where: locate(p.where) })) : problems);
   try {
-    const { library, problems: templates } = loadLibrary(context.templatesDir, opened.templates);
-    const { project: readable, probes, problems: files } = await readMedia(opened, mediaRoots);
+    const { library, problems: templates } = context.library
+      ? { library: context.library, problems: [] }
+      : loadLibrary(context.templatesDir, opened.templates);
+    const { project: readable, probes, details, problems: files } = await readMedia(opened, mediaRoots, context.details);
     const found = [...loading, ...place([...templates, ...files])];
     const leftOut = files.flatMap((p) => p.scene ?? []);
     // resolveProject checks the project again and would repeat what loading already said about a scene, without the line.
@@ -69,7 +77,7 @@ export async function prepare(input: Input, context: PrepareContext): Promise<Pr
     };
     leftOut.push(...now.dropped);
     drop(checkFacts(now.project, library));
-    drop(await checkPictures(now.video));
+    drop(await checkPictures(now.video, details));
     // When a scene is left out, others move, and have to be looked at again.
     for (let changed = true; changed && context.browser && now.video.layers.length > 0;) {
       changed = drop(await inspectLayers(now.video, { browser: await context.browser(), signal }));
@@ -77,12 +85,15 @@ export async function prepare(input: Input, context: PrepareContext): Promise<Pr
 
     const problems = unique([...found, ...now.problems]);
     if (strict && hasErrors(problems)) throw new FleeceError(problems);
-    return { project: now.project, video: now.video, library, probes, problems, dropped: [...new Set([...leftOut, ...now.dropped])], files: [...read, ...filesOf(opened, now.video)] };
+    return { project: now.project, video: now.video, library, probes, details, problems, dropped: [...new Set([...leftOut, ...now.dropped])], files: [...read, ...filesOf(opened, now.video)] };
   } catch (error) {
     if (!(error instanceof FleeceError)) throw error;
     throw new FleeceError(unique([...loading, ...place(error.problems)]));
   }
 }
+
+const toProbeInfo = ({ duration, width, height, fps, hasAudio, hasVideo, hdr, rotation, still }: MediaDetails): ProbeInfo =>
+  ({ duration, width, height, fps, hasAudio, hasVideo, hdr, rotation, still });
 
 async function open(input: Input, roots?: string[]): Promise<ParsedVideo & { project: Project }> {
   const parsed: ParsedVideo = typeof input === "string" ? await loadProject(input, roots) : validateProject(input);
@@ -112,14 +123,38 @@ function without(project: Project, ids: string[]): Project {
  * Probes every file FFmpeg will open. A source that cannot be read stops the job; b-roll, music and sounds are left
  * out. Those that are missing or not allowed are resolveProject's to report.
  */
-async function readMedia(project: Project, roots?: string[]): Promise<{ project: Project; probes: Record<string, ProbeInfo>; problems: Problem[] }> {
+async function readMedia(
+  project: Project,
+  roots?: string[],
+  knownDetails?: Record<string, MediaDetails>,
+): Promise<{ project: Project; probes: Record<string, ProbeInfo>; details: Record<string, MediaDetails>; problems: Problem[] }> {
   const probes: Record<string, ProbeInfo> = {};
+  const details: Record<string, MediaDetails> = {};
+  const pending = new Map<string, Promise<MediaDetails>>();
   const problems: Problem[] = [];
   const fatal: Problem[] = [];
+  const getDetails = (path: string): Promise<MediaDetails> => {
+    const existing = details[path] ?? knownDetails?.[path];
+    if (existing) {
+      details[path] = existing;
+      probes[path] ??= toProbeInfo(existing);
+      return Promise.resolve(existing);
+    }
+    let work = pending.get(path);
+    if (!work) {
+      work = probeDetails(path).then((info) => {
+        details[path] = info;
+        probes[path] = toProbeInfo(info);
+        return info;
+      });
+      pending.set(path, work);
+    }
+    return work;
+  };
   const read = async (path: unknown, report: (problem: Problem) => void, needs: "hasAudio" | "hasVideo"): Promise<boolean> => {
     if (typeof path !== "string" || fileProblem(path, roots)) return true;
     try {
-      const info = (probes[path] ??= await probe(path));
+      const info = await getDetails(path);
       if (info[needs]) return true;
       report(needs === "hasAudio"
         ? { code: "media-no-sound", severity: "error", where: path, message: "The file has no sound.", fix: "Use an audio file, or a video that has sound." }
@@ -148,19 +183,19 @@ async function readMedia(project: Project, roots?: string[]): Promise<{ project:
   const heard = !audio ? {} : {
     audio: { ...audio, ...(music ? {} : { music: undefined }), ...(audio.sounds && sounds.includes(false) ? { sounds: audio.sounds.filter((_, i) => sounds[i]) } : {}) },
   };
-  return { project: without({ ...project, ...heard }, problems.flatMap((p) => p.scene ?? [])), probes, problems };
+  return { project: without({ ...project, ...heard }, problems.flatMap((p) => p.scene ?? [])), probes, details, problems };
 }
 
 /** A picture of 40 million pixels takes 160 MB in Chrome. */
 const PICTURE_LIMIT = { bytes: 20e6, pixels: 40e6 };
 
 /** Pictures in scenes are drawn by Chrome, which would load anything they are, however large. */
-async function checkPictures(video: ResolvedVideo): Promise<Problem[]> {
+async function checkPictures(video: ResolvedVideo, details: Record<string, MediaDetails>): Promise<Problem[]> {
   const reasons = new Map<string, { code: string; message: string; fix: string } | undefined>();
   const problems: Problem[] = [];
   for (const { id, expanded } of video.layers) {
     for (const path of Object.values(expanded.assets)) {
-      if (!reasons.has(path)) reasons.set(path, await pictureProblem(path));
+      if (!reasons.has(path)) reasons.set(path, await pictureProblem(path, details));
       const reason = reasons.get(path);
       if (reason) problems.push({ ...reason, severity: "error", where: `scenes.${id}.props`, scene: id, message: `${path}: ${reason.message}` });
     }
@@ -168,12 +203,12 @@ async function checkPictures(video: ResolvedVideo): Promise<Problem[]> {
   return problems;
 }
 
-async function pictureProblem(path: string): Promise<{ code: string; message: string; fix: string } | undefined> {
+async function pictureProblem(path: string, details: Record<string, MediaDetails>): Promise<{ code: string; message: string; fix: string } | undefined> {
   if (/\.svg$/i.test(path)) return { code: "picture-not-allowed", message: "Scenes cannot show SVG files.", fix: "Save it as PNG." };
   const { size } = await stat(path);
   if (size <= PICTURE_LIMIT.bytes) {
     try {
-      const { width, height } = await probe(path);
+      const { width, height } = details[path] ?? (details[path] = await probeDetails(path));
       if (width * height <= PICTURE_LIMIT.pixels) return undefined;
     } catch (error) {
       if (!(error instanceof FleeceError)) throw error;
