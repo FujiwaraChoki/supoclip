@@ -31,6 +31,7 @@ from typing import Any, Callable, Iterator, Mapping, Optional, Sequence
 
 import numpy as np
 
+from ..brand_logo import LogoOverlay, logo_picture
 from ..context_pool import ContextPool
 from ..edit_fx import env as fx_env
 from ..edit_fx.censor import censored_words
@@ -142,6 +143,7 @@ class FleeceJob:
     recording: Optional[Recording] = None
     still: bool = False                          # one picture from start to end, such as the cover of a podcast
     panels: Sequence[Mapping[str, Any]] = ()     # where the picture is made of several: {start, end, face?: {x, y, w, h}}
+    logo: Optional[LogoOverlay] = None          # only on the final picture, above the graphics
 
 
 @dataclass
@@ -1536,11 +1538,18 @@ def render_layer(
             }
         finished = work / "layer.mp4"
         project_file, scratch = _write(work / "project.json", project), work
+        # Branding belongs to this export only. Keep it out of the reusable plan, base and model input.
+        mark: list[str] = []
+        if job.logo is not None:
+            path, x, y = logo_picture(job.logo, *job.size, work)
+            mark = ["--logo", str(path), "--logo-at", f"{x},{y}"]
+            if timing := job.logo.timing:
+                mark += ["--logo-cycle", f"{timing.show_seconds},{timing.hide_seconds}"]
 
         def rendered(processes: int, threads: int) -> dict[str, Any]:
             return _run(
                 "render",
-                ["render", str(project_file), "-o", str(finished), "--media-root", str(root),
+                ["render", str(project_file), "-o", str(finished), "--media-root", str(root), *mark,
                  "--crf", str(_crf()), "--concurrency", str(processes),
                  "--threads", str(threads), "--timeout", str(int(fx_env.fleece_render_timeout() // 2))],
                 scratch=scratch, timeout=fx_env.fleece_render_timeout(), cancelled=cancelled,

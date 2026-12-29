@@ -288,6 +288,26 @@ def test_a_clip_is_planned_once_and_replayed_without_the_model(engine):
     assert engine.project["scenes"] == [HOOK, STAT]
 
 
+def test_only_the_final_encode_sees_the_logo_and_retries_keep_it(engine):
+    import io
+    from PIL import Image
+    from src.brand_logo import LogoOverlay, LogoTiming
+
+    mark = io.BytesIO()
+    Image.new("RGBA", (60, 30), (240, 120, 30, 255)).save(mark, "PNG")
+    logo = LogoOverlay(mark.getvalue(), 1, 0, 0.2, timing=LogoTiming(show_seconds=2, hide_seconds=3))
+    engine.behaviour["render"] = {"say": '{"ok":false}', "times": 1, "exit": 1}
+    result = engine.render(logo=logo)
+    assert [call["stage"] for call in engine.calls] == ["plan", "analyze", "render", "render"]
+    assert all("--logo" not in call["args"] for call in engine.calls[:2])
+    for call in engine.calls[2:]:
+        args = call["args"]
+        assert args[args.index("--logo-at") + 1] == "864,0"
+        assert args[args.index("--logo-cycle") + 1] == "2,3"
+        assert not Path(args[args.index("--logo") + 1]).exists()
+    assert "logo" not in engine.project and "logo" not in result.plan
+
+
 def test_the_key_and_nothing_else_of_ours_reaches_the_engine(engine):
     engine.render()
     plan, analyze, render = engine.calls
