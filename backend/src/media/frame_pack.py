@@ -241,24 +241,27 @@ def _cache_store(key: tuple, pack: ClipFramePack) -> None:
             _CACHE_BYTES -= evicted.nbytes
 
 
-_DEFAULT_SUBPROCESS_RUN = subprocess.run
+_SINGLE_THREAD_MAX_PIXELS = 1920 * 1080
 
 
-def _strip_input_threads(args: Sequence[str]) -> List[str]:
-    """Drop input-side ``-threads <n>`` pairs before ``-i`` so ``_decode_pack`` keeps its own budget."""
-    cleaned: List[str] = []
-    i = 0
-    seen_input = False
-    while i < len(args):
-        token = args[i]
-        if token == "-i":
-            seen_input = True
-        if not seen_input and token == "-threads" and i + 1 < len(args):
-            i += 2
-            continue
-        cleaned.append(token)
-        i += 1
-    return cleaned
+def _resolve_pack_decode_threads(width: int, height: int) -> int:
+    """Decoder thread budget for ``_decode_pack``.
+
+    Honors an explicit ``FFMPEG_ANALYSIS_THREADS`` override; otherwise uses 1 thread up to
+    1920x1080 pixels to avoid H.264 frame-threading CPU overhead, and keeps at least 2 threads
+    (``resolve_analysis_decode_threads()``) above 1080p so 4K clips keep decode headroom.
+    """
+    raw = os.getenv("FFMPEG_ANALYSIS_THREADS", "").strip()
+    if raw:
+        try:
+            val = int(raw)
+            if val >= 1:
+                return val
+        except ValueError:
+            pass
+    if width * height > _SINGLE_THREAD_MAX_PIXELS:
+        return max(2, resolve_analysis_decode_threads())
+    return 1
 
 
 def _run_raw_decode(
@@ -270,11 +273,10 @@ def _run_raw_decode(
     """Run ffmpeg rawvideo decode, returning ``(returncode, buffer_obj, byte_len)``.
 
     On Linux, writes straight into an anonymous memfd and returns a read-only mmap so
-    Python avoids pipe chunk assembly and frame-buffer copies. Falls back to pipe capture
-    on other platforms, when memfd is blocked, or when ``subprocess.run`` is patched.
+    Python avoids pipe chunk assembly and frame-buffer copies. Falls back cleanly to pipe
+    capture on other platforms or when ``memfd_create`` or ``mmap`` fails.
     """
-    if hasattr(os, "memfd_create") and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
-        fd = -1
+    if hasattr(os, "memfd_create"):
         try:
             fd = os.memfd_create("clip_frame_pack", os.MFD_CLOEXEC)
         except OSError:
@@ -286,9 +288,13 @@ def _run_raw_decode(
                 )
                 size = os.lseek(fd, 0, os.SEEK_END)
                 if result.returncode == 0 and size > 0 and size % frame_bytes == 0:
-                    mm = mmap.mmap(fd, size, access=mmap.ACCESS_READ)
-                    return 0, mm, size
-                return result.returncode, None, size
+                    try:
+                        mm = mmap.mmap(fd, size, access=mmap.ACCESS_READ)
+                        return 0, mm, size
+                    except OSError:
+                        pass
+                else:
+                    return result.returncode, None, size
             finally:
                 os.close(fd)
 
@@ -321,21 +327,21 @@ def _decode_pack(
             return None
 
     vf_base = f"fps={sample_fps:.3f},scale={proc_w}:{proc_h}:flags=fast_bilinear"
-    # Single-threaded decode and filtergraph avoid frame-thread synchronization and
-    # swscale thread-pool overhead while decoding byte-identical frames.
-    decode_args = ["-threads", "1", "-flags2", "fast", "-skip_loop_filter", "all"]
+    decode_threads = _resolve_pack_decode_threads(width, height)
+    fast_flags = ["-flags2", "fast", "-skip_loop_filter", "all"]
     if keep_ranges and len(keep_ranges) >= 2:
         in_args, flt_args = build_analysis_range_args(
             input_path,
             list(keep_ranges),
             vf_base,
             list(output_offsets) if output_offsets is not None else None,
+            decoder_threads=decode_threads,
         )
         command = [
             "ffmpeg", "-v", "error", "-nostdin", "-an", "-sn",
             "-filter_complex_threads", "1",
-            *decode_args,
-            *_strip_input_threads(in_args),
+            *fast_flags,
+            *in_args,
             *flt_args,
             "-threads", "1", "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
         ]
@@ -346,7 +352,8 @@ def _decode_pack(
         command = [
             "ffmpeg", "-v", "error", "-nostdin", "-an", "-sn",
             "-filter_threads", "1",
-            *decode_args,
+            "-threads", str(decode_threads),
+            *fast_flags,
             *seek_args,
             "-i", str(input_path),
             "-vf", vf_base,

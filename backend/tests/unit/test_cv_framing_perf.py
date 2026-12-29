@@ -273,10 +273,21 @@ def test_frame_pack_lookup_helpers_and_short_slice_thread_cap(tmp_path):
     assert short_args[:2] == ["-threads", "2"]
 
 
+def _root_buffer(arr: np.ndarray) -> object:
+    base: object = arr.base
+    while isinstance(base, np.ndarray):
+        base = base.base
+    return base.obj if isinstance(base, memoryview) else base
+
+
 @needs_ffmpeg
 def test_decode_pack_single_thread_and_memfd_exact_parity(tmp_path, monkeypatch):
+    import mmap
+    import os
+
     video = tmp_path / "parity.mp4"
     _make_sample_video(video, duration=4.0)
+    monkeypatch.delenv("FFMPEG_ANALYSIS_THREADS", raising=False)
     frame_pack.clear_frame_pack_cache()
 
     # Decode via optimized path (memfd + single-threaded ffmpeg) and compare byte-for-byte
@@ -289,6 +300,8 @@ def test_decode_pack_single_thread_and_memfd_exact_parity(tmp_path, monkeypatch)
         opt = frame_pack.get_clip_frame_pack(video, **kw)
         assert opt is not None and opt.count >= 6
         assert opt.frames.flags.c_contiguous and not opt.frames.flags.writeable
+        if hasattr(os, "memfd_create"):
+            assert isinstance(_root_buffer(opt.frames), mmap.mmap)
         # Ensure OpenCV accepts read-only mmap-backed frames directly.
         grey = opt.sample_grey(max_frames=4, max_fps=2.0, out_width=160, out_height=90)
         assert grey.shape[1:] == (90, 160)
@@ -317,7 +330,7 @@ def test_decode_pack_single_thread_and_memfd_exact_parity(tmp_path, monkeypatch)
         ref_arr = np.frombuffer(ref_res.stdout, dtype=np.uint8).reshape(opt.frames.shape)
         assert np.array_equal(opt.frames, ref_arr)
 
-    # Fallback path when memfd_create is unavailable must also yield byte-identical read-only frames.
+    # Portable pipe fallback when memfd_create is blocked returns byte-identical read-only frames.
     frame_pack.clear_frame_pack_cache()
     opt_pack = frame_pack.get_clip_frame_pack(video, clip_start=0.5, clip_duration=3.0)
     assert opt_pack is not None
@@ -331,51 +344,132 @@ def test_decode_pack_single_thread_and_memfd_exact_parity(tmp_path, monkeypatch)
     fallback_pack = frame_pack.get_clip_frame_pack(video, clip_start=0.5, clip_duration=3.0)
     assert fallback_pack is not None
     assert not fallback_pack.frames.flags.writeable
+    assert isinstance(_root_buffer(fallback_pack.frames), bytes)
     assert np.array_equal(fallback_pack.frames, expected)
+
+    # Pipe fallback when mmap.mmap itself fails (e.g. ENOMEM / vm.max_map_count) also succeeds cleanly.
+    monkeypatch.undo()
+    monkeypatch.delenv("FFMPEG_ANALYSIS_THREADS", raising=False)
+
+    def _failing_mmap(*_args, **_kwargs):
+        raise OSError("mmap failed")
+
+    monkeypatch.setattr(frame_pack.mmap, "mmap", _failing_mmap)
+    frame_pack.clear_frame_pack_cache()
+    mmap_fallback = frame_pack.get_clip_frame_pack(video, clip_start=0.5, clip_duration=3.0)
+    assert mmap_fallback is not None
+    assert not mmap_fallback.frames.flags.writeable
+    assert isinstance(_root_buffer(mmap_fallback.frames), bytes)
+    assert np.array_equal(mmap_fallback.frames, expected)
     frame_pack.clear_frame_pack_cache()
 
 
-def test_decode_pack_command_flags_and_fallback_errors(tmp_path, monkeypatch):
+def test_decode_pack_thread_budget_and_fallback_errors(tmp_path, monkeypatch):
+    import mmap
+    import os
+    from src.media.ffmpeg import build_analysis_range_args
+
     video = tmp_path / "stub.mp4"
     video.write_bytes(b"0")
-    monkeypatch.setattr(frame_pack, "ffprobe_video_size", lambda _p: (640, 360))
-
-    seen_cmds: list[list[str]] = []
     frame_bytes = 480 * 270 * 3
 
-    def fake_run(cmd, **_kwargs):
+    seen_cmds: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        import re
+
         seen_cmds.append(list(cmd))
-        return subprocess.CompletedProcess(cmd, 0, stdout=b"\x11" * (frame_bytes * 2), stderr=b"")
+        m = re.search(r"scale=(\d+):(\d+)", " ".join(cmd))
+        fb = int(m.group(1)) * int(m.group(2)) * 3 if m else frame_bytes
+        payload = b"\x11" * (fb * 2)
+        out_fd = kwargs.get("stdout")
+        if isinstance(out_fd, int):
+            os.write(out_fd, payload)
+            return subprocess.CompletedProcess(cmd, 0, stdout=None, stderr=None)
+        return subprocess.CompletedProcess(cmd, 0, stdout=payload, stderr=b"")
 
     monkeypatch.setattr(frame_pack.subprocess, "run", fake_run)
 
-    # Single-range command uses -filter_threads 1 and single-threaded decode/output.
-    p1 = frame_pack._decode_pack(video, sample_fps=3.0, proc_width=480, clip_start=1.0, clip_duration=2.0)
-    assert p1 is not None and p1.count == 2 and not p1.frames.flags.writeable
-    cmd1 = seen_cmds[-1]
-    i_pos1 = cmd1.index("-i")
-    assert cmd1[cmd1.index("-filter_threads") + 1] == "1"
-    in_threads1 = [cmd1[i + 1] for i in range(i_pos1) if cmd1[i] == "-threads"]
-    assert in_threads1 == ["1"]
+    # Default build_analysis_range_args keeps decoder_threads=2 for existing callers.
+    default_in, _ = build_analysis_range_args(video, [(0.0, 1.5), (2.0, 3.5)], "fps=3.000", None)
+    assert default_in[:2] == ["-threads", "2"]
 
-    # Multi-range command uses -filter_complex_threads 1 and strips build_analysis_range_args's -threads 2.
-    p2 = frame_pack._decode_pack(
+    # 1080p (landscape & portrait) with FFMPEG_ANALYSIS_THREADS unset uses 1 decoder thread
+    # and exercises the real memfd+mmap path on Linux without checking subprocess.run identity.
+    monkeypatch.delenv("FFMPEG_ANALYSIS_THREADS", raising=False)
+    monkeypatch.setattr(frame_pack, "ffprobe_video_size", lambda _p: (1920, 1080))
+    p_hd = frame_pack._decode_pack(video, sample_fps=3.0, proc_width=480, clip_start=1.0, clip_duration=2.0)
+    assert p_hd is not None and p_hd.count == 2 and not p_hd.frames.flags.writeable
+    if hasattr(os, "memfd_create"):
+        assert isinstance(_root_buffer(p_hd.frames), mmap.mmap)
+    cmd_hd = seen_cmds[-1]
+    assert cmd_hd[cmd_hd.index("-filter_threads") + 1] == "1"
+    assert [cmd_hd[i + 1] for i in range(cmd_hd.index("-i")) if cmd_hd[i] == "-threads"] == ["1"]
+
+    # Portrait 1080x1920 has the same pixel budget as 1920x1080 and also uses 1 decoder thread.
+    monkeypatch.setattr(frame_pack, "ffprobe_video_size", lambda _p: (1080, 1920))
+    p_port = frame_pack._decode_pack(video, sample_fps=3.0, proc_width=480, clip_start=1.0, clip_duration=2.0)
+    assert p_port is not None
+    cmd_port = seen_cmds[-1]
+    assert [cmd_port[i + 1] for i in range(cmd_port.index("-i")) if cmd_port[i] == "-threads"] == ["1"]
+    monkeypatch.setattr(frame_pack, "ffprobe_video_size", lambda _p: (1920, 1080))
+
+    # Multi-range 1080p passes decoder_threads=1 to build_analysis_range_args and bounds filter_complex.
+    p_hd_ranges = frame_pack._decode_pack(
         video, sample_fps=3.0, proc_width=480, keep_ranges=[(0.0, 1.5), (2.0, 3.5)]
     )
-    assert p2 is not None and p2.count == 2
-    cmd2 = seen_cmds[-1]
-    i_pos2 = cmd2.index("-i")
-    assert cmd2[cmd2.index("-filter_complex_threads") + 1] == "1"
-    in_threads2 = [cmd2[i + 1] for i in range(i_pos2) if cmd2[i] == "-threads"]
-    assert in_threads2 == ["1"]
+    assert p_hd_ranges is not None and p_hd_ranges.count == 2
+    cmd_ranges = seen_cmds[-1]
+    assert cmd_ranges[cmd_ranges.index("-filter_complex_threads") + 1] == "1"
+    assert [cmd_ranges[i + 1] for i in range(cmd_ranges.index("-i")) if cmd_ranges[i] == "-threads"] == ["1"]
+
+    # Above 1920x1080 (4K) defaults to at least 2 decoder threads (resolve_analysis_decode_threads).
+    monkeypatch.setattr(frame_pack, "ffprobe_video_size", lambda _p: (3840, 2160))
+    expected_4k = str(max(2, frame_pack.resolve_analysis_decode_threads()))
+    p_4k = frame_pack._decode_pack(video, sample_fps=3.0, proc_width=480, clip_start=1.0, clip_duration=2.0)
+    assert p_4k is not None and p_4k.count == 2
+    cmd_4k = seen_cmds[-1]
+    assert [cmd_4k[i + 1] for i in range(cmd_4k.index("-i")) if cmd_4k[i] == "-threads"] == [expected_4k]
+    assert cmd_4k[cmd_4k.index("-filter_threads") + 1] == "1"
+
+    p_4k_ranges = frame_pack._decode_pack(
+        video, sample_fps=3.0, proc_width=480, keep_ranges=[(0.0, 1.5), (2.0, 3.5)]
+    )
+    assert p_4k_ranges is not None
+    cmd_4k_r = seen_cmds[-1]
+    assert [cmd_4k_r[i + 1] for i in range(cmd_4k_r.index("-i")) if cmd_4k_r[i] == "-threads"] == [expected_4k]
+
+    # Explicit valid FFMPEG_ANALYSIS_THREADS overrides both 1080p and 4K defaults; invalid values fall back.
+    monkeypatch.setattr(frame_pack, "ffprobe_video_size", lambda _p: (1920, 1080))
+    monkeypatch.setenv("FFMPEG_ANALYSIS_THREADS", "3")
+    assert frame_pack._decode_pack(video, sample_fps=3.0, proc_width=480, clip_start=0.0, clip_duration=2.0) is not None
+    cmd_ov_hd = seen_cmds[-1]
+    assert [cmd_ov_hd[i + 1] for i in range(cmd_ov_hd.index("-i")) if cmd_ov_hd[i] == "-threads"] == ["3"]
+
+    monkeypatch.setattr(frame_pack, "ffprobe_video_size", lambda _p: (3840, 2160))
+    monkeypatch.setenv("FFMPEG_ANALYSIS_THREADS", "1")
+    assert frame_pack._decode_pack(video, sample_fps=3.0, proc_width=480, clip_start=0.0, clip_duration=2.0) is not None
+    cmd_ov_4k = seen_cmds[-1]
+    assert [cmd_ov_4k[i + 1] for i in range(cmd_ov_4k.index("-i")) if cmd_ov_4k[i] == "-threads"] == ["1"]
+
+    monkeypatch.setattr(frame_pack, "ffprobe_video_size", lambda _p: (1920, 1080))
+    monkeypatch.setenv("FFMPEG_ANALYSIS_THREADS", "invalid")
+    assert frame_pack._decode_pack(video, sample_fps=3.0, proc_width=480, clip_start=0.0, clip_duration=2.0) is not None
+    cmd_bad = seen_cmds[-1]
+    assert [cmd_bad[i + 1] for i in range(cmd_bad.index("-i")) if cmd_bad[i] == "-threads"] == ["1"]
 
     # Truncated output retries once and returns None instead of partial frames.
     attempts = 0
 
-    def truncated_run(cmd, **_kwargs):
+    def truncated_run(cmd, **kwargs):
         nonlocal attempts
         attempts += 1
-        return subprocess.CompletedProcess(cmd, 0, stdout=b"\x11" * (frame_bytes + 7), stderr=b"")
+        out_fd = kwargs.get("stdout")
+        bad = b"\x11" * (frame_bytes + 7)
+        if isinstance(out_fd, int):
+            os.write(out_fd, bad)
+            return subprocess.CompletedProcess(cmd, 0, stdout=None, stderr=None)
+        return subprocess.CompletedProcess(cmd, 0, stdout=bad, stderr=b"")
 
     monkeypatch.setattr(frame_pack.subprocess, "run", truncated_run)
     assert frame_pack._decode_pack(video, sample_fps=3.0, proc_width=480, clip_start=0.0, clip_duration=2.0) is None
