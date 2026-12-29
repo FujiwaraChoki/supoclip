@@ -270,4 +270,3 @@ def test_stream_caption_strips_cleans_up_child_on_startup_error(monkeypatch: pyt
     assert len(spawned) == 2
     assert spawned[1].poll() is not None
     assert spawned[1].stderr is not None and spawned[1].stderr.closed
-

@@ -282,8 +282,9 @@ def _stream_caption_strips(
 ) -> Tuple[List[int], Dict[int, List[Rect]]]:
     """Stream raw BGR strips from ffmpeg into bounded reusable buffers and ``ContextPool``.
 
-    ``timeout`` bounds time spent waiting for ffmpeg (not detector runtime), matching the
-    previous ``subprocess.run(..., timeout=300)`` contract while keeping peak RAM O(1).
+    ``timeout`` counts time waiting for FFmpeg. The detector can take longer to process
+    a strip. Its read-only buffer is reused once ``detect`` returns, so callers that
+    need to retain pixels must copy them. Only indices and detections grow with the clip.
     """
     size = TRACK_WIDTH * strip_h * 3
     workers = min(4, max(1, (os.cpu_count() or 2) // 2))
@@ -427,7 +428,7 @@ def track_caption_boxes(
     else:
         seek = ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}"] if clip_duration is not None else []
         in_args, flt_args = [*seek, "-i", str(video_path)], ["-vf", vf]
-    # A held picture is looked at once; stream frames into bounded reusable buffers so long clips stay O(1) RAM.
+    # Analyze held pictures once and reuse the same frame buffers across the clip.
     first_of, found = _stream_caption_strips(
         ["ffmpeg", "-v", "error", "-nostdin", *fast_decode_input_args(), *in_args, "-an", "-sn", *flt_args,
          "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
