@@ -746,9 +746,12 @@ def _plan(job: FleeceJob, footage: Path, words: list[dict[str, Any]], root: Path
     """Ask the model for the scenes, on the stitched footage: what the crop shows is not its business."""
     out = work / "planned.json"
     look = job.look
-    shown, own, asked = _beside(job, footage, words, work, cancelled)
+    shown, own, asked, shots = _beside(job, footage, words, work, cancelled)
     own = own if shown else _own_moments(job, work, cancelled) if look.pictures else []
     wanted = look.pictures and bool(own or fx_env.picture_libraries())
+    project = _base_project(job, footage, words, "fit")
+    if wanted and shots:
+        project["sources"]["main"]["shots"] = shots
     extras = [*(["--pictures", *(["--still"] if job.still else [])] if wanted else []), *(["--emojis"] if look.emojis and look.captions else []),
               *(["--sounds"] if look.sfx else []),
               *(["--recording", str(_write(work / "recording.json", [str(path) for _, path in own]))] if own and not shown else []),
@@ -757,7 +760,7 @@ def _plan(job: FleeceJob, footage: Path, words: list[dict[str, Any]], root: Path
         raise FleeceError("cancelled", "plan")
     answer = _run(
         "plan",
-        ["plan", str(_write(work / "ask.json", _base_project(job, footage, words, "fit"))), "-o", str(out),
+        ["plan", str(_write(work / "ask.json", project)), "-o", str(out),
          *_model_options(), *extras, f"--headline={job.headline}", *([f"--style={look.feel}"] if look.feel else []),
          "--media-root", str(root)],
         scratch=work, timeout=fx_env.fleece_plan_timeout(), cancelled=cancelled, env=model_env(),
@@ -790,20 +793,48 @@ def _plan(job: FleeceJob, footage: Path, words: list[dict[str, Any]], root: Path
     return project, cost
 
 
-def _beside(job: FleeceJob, footage: Path, words: Sequence[Mapping[str, Any]], work: Path,
-            cancelled: Callable[[], bool]) -> tuple[list[dict[str, Any]], list[tuple[float, Path]], Optional[float]]:
+def _tour_scan(footage: Path, work: Path, cancelled: Callable[[], bool]) -> tuple[list[dict[str, float]], Optional[list[np.ndarray]]]:
+    """The planner needs the cuts in the same footage the tour needs pictures of. Read it once for both."""
+    try:
+        with tempfile.TemporaryDirectory(dir=work) as folder:
+            _run("scan", ["analyze", str(footage), "--dir", folder, "--no-faces", "--thumbnails"],
+                 scratch=work, timeout=ANALYZE_TIMEOUT_SECONDS, cancelled=cancelled)
+            strip = Path(folder) / f"{footage.stem}.thumbnails.mjpeg"
+            if 0 < strip.stat().st_size <= 64 * 1024 * 1024:
+                shots = json.loads((Path(folder) / f"{footage.stem}.shots.json").read_text(encoding="utf-8"))
+                looks = tour.decode_looks(strip.read_bytes())
+                if looks and isinstance(shots, list):
+                    return shots, looks
+    except Exception as exc:
+        # An older engine or an unsupported frame size can still do the two reads separately.
+        if isinstance(exc, FleeceError) and exc.stage == "cancelled":
+            raise
+        if cancelled():
+            raise FleeceError("cancelled", "scan") from None
+        logger.debug("fleece_separate_scans reason=%s", type(exc).__name__)
+    return [], None
+
+
+def _beside(
+    job: FleeceJob, footage: Path, words: Sequence[Mapping[str, Any]], work: Path, cancelled: Callable[[], bool],
+) -> tuple[list[dict[str, Any]], list[tuple[float, Path]], Optional[float], list[dict[str, float]]]:
     """Moments that lie over a view which goes on while the voice is somewhere else (``media.tour``), and where they are."""
     recorded = job.recording
     if recorded is None or not job.look.pictures or job.still or not fx_env.aim_enabled():
-        return [], [], None
+        return [], [], None, []
+    # No single view can contain a greater variety of words than the whole clip.
+    if len({normalize_token(str(word["text"])) for word in words}) < tour.FEWEST_WORDS:
+        return [], [], None, []
+    shots, frames = _tour_scan(footage, work, cancelled) if job.duration <= 120 else ([], None)
     try:
         shown, looks, cost = tour.beside(
             footage, words, lambda: recording.elsewhere(recorded.path, recorded.used, cancelled, closely=True),
-            lambda at: None if cancelled() else recording.still(recorded.path, at, recorded.used), model_key(), fx_env.story_model())
+            lambda at: None if cancelled() else recording.still(recorded.path, at, recorded.used), model_key(), fx_env.story_model(),
+            looks=frames)
     except Exception as exc:  # noqa: BLE001 - an extra never costs the graphics
         logger.warning("fleece_tour_failed error=%s", type(exc).__name__)
-        return [], [], None
-    return shown, _saved(looks, work / "tour") if shown else [], cost
+        return [], [], None, shots
+    return shown, _saved(looks, work / "tour") if shown else [], cost, shots
 
 
 def _own_moments(job: FleeceJob, work: Path, cancelled: Callable[[], bool]) -> list[tuple[float, Path]]:
