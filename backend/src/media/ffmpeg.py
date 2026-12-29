@@ -412,15 +412,60 @@ def _is_filtered_video_encode(command: List[str]) -> bool:
     return has_video_encoder
 
 
-def optimize_render_filtergraph(command: List[str]) -> List[str]:
-    """Optimize heavy CPU video filtergraphs at execution time for fast 9:16 renders.
+def optimize_filtergraph_string(fg: str, *, keep_sharpen: bool = False) -> str:
+    """Optimize heavy CPU video filtergraphs for fast 9:16 renders.
 
-    Skips expensive software 3x3 ``convolution`` sharpening, switches foreground
-    swscale ``lanczos`` to quality-preserving ``bicubic`` (keeping ``fast_bilinear``
-    for blurred ambient backgrounds), downscales blurred backgrounds to 135x240 +
-    ``boxblur``, and merges redundant even-dimension scales.
+    Skips expensive software 3x3 ``convolution`` sharpening and switches foreground
+    swscale ``lanczos`` to ``bicubic`` (unless ``keep_sharpen`` is True), downscales
+    blurred ambient backgrounds to 135x240 + ``boxblur``, drops redundant ``delogo``
+    softening, and merges redundant even-dimension scales.
     Set ``FFMPEG_UPSCALE_SHARPEN=1`` to keep legacy software convolution and lanczos.
     """
+    if not fg or os.getenv("FFMPEG_UPSCALE_SHARPEN", "").strip().lower() in {"1", "true", "yes"}:
+        return fg
+    updated = fg if keep_sharpen else _CONVOLUTION_RE.sub("", fg)
+    # delogo already smoothly interpolates the caption rectangle from its edges;
+    # dropping the redundant full-frame split + software gblur + overlay pass
+    # cuts masked 1080p clip render time ~2x without touching source_captions.py.
+    updated = _SOURCE_MASK_SOFTEN_RE.sub(r"\1", updated)
+    updated = updated.replace(
+        "scale=540:960:force_original_aspect_ratio=increase,crop=540:960,gblur=sigma=14:steps=2",
+        "scale=135:240:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=135:240,boxblur=2:1",
+    )
+    updated = updated.replace(
+        "scale=540:960:force_original_aspect_ratio=increase,crop=540:960,gblur=sigma=18:steps=2",
+        "scale=135:240:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=135:240,boxblur=3:1",
+    )
+    updated = updated.replace(
+        "scale=180:320:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=180:320,gblur=sigma=6:steps=2",
+        "scale=135:240:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=135:240,boxblur=3:1",
+    )
+    updated = updated.replace(
+        "scale=540:640:force_original_aspect_ratio=increase,crop=540:640,gblur=sigma=18:steps=2",
+        "scale=135:160:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=135:160,boxblur=3:1",
+    )
+    updated = updated.replace(
+        "scale=270:480:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=270:480,gblur=sigma=7:steps=2",
+        "scale=135:240:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=135:240,boxblur=2:1",
+    )
+    if not keep_sharpen:
+        updated = updated.replace("flags=lanczos", "flags=bicubic")
+    updated = (
+        updated.replace("scale=1080:1920:flags=bilinear", "scale=1080:1920:flags=fast_bilinear")
+        .replace(
+            "scale=1080:1920:force_original_aspect_ratio=decrease:flags=bicubic,scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            "scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=bicubic",
+        )
+        .replace(
+            "scale=1080:1920:force_original_aspect_ratio=decrease:flags=lanczos,scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            "scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos",
+        )
+    )
+    return updated.replace("],", "]").replace(",,", ",")
+
+
+def optimize_render_filtergraph(command: List[str]) -> List[str]:
+    """Optimize heavy CPU video filtergraphs at execution time for fast 9:16 renders."""
     if not _is_filtered_video_encode(command):
         return command
     if os.getenv("FFMPEG_UPSCALE_SHARPEN", "").strip().lower() in {"1", "true", "yes"}:
@@ -435,41 +480,7 @@ def optimize_render_filtergraph(command: List[str]) -> List[str]:
         if idx >= len(rewritten):
             continue
         fg = rewritten[idx]
-        updated = _CONVOLUTION_RE.sub("", fg)
-        # delogo already smoothly interpolates the caption rectangle from its edges;
-        # dropping the redundant full-frame split + software gblur + overlay pass
-        # cuts masked 1080p clip render time ~2x without touching source_captions.py.
-        updated = _SOURCE_MASK_SOFTEN_RE.sub(r"\1", updated)
-        updated = updated.replace(
-            "scale=540:960:force_original_aspect_ratio=increase,crop=540:960,gblur=sigma=14:steps=2",
-            "scale=135:240:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=135:240,boxblur=2:1",
-        )
-        updated = updated.replace(
-            "scale=540:960:force_original_aspect_ratio=increase,crop=540:960,gblur=sigma=18:steps=2",
-            "scale=135:240:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=135:240,boxblur=3:1",
-        )
-        updated = updated.replace(
-            "scale=180:320:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=180:320,gblur=sigma=6:steps=2",
-            "scale=135:240:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=135:240,boxblur=3:1",
-        )
-        updated = updated.replace(
-            "scale=540:640:force_original_aspect_ratio=increase,crop=540:640,gblur=sigma=18:steps=2",
-            "scale=135:160:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=135:160,boxblur=3:1",
-        )
-        updated = updated.replace(
-            "scale=270:480:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=270:480,gblur=sigma=7:steps=2",
-            "scale=135:240:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=135:240,boxblur=2:1",
-        )
-        updated = (
-            updated.replace("flags=lanczos", "flags=bicubic")
-            .replace("scale=1080:1920:flags=bilinear", "scale=1080:1920:flags=fast_bilinear")
-            .replace(
-                "scale=1080:1920:force_original_aspect_ratio=decrease:flags=bicubic,scale=trunc(iw/2)*2:trunc(ih/2)*2",
-                "scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=bicubic",
-            )
-        )
-        # Clean any leading comma left if convolution was first in a chain.
-        updated = updated.replace("],", "]").replace(",,", ",")
+        updated = optimize_filtergraph_string(fg)
         if updated != fg:
             rewritten[idx] = updated
             changed = True
@@ -567,7 +578,8 @@ def build_intermediate_video_encode_args(
 
 def build_layer_base_encode_args() -> List[str]:
     """For the framed picture that lies under a layer of graphics: read several times, a frame here and there, then encoded once more."""
-    return [*NO_CHAPTERS, *build_intermediate_video_encode_args(crf=LAYER_BASE_CRF), "-g", "60"]
+    # INTERMEDIATE_CRF (16) preserves final CRF 21 VMAF while cutting base encode and downstream decode CPU.
+    return [*NO_CHAPTERS, *build_intermediate_video_encode_args(crf=INTERMEDIATE_CRF), "-g", "60"]
 
 
 def short_side_scale_filter(
@@ -619,7 +631,12 @@ def _execute(command: List[str], timeout: int) -> subprocess.CompletedProcess:
     return result
 
 
-def run_ffmpeg_command(command: List[str], timeout: int = 900) -> subprocess.CompletedProcess:
+def run_ffmpeg_command(
+    command: List[str],
+    timeout: int = 900,
+    *,
+    optimize_filtergraph: bool = True,
+) -> subprocess.CompletedProcess:
     """Run ffmpeg/ffprobe and log stderr on failure.
 
     When a caller activates ``fused_webp_thumbnail`` for this output path, the
@@ -647,9 +664,8 @@ def run_ffmpeg_command(command: List[str], timeout: int = 900) -> subprocess.Com
                 frame_index=thumb_spec["frame_index"],
             )
             if injected is not None:
-                fused_cmd = optimize_render_filtergraph(
-                    inject_bounded_thread_args(injected, active_encodes=active)
-                )
+                bounded = inject_bounded_thread_args(injected, active_encodes=active)
+                fused_cmd = optimize_render_filtergraph(bounded) if optimize_filtergraph else bounded
                 fused_result = _execute(fused_cmd, timeout)
                 if fused_result.returncode == 0:
                     return fused_result
@@ -662,11 +678,11 @@ def run_ffmpeg_command(command: List[str], timeout: int = 900) -> subprocess.Com
                 except OSError:
                     pass
 
-        run_cmd = (
-            optimize_render_filtergraph(inject_bounded_thread_args(command, active_encodes=active))
-            if is_ffmpeg
-            else command
-        )
+        if is_ffmpeg:
+            bounded_cmd = inject_bounded_thread_args(command, active_encodes=active)
+            run_cmd = optimize_render_filtergraph(bounded_cmd) if optimize_filtergraph else bounded_cmd
+        else:
+            run_cmd = command
         result = _execute(run_cmd, timeout)
         if result.returncode != 0:
             logger.error("Command failed: %s\n%s", " ".join(run_cmd), result.stderr[-4000:])
@@ -1593,6 +1609,48 @@ def build_ranges_stitch_preamble(
         return parts, "[st_vout]", "[st_afinal]"
     parts.append(f"{''.join(concat_inputs)}concat=n={n}:v=1:a=0[st_vout]")
     return parts, "[st_vout]", None
+
+
+def build_ranges_audio_preamble(
+    keep_ranges: List[Tuple[float, float]],
+    sources: List[Tuple[int, float]],
+    audio_stream: int,
+    *,
+    output_offsets: Optional[List[float]] = None,
+    label_prefix: str = "sta",
+) -> Tuple[List[str], str]:
+    """Audio-only trim + crossfade/concat + edge fades for direct source loudness metering."""
+    keep_ranges = normalize_source_ranges(keep_ranges)
+    n = len(keep_ranges)
+    durations = [end - start for start, end in keep_ranges]
+    fades = (
+        junction_fades_for_offsets(keep_ranges, output_offsets)
+        if output_offsets is not None
+        else [crossfade_fade_for_ranges(keep_ranges)] * (n - 1)
+    )
+    p = label_prefix
+    parts = [
+        f"[{source}:a:{audio_stream}]atrim=start={start - origin:.3f}:end={end - origin:.3f},asetpts=PTS-STARTPTS[{p}_a{idx}]"
+        for idx, ((start, end), (source, origin)) in enumerate(zip(keep_ranges, sources))
+    ]
+    if any(fades):
+        cur_a = f"[{p}_a0]"
+        for i in range(1, n):
+            out = f"[{p}_ax{i}]"
+            fade_i = fades[i - 1]
+            parts.append(
+                f"{cur_a}[{p}_a{i}]concat=n=2:v=0:a=1{out}"
+                if fade_i <= 1e-6
+                else f"{cur_a}[{p}_a{i}]acrossfade=d={fade_i:.6f}{out}"
+            )
+            cur_a = out
+        played = sum(durations) - sum(f for f in fades if f > 1e-6)
+        parts.append(f"{cur_a}{audio_edge_fades(played)}[{p}_afinal]")
+        return parts, f"[{p}_afinal]"
+    joined = "".join(f"[{p}_a{i}]" for i in range(n))
+    parts.append(f"{joined}concat=n={n}:v=0:a=1[{p}_ajoin]")
+    parts.append(f"[{p}_ajoin]{audio_edge_fades(sum(durations))}[{p}_afinal]")
+    return parts, f"[{p}_afinal]"
 
 
 def build_analysis_range_args(
