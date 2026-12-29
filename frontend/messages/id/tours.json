@@ -7,6 +7,15 @@
   "start": "Tunjukkan 👀",
   "notNow": "Nanti saja",
   "progress": "{current} dari {total}",
+  "redesign": {
+    "intro": {
+      "title": "Kenali tampilan baru SupoClip",
+      "body": "Lihat cara baru memilih alur kerja, lalu jelajahi Koleksi dan Kalender."
+    },
+    "watch": "Tonton video",
+    "error": "Video tidak bisa diputar. Coba lagi atau pilih Selesai.",
+    "credits": "Kredit"
+  },
   "welcome": {
     "intro": {
       "title": "Selamat datang di SupoClip",

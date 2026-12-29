@@ -21,6 +21,7 @@ aws-lc-rs = { version = "1", default-features = false }
 # Not on crates.io yet and its interface still changes, so it is pinned to one commit.
 hayai = { git = "https://github.com/yvescomputer/hayai", rev = "2c809a7", default-features = false, features = ["a11y", "images", "x11"] }
 base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 getrandom = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

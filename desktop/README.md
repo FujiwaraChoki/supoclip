@@ -1,24 +1,41 @@
 # SupoClip for desktop (alpha)
 
-An early version: some things are missing, and some may not work yet.
-
-A native app for Mac, Windows and Linux, written in Rust with [hayai](https://github.com/yvescomputer/hayai). Paste a link or drop in
-a video, watch the progress, play the clips, save them or drag them into another app. The clip studio, publishing and the calendar
-open on the web.
-
-![The sign-in screen](../docs/images/desktop/sign-in.jpg)
+[Download the app](https://www.supoclip.com/downloads) for Mac, Windows or Linux, or [build from source](#build).
+The desktop app is in alpha. Features depend on the version and configuration of the server you connect to.
+It is written in Rust with [hayai](https://github.com/yvescomputer/hayai).
 
 ## Sign in
 
 - **Hosted:** press **Sign in** and allow it in the browser.
 - **Your own server on this computer:** press **Use SupoClip on this computer**. It shows up when SupoClip runs on port 8000.
-- **Your own server elsewhere:** press **Use your own server** and enter the address you open SupoClip with.
+- **Your own server elsewhere:** press **Use your own server** and enter the address you open SupoClip with. **Check connection** checks the server and its API without opening a browser. **Connect** starts sign-in.
 
 The app is an OAuth client of its own (`supoclip-desktop`, PKCE), so there is no API key to copy. The system's keychain holds an access
 token for an hour and a refresh token that changes with every use. Each computer can be signed out on the web, at Settings →
 Agents & API. A password
 reset or a new email address signs all of them out. A self-hosted server needs a version with `GET /oauth/desktop`, and `BACKEND_AUTH_SECRET` set as in `.env.example`.
 Plain `http` is only accepted for this computer and private networks.
+
+### Set up a new local server
+
+1. Get a fresh copy of the [SupoClip source](https://github.com/FujiwaraChoki/supoclip). Start Docker with Compose V2 and Ollama with a model installed. The model must be reachable from Docker. See the [setup guide](../docs/setup.md#choose-a-clip-selection-model) for model and network settings.
+2. From the sign-in screen choose **Use your own server → Set up on this computer**. Select the folder containing `docker-compose.yml` and enter the model name as shown by `ollama list`. **Check requirements** verifies Docker, Compose and the model on the local Ollama server.
+3. **Prepare folder** creates a new `.env` with separate random secrets, local Whisper transcription and Ollama for clip selection. Review it before continuing. An existing `.env` is left untouched.
+4. Only continue if you trust the selected source. **Build and start** runs Docker Compose in the default local context, downloads images and opens the ports in the Compose file. The first build can take several minutes.
+5. Choose **Sign in on this computer**. Create your account in the browser if needed. The services keep running after you quit the app.
+
+If the build fails, check Docker and run `docker compose ps` and `docker compose logs` in that folder. Retry with the same settings. For a server you already run, use **Look again** or enter its address. Use the [update guide](../docs/setup.md#update-supoclip) to update an existing installation.
+
+## Get started
+
+Choose **Show me around** on your first visit. Replay the tours under **Settings → Tours and help**.
+
+- In **New project**, paste a link or drop a video. Pick a workflow and choose a time range, captions, framing and a reusable preset. Eligible streams can keep producing clips while live.
+- In **Library**, search, sort or filter projects. Open a project to play clips, trim, split, merge, change captions, download files or share a link. Open the full visual clip studio in your browser for timeline editing.
+- Use **Post** on a clip to publish or schedule it. Connect an account first under **All tools → Social accounts**. Check **Calendar** for delivery status and **Analytics** for performance.
+- On servers that sell plans, visit **Settings → Plan** to compare prices and usage. Choose a plan and billing interval, then review and confirm on the website. Return to the app to refresh your plan.
+
+The app works in your personal workspace. **All tools** also links to team workspaces, AI chat, account settings and other pages on your server. The browser has its own session and may ask you to sign in. Check the account and workspace before confirming a purchase.
 
 ## What it reports
 
@@ -86,6 +103,21 @@ newest release within 15 minutes. If one system fails, nothing is published and 
 
 Windows and Linux files are not signed, so Windows warns whoever opens the app for the first time.
 
+## Shared icons
+
+The desktop app uses the web app’s [Soft Cut icons](../frontend/src/components/icons/index.tsx).
+The SVGs in `src/ui/icons.rs` are generated from the React components and checked into Git so a desktop build can run without Node.
+Use `icons::LIBRARY` at small sizes and `icons::large::LIBRARY` at 20 pixels and up when a detailed drawing exists.
+
+After changing the web icons, run the following from the repository root and include the updated Rust file with your changes.
+
+```bash
+cd frontend
+pnpm exec vitest run src/components/icons/desktop.test.tsx -u
+```
+
+The regular frontend test suite checks that the two sets stay in sync.
+
 ## The pictures on the sign-in screen
 
 `assets/studio.svg` is a drawing of nobody in particular. The four JPEGs are made from it: `studio.jpg` is all of it, and the clips are
@@ -106,6 +138,11 @@ cut "split[a][b];[a]crop=640:569:196:90,scale=360:320[x];[b]crop=640:569:766:90,
 |---|---|
 | `src/api.rs` | The REST API. The tokens are only ever sent to the server itself, never to storage |
 | `src/auth.rs` | Signing in with the browser, finding a server |
+| `src/setup.rs` | Checking a server and starting a new local installation |
+| `src/options.rs` | Workflows, presets, uploads of logos and fonts, and live sessions |
+| `src/clips.rs` | Editing, sharing and exporting projects |
+| `src/plans.rs` | Plan comparisons and checkout links |
+| `src/publishing.rs` | Social accounts, calendar, posts and analytics |
 | `src/upload.rs` | Sending a file, in parts where the server has a bucket |
 | `src/store.rs` | What the app knows and can do |
 | `src/ui/` | The window; `signin.rs` is the way in, `paint.rs` the greys |

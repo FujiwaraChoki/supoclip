@@ -10,6 +10,7 @@ import {
   AnalyticsIcon, CalendarIcon, ChatIcon, EnterIcon, type Icon, LibraryIcon, LoadingIcon,
   PlugIcon, PlusIcon, RecapIcon, SearchIcon, SeriesPartsIcon, SettingsIcon, ShareIcon, ShieldIcon, TeamIcon, TopicIcon, TrailerIcon,
 } from "@/components/icons";
+import { monetizationEnabled } from "@/lib/monetization";
 import { useSession } from "@/lib/auth-client";
 import { useAgentStatus } from "@/hooks/use-agent-status";
 import { chatVisible } from "@/lib/agent";
@@ -156,7 +157,11 @@ export function AppShell({ children, tour }: { children: React.ReactNode; /** Se
     && (moveNotice === "open" || agentStatus?.chat_move === "new");
   const toursWait = agentStatus === undefined || showMoveNotice || moveNotice !== "waiting";
   const skipTours = useMemo(
-    () => [...(guided ? PEBBLE_SKIPS_TOURS : []), ...(agentStatus?.has_chats ? CHATTERS_SKIP_TOURS : [])],
+    () => [
+      ...(guided ? PEBBLE_SKIPS_TOURS : []),
+      ...(agentStatus?.has_chats ? CHATTERS_SKIP_TOURS : []),
+      ...(monetizationEnabled ? [] : ["redesign"]),
+    ],
     [guided, agentStatus?.has_chats],
   );
 
@@ -262,12 +267,13 @@ export function AppShell({ children, tour }: { children: React.ReactNode; /** Se
       {showMoveNotice ? <ChatMoved busy={Boolean(tour?.busy)} onOpen={openMoveNotice} onDone={endMoveNotice} /> : null}
       {Boolean(user) && !immersive && !pebbleGuiding ? (
         <FeatureTourHost
+          key={user?.id}
           enabled
           skip={skipTours}
           pathname={pathname}
           navigate={navigate}
           canStart={tour !== undefined && TOUR_PAGES.includes(pathname) && !toursWait}
-          canGreet={!showMoveNotice && !pathname.startsWith("/admin")}
+          canGreet={!toursWait && !paletteOpen && !pathname.startsWith("/admin")}
           busy={tour?.busy}
           onWorkflow={tour?.onWorkflow}
           onEnd={tour?.onEnd}

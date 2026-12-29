@@ -51,7 +51,7 @@
   },
   "alpha": {
     "title": "O que saber sobre a versão alfa",
-    "web": "O Clip Studio, a publicação e o calendário abrem no navegador.",
+    "web": "Publique e agende clipes no app. O Clip Studio e o chat com IA abrem no navegador.",
     "updates": "O app se atualiza sozinho. Reinicie-o quando uma nova versão estiver pronta.",
     "server": "Ele funciona com a sua conta daqui ou com o seu próprio servidor SupoClip. Você entra pelo navegador.",
     "source": "O código-fonte do app está <link>no GitHub</link>."
