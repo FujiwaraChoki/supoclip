@@ -9,8 +9,10 @@ streaks of an edge interpolation are left, and the patch ends in a soft edge.
 from __future__ import annotations
 
 import hashlib
+import mmap
 import os
 import subprocess
+import tempfile
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, replace
@@ -268,6 +270,123 @@ def boxes_from_samples(samples: Sequence[Tuple[float, Sequence[Rect]]], duration
     return boxes
 
 
+class _MappedStrips:
+    """Read-only mmap view over decoded BGR strips, dropping mapped PTEs behind each reader."""
+
+    def __init__(self, raw_file: Any, count: int, strip_h: int, width: int):
+        self._file: Any = None
+        self._mm: Optional[mmap.mmap] = None
+        self._arr: Optional[np.ndarray] = None
+        self._count = count
+        self._size = strip_h * width * 3
+        self._page = mmap.PAGESIZE
+        self._evict = hasattr(mmap.mmap, "madvise") and hasattr(mmap, "MADV_DONTNEED")
+        self._local = threading.local()
+        mm = mmap.mmap(raw_file.fileno(), count * self._size, access=mmap.ACCESS_READ)
+        try:
+            if hasattr(mm, "madvise") and hasattr(mmap, "MADV_SEQUENTIAL"):
+                try:
+                    mm.madvise(mmap.MADV_SEQUENTIAL)
+                except OSError:
+                    pass
+            arr = np.frombuffer(mm, dtype=np.uint8, count=count * self._size).reshape(count, strip_h, width, 3)
+        except Exception:
+            mm.close()
+            raise
+        self._mm = mm
+        self._arr = arr
+        self._file = raw_file
+
+    def _evict_slot(self, slot: int) -> None:
+        if not self._evict or self._mm is None:
+            return
+        start = slot * self._size
+        end = start + self._size
+        # Page-align strictly inside the frame so adjacent frames' shared edge pages stay mapped.
+        p_start = ((start + self._page - 1) // self._page) * self._page
+        p_end = (end // self._page) * self._page
+        if p_end > p_start:
+            try:
+                self._mm.madvise(mmap.MADV_DONTNEED, p_start, p_end - p_start)
+            except OSError:
+                pass
+
+    def __len__(self) -> int:
+        return self._count
+
+    def __getitem__(self, index: int) -> np.ndarray:
+        if index < 0:
+            index += self._count
+        if not 0 <= index < self._count:
+            raise IndexError(index)
+        if self._arr is None:
+            raise ValueError("decoded strip buffer is closed")
+        if self._evict:
+            prev = getattr(self._local, "prev_slot", None)
+            if prev is not None and prev != index:
+                self._evict_slot(prev)
+            self._local.prev_slot = index
+        return self._arr[index]
+
+    def close(self) -> None:
+        self._arr = None
+        if self._mm is not None:
+            try:
+                self._mm.close()
+            except BufferError:
+                pass
+            self._mm = None
+        if self._file is not None:
+            self._file.close()
+            self._file = None
+
+    def __del__(self) -> None:
+        self.close()
+
+
+def _decode_caption_strips(command: List[str], strip_h: int) -> Any:
+    """Decode raw BGR strips through an unlinked temp file + mmap, avoiding capture_output pipe copies."""
+    size = TRACK_WIDTH * strip_h * 3
+    try:
+        raw_file = tempfile.TemporaryFile(prefix="caption_track_")
+    except OSError:
+        result = subprocess.run(command, capture_output=True, timeout=300)
+        stdout = getattr(result, "stdout", None) or b""
+        count = len(stdout) // size
+        if result.returncode != 0 or not count:
+            reason = (getattr(result, "stderr", None) or b"").decode("utf-8", "replace").strip()[-300:]
+            raise RuntimeError(f"the caption rows could not be decoded: {reason or 'no frames'}")
+        return np.frombuffer(stdout[:count * size], dtype=np.uint8).reshape(count, strip_h, TRACK_WIDTH, 3)
+
+    try:
+        result = subprocess.run(command, stdout=raw_file, stderr=subprocess.PIPE, timeout=300)
+        file_bytes = os.fstat(raw_file.fileno()).st_size
+        if not file_bytes and getattr(result, "stdout", None):
+            stdout = result.stdout
+            count = len(stdout) // size
+            if result.returncode != 0 or not count:
+                reason = (getattr(result, "stderr", None) or b"").decode("utf-8", "replace").strip()[-300:]
+                raise RuntimeError(f"the caption rows could not be decoded: {reason or 'no frames'}")
+            return np.frombuffer(stdout[:count * size], dtype=np.uint8).reshape(count, strip_h, TRACK_WIDTH, 3)
+        count = file_bytes // size
+        if result.returncode != 0 or not count:
+            reason = (getattr(result, "stderr", None) or b"").decode("utf-8", "replace").strip()[-300:]
+            raise RuntimeError(f"the caption rows could not be decoded: {reason or 'no frames'}")
+        try:
+            strips = _MappedStrips(raw_file, count, strip_h, TRACK_WIDTH)
+            raw_file = None  # owned by strips
+            return strips
+        except (OSError, ValueError):
+            raw_file.seek(0)
+            data = raw_file.read(count * size)
+            if len(data) < count * size:
+                raise RuntimeError("the caption rows could not be decoded: truncated frame buffer")
+            return np.frombuffer(data, dtype=np.uint8).reshape(count, strip_h, TRACK_WIDTH, 3)
+    finally:
+        if raw_file is not None:
+            raw_file.close()
+
+
 def track_caption_boxes(
     video_path: Path, band: Tuple[float, float], columns: Tuple[float, float], width: int, height: int,
     duration: float, detect: Callable[[np.ndarray], Sequence[Rect]] = detect_text, *,
@@ -290,25 +409,21 @@ def track_caption_boxes(
           f"scale={TRACK_WIDTH}:{strip_h}:flags=area,format=bgr24")
     if keep_ranges and len(keep_ranges) >= 2:
         in_args, flt_args = build_analysis_range_args(video_path, keep_ranges, vf, output_offsets)
+        filter_thread_args = ["-filter_complex_threads", "1"]
     else:
         seek = ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}"] if clip_duration is not None else []
         in_args, flt_args = [*seek, "-i", str(video_path)], ["-vf", vf]
-    result = subprocess.run(
-        ["ffmpeg", "-v", "error", "-nostdin", *fast_decode_input_args(), *in_args, "-an", "-sn", *flt_args,
-         "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
-        capture_output=True, timeout=300,
+        filter_thread_args = ["-filter_threads", "1"]
+    strips = _decode_caption_strips(
+        ["ffmpeg", "-v", "error", "-nostdin", *filter_thread_args, *fast_decode_input_args(), *in_args,
+         "-an", "-sn", *flt_args, "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
+        strip_h,
     )
-    size = TRACK_WIDTH * strip_h * 3
-    count = len(result.stdout) // size
-    if result.returncode != 0 or not count:
-        reason = result.stderr.decode("utf-8", "replace").strip()[-300:]
-        raise RuntimeError(f"the caption rows could not be decoded: {reason or 'no frames'}")
-    strips = np.frombuffer(result.stdout[:count * size], dtype=np.uint8).reshape(count, strip_h, TRACK_WIDTH, 3)
     # A held picture is looked at once.
     first_of: List[int] = []
     previous: Optional[np.ndarray] = None
-    for index, strip in enumerate(strips):
-        thumb = dedup_thumb(strip)
+    for index in range(len(strips)):
+        thumb = dedup_thumb(strips[index])
         if same_picture(thumb, previous):
             first_of.append(first_of[-1])
         else:
@@ -317,6 +432,8 @@ def track_caption_boxes(
     todo = sorted(set(first_of))
     with ContextPool(max_workers=min(4, max(1, (os.cpu_count() or 2) // 2))) as pool:
         found = dict(zip(todo, pool.map(lambda index: list(detect(strips[index])), todo)))
+    if hasattr(strips, "close"):
+        strips.close()
     aspect = width / height
     span = (bottom - top) / height
     lines = {
