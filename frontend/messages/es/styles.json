@@ -259,6 +259,7 @@
     "name": "Nombre del preajuste",
     "rename": "Cambiar el nombre de {name}",
     "from": "{count, plural, one {Aprendido de un clip} other {Aprendido de # clips}}",
+    "limits": "Un preajuste todavía no puede hacer esto: {limits}",
     "noLimits": "Todo lo que vimos en estos clips se puede reproducir.",
     "remove": "Quitar",
     "removeStyle": "Quitar {name}",

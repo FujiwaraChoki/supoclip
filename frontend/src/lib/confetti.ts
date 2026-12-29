@@ -30,9 +30,9 @@ export function celebrate(origin?: { x: number; y: number }, kind: "paper" | "do
   // One burst, from where it was earned: up and out of the button.
   const from = origin ?? { x: width / 2, y: height / 2 };
   const dots = kind === "dots";
-  const pieces: Piece[] = Array.from({ length: dots ? 220 : 90 }, () => {
+  const pieces: Piece[] = Array.from({ length: dots ? 340 : 90 }, () => {
     const direction = -Math.PI / 2 + (Math.random() - 0.5) * (dots ? 2.6 : 2.2);
-    const speed = dots ? 5 + Math.random() * 15 : 13 * (0.55 + Math.random() * 0.6);
+    const speed = dots ? 6 + Math.random() * 24 : 13 * (0.55 + Math.random() * 0.6);
     return {
       x: from.x,
       y: from.y,
@@ -41,8 +41,8 @@ export function celebrate(origin?: { x: number; y: number }, kind: "paper" | "do
       spin: (Math.random() - 0.5) * 0.4,
       angle: Math.random() * Math.PI,
       ...(dots
-        // `size` is 2.5 times the radius: mostly specks, a few you can make out.
-        ? { size: 3.5 + Math.random() ** 2 * 7, ...DOTS[Math.floor(Math.random() * DOTS.length)], round: true }
+        // `size` is 2.5 times the radius: many specks, and enough big ones to see from the other end of the room.
+        ? { size: 5 + Math.random() ** 2 * 14, ...DOTS[Math.floor(Math.random() * DOTS.length)], round: true }
         : { size: 6 + Math.random() * 6, color: COLORS[Math.floor(Math.random() * COLORS.length)], round: Math.random() < 0.3 }),
     };
   });

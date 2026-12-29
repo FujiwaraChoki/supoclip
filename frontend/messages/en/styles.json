@@ -259,6 +259,7 @@
     "name": "Preset name",
     "rename": "Rename {name}",
     "from": "{count, plural, one {Learned from one clip} other {Learned from # clips}}",
+    "limits": "A preset can't do this yet: {limits}",
     "noLimits": "Everything we saw in these clips can be matched.",
     "remove": "Remove",
     "removeStyle": "Remove {name}",

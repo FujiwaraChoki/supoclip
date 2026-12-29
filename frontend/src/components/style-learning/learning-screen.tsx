@@ -63,9 +63,10 @@ function Screen({ run, reduced, onDone, onLeave }: { run: LearningRun; reduced: 
     const dots = (again: boolean) => (reduced ? null : createGalaxy({
       host: element, box: wordsBox.current!,
       clips: first.clips.map((clip) => ({
-        id: clip.id, poster: clip.has_poster ? posterUrl(first.id, clip.id) : null, video: clip.has_video ? videoUrl(first.id, clip.id) : null,
+        id: clip.id, poster: clip.has_poster ? posterUrl(first.id, clip.id) : null, video: again && clip.has_video ? videoUrl(first.id, clip.id) : null,
       })),
-      // The calm version takes over at once. A graphics card that only restarted gets one more chance.
+      // The calm version takes over at once. A graphics card that only restarted gets one more chance,
+      // without playing the clips: some lose the context over a video.
       onLost: (tooSlow) => {
         setCalm(true);
         playing.moveTo(CALM);

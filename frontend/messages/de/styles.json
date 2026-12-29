@@ -259,6 +259,7 @@
     "name": "Name der Vorlage",
     "rename": "{name} umbenennen",
     "from": "{count, plural, one {Aus einem Clip gelernt} other {Aus # Clips gelernt}}",
+    "limits": "Das kann eine Vorlage noch nicht: {limits}",
     "noLimits": "Alles, was wir in diesen Clips gesehen haben, lässt sich nachmachen.",
     "remove": "Entfernen",
     "removeStyle": "{name} entfernen",
