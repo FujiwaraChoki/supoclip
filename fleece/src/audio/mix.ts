@@ -141,7 +141,14 @@ async function mixStems(video: ResolvedVideo, voicePath: string, voiceLufs: numb
     chains.push(`[${count++}:a:0]aresample=${RATE},${FORMAT},${repeat}${exact},volume=${toWorkingLevel(musicLufs)}dB,volume=${music.volume}${fades}[music]`);
     if (music.duck) {
       // About 9 dB down while someone speaks, back within half a second.
-      chains.push("[music][key]sidechaincompress=threshold=0.04:ratio=4:knee=4:attack=20:release=400:detection=rms[ducked]");
+      // sidechaincompress can stop when one input ends while the other still has samples
+      // queued. Matching block sizes keep both inputs in step through the end of the music.
+      const blocks = "asetnsamples=n=1024:p=0";
+      chains.push(
+        `[music]${blocks}[bed]`,
+        `[key]${blocks}[control]`,
+        "[bed][control]sidechaincompress=threshold=0.04:ratio=4:knee=4:attack=20:release=400:detection=rms[ducked]",
+      );
       buses.push("[ducked]");
     } else buses.push("[music]");
   }

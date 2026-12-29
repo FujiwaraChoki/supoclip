@@ -101,11 +101,20 @@ test("the default encoder keeps detail and frame timing across hard cuts at uplo
     .filter((frame: { media_type: string }) => frame.media_type === "video");
   assert.equal(frames.length, 90);
   assert.ok(frames[0].key_frame && frames.slice(1, 61).some((frame: { key_frame: number }) => frame.key_frame));
-  assert.ok(frames.some((frame: { pict_type: string }) => frame.pict_type === "B"));
+  assert.ok(frames.every((frame: { pict_type: string }) => ["I", "P"].includes(frame.pict_type)));
   const stats = ffmpeg("-i", src, "-i", out, "-filter_complex", "[0:v][1:v]ssim=stats_file=-", "-an", "-f", "null", "-").toString();
   const scores = Array.from(stats.matchAll(/All:([\d.]+)/g), (match) => Number(match[1]));
   assert.equal(scores.length, frames.length);
   assert.ok(Math.min(...scores) > 0.98, `lowest frame SSIM ${Math.min(...scores)}`);
+});
+
+test("an explicit preset and higher compression keep bidirectional prediction", async () => {
+  for (const options of [{ preset: "superfast" }, { crf: 28 }] as const) {
+    const out = await render(makeVideo([fit(at("counter.mp4"), 0, 1.5)], small), undefined, options);
+    const frames = ffprobe(out, "frame=pict_type").frames;
+    assert.ok(frames.some((frame: { pict_type: string }) => frame.pict_type === "B"));
+    assert.deepEqual(readCounter(out, FIT_CROP), range(0, 45));
+  }
 });
 
 test("rotated, anamorphic and odd-sized sources keep their shape", async () => {
@@ -283,18 +292,33 @@ test("an export logo follows the same root and overwrite checks as source footag
 
 test("thin coloured overlay edges keep full chroma saturation and untouched footage stays lossless", async () => {
   // A 1px bright yellow line on pure transparent over blue: naive 4:2:0 subsampling dilutes its chroma toward neutral grey (U~118),
-  // whereas alpha-weighted 4:2:0 preserves the exact 50/50 blend (U~89).
-  ffmpeg("-f", "lavfi", "-i", "color=black@0:s=540x960:r=30:d=0.2,format=rgba,drawbox=20:271:500:1:color=0xFFE600@1.0:t=fill:replace=1", "-c:v", "png", "-pix_fmt", "rgba", at("thin.mov"));
+  // whereas alpha-weighted 4:2:0 preserves the exact 50/50 blend (U~89). Also verify BT.709 limited-range white/black luma (235/16)
+  // and exact 2x2 box isolation between adjacent contrasting strokes (rows 300..301 green vs row 302 pink).
+  ffmpeg("-f", "lavfi", "-i",
+    "color=black@0:s=540x960:r=30:d=0.2,format=rgba,"
+    + "drawbox=20:160:200:40:color=white@1.0:t=fill:replace=1,"
+    + "drawbox=260:160:200:40:color=black@1.0:t=fill:replace=1,"
+    + "drawbox=20:271:500:1:color=0xFFE600@1.0:t=fill:replace=1,"
+    + "drawbox=20:300:500:2:color=0x00FF80@0.3:t=fill:replace=1,"
+    + "drawbox=20:302:500:1:color=0xFF00AA@0.7:t=fill:replace=1",
+    "-c:v", "png", "-pix_fmt", "rgba", at("thin.mov"));
   ffmpeg("-f", "lavfi", "-i", "color=0x305080:s=540x960:r=30:d=0.2,scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd,format=yuv420p,setparams=colorspace=bt709:range=tv", ...encode, at("solid-blue.mp4"));
   const video = makeVideo([makeClip(at("solid-blue.mp4"), 0, 0.2, 0)], small);
   const graph = await buildGraph(video, at("thin.mov"), { first: 0, frames: 2 }, 2);
   const raw = ffmpeg("-filter_complex_threads", "2", ...graph.inputs, "-filter_complex", graph.chains.join(";"), "-map", "[picture]", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-");
   const w = 540, h = 960;
+  const yAt = (x: number, y: number) => raw[y * w + x]!;
   const uAt = (cx: number, cy: number) => raw[w * h + cy * (w / 2) + cx]!;
   const vAt = (cx: number, cy: number) => raw[w * h + (w * h) / 4 + cy * (w / 2) + cx]!;
+  // Pure white and black stay in BT.709 limited range (235 and 16, not full-range 255/0).
+  assert.equal(yAt(100, 180), 235, `white Y=${yAt(100, 180)}, expected 235`);
+  assert.equal(yAt(360, 180), 16, `black Y=${yAt(360, 180)}, expected 16`);
   // Row 271 (cy = 135) is 50% yellow (U~25, V~148) + 50% blue (U~153, V~113) -> U~89, V~130 (naive 4:2:0 gives U~118).
   assert.ok(Math.abs(uAt(100, 135) - 89) <= 2, `1px yellow line U=${uAt(100, 135)}, expected ~89`);
   assert.ok(Math.abs(vAt(100, 135) - 130) <= 2, `1px yellow line V=${vAt(100, 135)}, expected ~130`);
+  // Row 302 (cy = 151) is 1px pink@0.7 adjacent to green@0.3 on rows 300..301: 2x2 box keeps pink chroma isolated (U~161, V~155; 4-tap bilinear bleeds to V~145).
+  assert.ok(Math.abs(uAt(100, 151) - 161) <= 2, `adjacent 1px pink U=${uAt(100, 151)}, expected ~161`);
+  assert.ok(Math.abs(vAt(100, 151) - 155) <= 2, `adjacent 1px pink V=${vAt(100, 151)}, expected ~155`);
   // Adjacent untouched row (cy = 134) keeps the exact source chroma with no ringing or shift.
   assert.equal(uAt(100, 134), uAt(100, 50));
   assert.equal(vAt(100, 134), vAt(100, 50));
@@ -317,6 +341,37 @@ test("a one-frame overlay appears exactly once even at the end of a hold", async
   await held.finish([...Array(29).fill(blank), white], 540, 960, 30);
   const last = await render(video, at("last-frame.mov"));
   assert.deepEqual(readCounter(last, FIT_CROP), [...range(0, 29), 1023]);
+});
+
+test("dual-track coalesced active holds preserve exact switch and final-frame timing", async () => {
+  const picture = (name: string, size: string, box: string): Buffer => {
+    ffmpeg("-f", "lavfi", "-i", `color=black@0:s=${size},format=rgba${box}`, "-frames:v", "1", at(name));
+    return readFileSync(at(name));
+  };
+  const movie = await PngMovie.create(at("dual-holds.mov"));
+  const blank = await movie.store(picture("dh-blank.png", "540x960", ""), { top: 960, bottom: 0 });
+  const topFull = await movie.store(picture("dh-top.png", "540x960", ",drawbox=0:120:540:80:color=0xFF7A00:t=fill:replace=1"), { top: 120, bottom: 200 });
+  const strip = { top: 680, height: 160 };
+  const capA = await movie.store(picture("dh-capa.png", "540x160", ",drawbox=0:40:540:80:color=0x00A0FF:t=fill:replace=1"), { top: 720, bottom: 800 });
+  const capB = await movie.store(picture("dh-capb.png", "540x160", ",drawbox=0:40:540:80:color=0x00E060:t=fill:replace=1"), { top: 720, bottom: 800 });
+  capA.narrow = true;
+  capB.narrow = true;
+  // 40f full-track hold (0..39), 49f strip-track hold (40..88), 1f final frame (89).
+  await movie.finish(
+    [...Array(40).fill(topFull), ...Array(49).fill(capA), capB],
+    540, 960, 30,
+    { strip, blank },
+  );
+  const out = await render(makeVideo([fit(at("counter.mp4"), 0, 3)], small), at("dual-holds.mov"));
+  const seen = (frame: number) => {
+    const rgb = rgbFrame(out, frame);
+    const label = (y: number) => {
+      const [r, g, b] = rgb.subarray((y * 540 + 270) * 3);
+      return r! > 200 && b! < 60 ? "top" : b! > 200 && r! < 60 ? "capA" : g! > 190 && r! < 60 ? "capB" : "-";
+    };
+    return `${label(160)} ${label(760)}`;
+  };
+  assert.deepEqual([0, 39, 40, 88, 89].map(seen), ["top -", "top -", "- capA", "- capA", "- capB"]);
 });
 
 test("distant bands on one track are time-trimmed and cropped independently without leaking across gaps", async () => {

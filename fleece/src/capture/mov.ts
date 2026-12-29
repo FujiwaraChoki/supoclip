@@ -37,7 +37,7 @@ export class PngMovie {
     // PNG dimensions must stay constant within a video stream. When we need both sizes, the tracks share
     // a clock and the inactive one shows a transparent picture.
     const bands = cutBands(frames, height);
-    const tracks = [{ frames, height }];
+    const tracks: TrackInput[] = [{ frames, height, narrow: false }];
     let parts: Band[] = bands;
     if (captions && frames.some((f) => f.narrow)) {
       const { strip, blank } = captions;
@@ -59,7 +59,7 @@ export class PngMovie {
       else tracks.pop();
       if (parts.some((b) => b.strip)) {
         const small = await this.store(blankPng(width, strip.height), { top: strip.height, bottom: 0 });
-        tracks.push({ frames: frames.map((f) => f.narrow ? f : small), height: strip.height });
+        tracks.push({ frames: frames.map((f) => f.narrow ? f : small), height: strip.height, narrow: true });
       }
     }
     await writeAll(this.#file, fileHeader(this.#end), 0);
@@ -74,12 +74,28 @@ export class PngMovie {
   }
 }
 
-/** A picture and the number of frames it stays. The last frame stands alone: programs disagree on how long a last picture lasts. */
-function shown(frames: Stored[], longest: number): { picture: Stored; frames: number }[] {
+interface TrackInput { frames: Stored[]; height: number; narrow: boolean }
+
+/**
+ * A picture and the number of frames it stays. The last frame stands alone: programs disagree on how long a last
+ * picture lasts. On dual-track movies, `dual` keeps inactive blanks short (15 frames) so the demuxer stays paced
+ * without buffering the active track, breaks runs at band boundaries, and lets active holds run long (up to 60 frames
+ * while the other track still has future bands, or unbounded once the other track is done) so FFmpeg does not
+ * repeatedly decode and convert identical active frames.
+ */
+function shown(
+  frames: Stored[],
+  dual?: { active: Uint8Array; breaks: Set<number>; otherLastTo: number },
+): { picture: Stored; frames: number }[] {
   const runs: { picture: Stored; frames: number }[] = [];
   frames.forEach((picture, i) => {
     const last = runs.at(-1);
-    if (last?.picture === picture && i < frames.length - 1 && last.frames < longest) last.frames++;
+    const longest = !dual
+      ? Infinity
+      : dual.active[i]
+        ? (i >= dual.otherLastTo ? Infinity : 60)
+        : 15;
+    if (last?.picture === picture && i < frames.length - 1 && last.frames < longest && !dual?.breaks.has(i)) last.frames++;
     else runs.push({ picture, frames: 1 });
   });
   return runs;
@@ -103,16 +119,33 @@ function fileHeader(end: number): Buffer {
   return Buffer.concat([atom("ftyp", text("qt  "), u32(0x200), text("qt  ")), data]);
 }
 
-function movieTable(tracks: { frames: Stored[]; height: number }[], width: number, fps: number, bands: Band[]): Buffer {
+function movieTable(tracks: TrackInput[], width: number, fps: number, bands: Band[]): Buffer {
   // Each frame lasts 1000 units, which also gives 29.97 its exact place.
   const timescale = Math.round(fps * 1000);
   const duration = tracks[0]!.frames.length * 1000;
   const comment = text(JSON.stringify({ bands }));
+  const dualTrack = tracks.length > 1;
   return atom("moov",
     atom("mvhd", u32(0, 0, 0, timescale, duration, 0x10000), u16(0x100), Buffer.alloc(10), matrix, Buffer.alloc(24), u32(tracks.length + 1)),
-    // The fps filter reads one sample ahead. With two interleaved tracks, an arbitrarily long hold on one
-    // would queue the other track in memory until the end of the hold.
-    ...tracks.map(({ frames, height }, i) => track(shown(frames, tracks.length > 1 ? 15 : Infinity), i + 1, width, height, timescale, duration)),
+    ...tracks.map(({ frames, height, narrow }, i) => {
+      let dual: { active: Uint8Array; breaks: Set<number>; otherLastTo: number } | undefined;
+      if (dualTrack) {
+        const active = new Uint8Array(frames.length);
+        const breaks = new Set<number>();
+        let otherLastTo = 0;
+        for (const band of bands) {
+          if (!!band.strip === narrow) {
+            active.fill(1, band.from, band.to);
+            breaks.add(band.from);
+            breaks.add(band.to);
+          } else if (band.to > otherLastTo) {
+            otherLastTo = band.to;
+          }
+        }
+        dual = { active, breaks, otherLastTo };
+      }
+      return track(shown(frames, dual), i + 1, width, height, timescale, duration);
+    }),
     atom("udta", atom("\u00a9cmt", u16(comment.length, 0), comment)));
 }
 
