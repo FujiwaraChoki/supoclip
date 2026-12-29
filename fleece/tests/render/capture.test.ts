@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { createBrowser, openBrowser, type Browser } from "../../src/capture/browser.ts";
 import { captureFrames, captureOverlay, inspectLayers } from "../../src/capture/index.ts";
-import { drawOverlay, type Film } from "../../src/capture/overlay.ts";
+import { drawOverlay, pageSource, type Film } from "../../src/capture/overlay.ts";
 import { ChromeGone } from "../../src/capture/cdp.ts";
 import { drawFrames, inspectPage } from "../../src/capture/stills.ts";
 import { FleeceError } from "../../src/errors.ts";
@@ -383,4 +383,37 @@ test("a fault is reported once, at its largest", async () => {
   const grows = { ...source, runtime: source.runtime.replace("inspect(seconds) {", 'inspect(seconds) { return [{ code: "text-cut-off", severity: "error", layer: "price", message: `Runs ${Math.round(seconds * 10)} px out.`, fix: "f" }];') };
   const problems = await inspectPage(film, grows, [1, 2, 1.5], { browser });
   assert.deepEqual(problems.map((p) => p.message), ["Runs 20 px out."]);
+});
+
+test("the real runtime skips holds without redundant photographs and stays exact after inspect", async () => {
+  const { template, problems } = parseTemplate(`<template-info name="hold" version="1" kind="scene" min="0.2s" max="9s" regions="top" use="A test."></template-info>
+    <prop name="text" type="text" max="40" required lands>The text.</prop>
+    <example duration="2">{ "props": { "text": "Hello" }, "at": { "text": 0.8 } }</example>
+    <style>.k { display: inline-block } .k.on { color: var(--accent); animation: strike 0.16s ease-out } @keyframes strike { from { scale: 1.08 } }</style>
+    <scene><div class="loud"><span class="k" on="@text">{{text}}</span></div></scene>`);
+  assert.ok(template, JSON.stringify(problems));
+  const anchors = { text: 0.8 };
+  const { expanded } = expandTemplate(template, { props: { text: "Steady" }, anchors, duration: 2.4, where: "hold", scene: "hold" });
+  const video: ResolvedVideo = {
+    ...realVideo(),
+    frames: 72,
+    duration: 2.4,
+    layers: [{ id: "hold", kind: "scene", template: template!, start: 0, end: 2.4, box: { x: 60, y: 200, w: 960, h: 400 }, region: "top", colors: {}, props: { text: "Steady" }, anchors, expanded: expanded! }],
+  };
+  await browser.withPage(pageSource(video), video, {}, async (page) => {
+    const pictures: string[] = [];
+    let last = "";
+    for (let f = 0; f < 66; f++) pictures.push(last = (await page.picture(f / 30)) ?? last);
+    const changes = pictures.filter((pic, i) => pic !== pictures[i - 1]).length;
+    // Frame 0, then the 0.16 s CSS animation at 0.8 s: no extra photographs during the holds before or after.
+    assert.equal(page.photographs, changes, `${page.photographs} photographs for ${changes} distinct frames`);
+    assert.ok(changes <= 8, `expected <= 8 distinct frames, got ${changes}`);
+    // Interleaving inspect() must invalidate the cached hold so picture() still returns the inspected frame.
+    await page.inspect(1.2);
+    assert.equal(await page.picture(1.2), pictures[36]);
+    for (const f of [0, 12, 24, 26, 29, 36, 60]) {
+      page.forget();
+      assert.equal(await page.picture(f / 30), pictures[f], `frame ${f}`);
+    }
+  });
 });
