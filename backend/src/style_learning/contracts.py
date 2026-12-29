@@ -31,7 +31,7 @@ MAX_ATTEMPTS = 3
 HEARTBEAT_SECONDS = 15
 STALE_AFTER_SECONDS = 90            # a run whose heartbeat is older is taken over
 
-LEARNER_MODEL = "claude-sonnet-5-5"
+LEARNER_MODEL = "claude-sonnet-5-6"
 
 # The languages of the app: what the learner writes and the email come in the run's.
 LOCALES = ("en", "es", "pt", "de", "zh", "id")
