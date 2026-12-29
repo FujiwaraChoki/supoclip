@@ -530,7 +530,7 @@
       const timing = a.effect?.getComputedTiming();
       const delay = Number(timing?.delay ?? 0);
       const end = Number(timing?.endTime);
-      const local = ms - onOffset;
+      const local = Math.round((ms - onOffset) * 1e3) / 1e3;
       const time = local < delay && delay > 0 ? 0 : Math.min(local, end);
       if (a.playState !== "paused") { a.pause(); changed = true; }
       if (a.currentTime !== time) { a.currentTime = time; changed = true; }
@@ -565,7 +565,7 @@
         continue;
       }
       next = Math.min(next, layer.end);
-      const ms = time - layer.start;
+      const ms = Math.round((time - layer.start) * 1e3) / 1e3;
       for (const tick of layer.ticks) {
         const res = tick(ms);
         if (res.changed) changed = true;
@@ -584,10 +584,9 @@
             // raster/subpixel state; detaching just that element resets it without clearing the whole page every frame.
             if (!motion.constant && motion.now !== null) {
               const target = /** @type {KeyframeEffect | null} */ (motion.animation.effect)?.target;
-              if (target instanceof HTMLElement) {
-                (reset ??= new Set()).add(target);
-                if (layer.hasCss) layer.cssDirty = true;
-              }
+              const resetTarget = target instanceof HTMLElement ? target : layer.host;
+              (reset ??= new Set()).add(resetTarget);
+              if (layer.hasCss) layer.cssDirty = true;
             }
           } else {
             motion.animation.currentTime = now;
@@ -613,7 +612,7 @@
 
     if (activeCss) {
       for (const layer of activeCss) {
-        const res = seekCss(layer, time - layer.start);
+        const res = seekCss(layer, Math.round((time - layer.start) * 1e3) / 1e3);
         if (res.changed) changed = true;
         if (res.next < Infinity) next = Math.min(next, layer.start + res.next);
       }
@@ -625,7 +624,7 @@
       next = time;
     }
     if (changed) dirty = true;
-    return { changed, next };
+    return { changed, next: Number.isFinite(next) ? Math.round(next * 1e3) / 1e3 : Infinity };
   }
 
   /** @param {number} seconds */

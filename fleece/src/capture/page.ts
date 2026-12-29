@@ -66,7 +66,6 @@ export class Page {
   #loaded = false;
   #last: string | undefined;
   #still = false;
-  #hasStep = false;
   #stillFrom = Infinity;
   #stillUntil = -Infinity;
   /** Nothing was drawn since the last photograph. */
@@ -119,10 +118,7 @@ export class Page {
     this.#world = (await this.#send("Page.createIsolatedWorld", { frameId, worldName: "fleece" })).executionContextId;
     // "contents" stops Chrome from giving every animated element a layer of its own, which would be slower here
     // and drawn at the resolution of the moment it first appeared.
-    this.#hasStep = Boolean(await this.#evaluate(
-      `${this.#source.runtime}\n;document.documentElement.style.willChange = "contents", typeof globalThis.__fleece?.step === "function"`,
-      false,
-    ));
+    await this.#evaluate(`${this.#source.runtime}\n;document.documentElement.style.willChange = "contents", 0`, false);
 
     let ready = false;
     const setup = this.#evaluate("__fleece.ready()").finally(() => { ready = true; });
@@ -141,50 +137,34 @@ export class Page {
 
   /** The picture at `seconds` as base64 PNG, or undefined if it is the same as the one before. */
   async picture(seconds: number): Promise<string | undefined> {
-    if (this.#hasStep) {
-      const timeMs = Math.round(seconds * 1e6) / 1e3;
-      if (this.#last !== undefined && timeMs >= this.#stillFrom && timeMs < this.#stillUntil) return undefined;
-      if (this.#still && this.#fresh && this.#frameControl) await this.#draw();
-      if (this.#still) this.#fresh = false;
-      const [changed, nextMs] = await this.#evaluate(`__fleece.step(${seconds})`, false) as [number, number];
-      if (this.#last !== undefined && !changed) {
-        this.#stillFrom = timeMs;
-        this.#stillUntil = nextMs;
-        return undefined;
-      }
-      if (this.#still && !(await this.#draw())) return undefined;
-      const picture = await this.#photograph();
-      this.#fresh = true;
-      this.photographs++;
-      const same = picture === this.#last;
-      this.#last = picture;
-      this.#still = this.#frameControl && same && nextMs <= timeMs;
-      if (nextMs > timeMs) {
-        this.#stillFrom = timeMs;
-        this.#stillUntil = nextMs;
-      } else {
-        this.#stillFrom = Infinity;
-        this.#stillUntil = -Infinity;
-      }
-      return same ? undefined : picture;
+    const timeMs = Math.round(seconds * 1e6) / 1e3;
+    if (this.#last !== undefined && timeMs >= this.#stillFrom && timeMs < this.#stillUntil) return undefined;
+    // If an active animation still produced identical pixels (e.g. an empty/offscreen target), ask Chrome whether
+    // anything visible changed before paying for another photograph. Up to Chrome 159 the first frame after a
+    // photograph always counts as changed, whatever the page did.
+    if (this.#still && this.#fresh && this.#frameControl) await this.#draw();
+    if (this.#still) this.#fresh = false;
+    const [changed, nextMs] = await this.#evaluate(`__fleece.step(${seconds})`, false) as [number, number];
+    if (this.#last !== undefined && !changed) {
+      this.#stillFrom = timeMs;
+      this.#stillUntil = nextMs;
+      return undefined;
     }
-    const seek = `__fleece.seek(${seconds})`;
-    // A picture always costs a full one, but asking whether anything changed is cheap. Worth it once things stand still.
-    if (this.#still) {
-      // Up to Chrome 159 the first frame after a photograph always counts as changed, whatever the page did.
-      if (this.#fresh && this.#frameControl) await this.#draw();
-      this.#fresh = false;
-      await this.#evaluate(`${seek}, 0`, false);
-      if (!(await this.#draw())) return undefined;
-    } else {
-      await this.#evaluate(`${seek}, 0`, false);
-    }
+    if (this.#still && !(await this.#draw())) return undefined;
     const picture = await this.#photograph();
     this.#fresh = true;
     this.photographs++;
-    this.#still = picture === this.#last;
+    const same = picture === this.#last;
     this.#last = picture;
-    return this.#still ? undefined : picture;
+    this.#still = this.#frameControl && same && nextMs <= timeMs;
+    if (nextMs > timeMs) {
+      this.#stillFrom = timeMs;
+      this.#stillUntil = nextMs;
+    } else {
+      this.#stillFrom = Infinity;
+      this.#stillUntil = -Infinity;
+    }
+    return same ? undefined : picture;
   }
 
   async inspect(seconds: number): Promise<RuntimeProblem[]> {
@@ -224,7 +204,7 @@ export class Page {
   /** With frame control Chrome does nothing by itself, not even finish loading, so it needs frames while we wait. */
   async #drawUntil(done: () => boolean): Promise<void> {
     while (!done()) {
-      if (this.#frameControl) await this.#beginFrame({ noDisplayUpdates: true });
+      if (this.#frameControl) await this.#beginFrame({});
       // A command keeps the time limit on Chrome's answers in force, also when it never gets done.
       else await this.#send("Page.getFrameTree");
       await new Promise((resolve) => setTimeout(resolve, 4));

@@ -11,11 +11,14 @@ import { captureFrames, captureOverlay, inspectLayers } from "../../src/capture/
 import { drawOverlay, pageSource, type Film } from "../../src/capture/overlay.ts";
 import { ChromeGone } from "../../src/capture/cdp.ts";
 import { drawFrames, inspectPage } from "../../src/capture/stills.ts";
+import { exampleProject } from "../../src/cli/example.ts";
 import { FleeceError } from "../../src/errors.ts";
+import { resolveProject } from "../../src/project/index.ts";
 import { loadTheme } from "../../src/runtime/index.ts";
-import { expandTemplate, parseTemplate } from "../../src/template/index.ts";
+import { expandTemplate, loadLibrary, parseTemplate } from "../../src/template/index.ts";
 import type { ResolvedLayer, ResolvedVideo } from "../../src/types.ts";
 import { film, pageWith, source } from "../fixtures/capture/stub.ts";
+import { probe } from "../unit/project/fixture.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "capture-test-"));
 // Chrome's private folders of this test land here, so that anything left over is ours.
@@ -416,4 +419,75 @@ test("the real runtime skips holds without redundant photographs and stays exact
       assert.equal(await page.picture(f / 30), pictures[f], `frame ${f}`);
     }
   });
+});
+
+test("hold skipping never misses a switch on microsecond-rounded layer boundaries at 30 fps", async () => {
+  const { template, problems } = parseTemplate(`<template-info name="switch" version="1" kind="scene" min="0.2s" max="9s" regions="top" use="A test."></template-info>
+    <prop name="text" type="text" max="40" required lands>The text.</prop>
+    <example duration="2">{ "props": { "text": "Hello" }, "at": { "text": 0.3 } }</example>
+    <style>.a.on { color: var(--accent) } .b.on { color: var(--good) }</style>
+    <scene><div class="loud"><span class="a" on="@text">{{text}}</span> <span class="b" on="@text +0.7s">win</span></div></scene>`);
+  assert.ok(template, JSON.stringify(problems));
+  // Layer starts at frame 2 (66.667 ms). Events at +300 ms (frame 11 = 366.667 ms) and +1000 ms (frame 32 = 1066.667 ms)
+  // hit IEEE-754 float drift without microsecond rounding on both (time - start) and (start + event).
+  const start = 2 / 30;
+  const anchors = { text: 0.3 };
+  const { expanded } = expandTemplate(template, { props: { text: "Boundary" }, anchors, duration: 2, where: "switch", scene: "switch" });
+  const video: ResolvedVideo = {
+    ...realVideo(),
+    frames: 60,
+    duration: 2,
+    layers: [{ id: "switch", kind: "scene", template, start, end: start + 2, box: { x: 60, y: 200, w: 960, h: 400 }, region: "top", colors: {}, props: { text: "Boundary" }, anchors, expanded: expanded! }],
+  };
+  await browser.withPage(pageSource(video), video, {}, async (page) => {
+    const pictures = new Map<number, string>();
+    let last = "";
+    for (let f = 2; f <= 35; f++) pictures.set(f, last = (await page.picture(f / 30)) ?? last);
+    assert.notEqual(pictures.get(11), pictures.get(10), "frame 11 switches at 66.667 + 300 ms");
+    assert.notEqual(pictures.get(32), pictures.get(31), "frame 32 switches at 66.667 + 1000 ms");
+    assert.equal(page.photographs, 3, "only frames 2, 11 and 32 are photographed");
+    for (const f of [2, 10, 11, 31, 32, 35]) {
+      page.forget();
+      assert.equal(await page.picture(f / 30), pictures.get(f), `frame ${f}`);
+    }
+  });
+});
+
+test("every shipped template matches fresh-clear renders at fractional scale", async () => {
+  const footage = out("footage.mp4"), picture = out("picture.png");
+  execFileSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "color=0x5a6470:s=360x640:r=30:d=5", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", footage]);
+  execFileSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=450x550", "-frames:v", "1", picture]);
+  const { library } = loadLibrary();
+  for (const template of library.all()) {
+    const project = await exampleProject(template, { region: template.regions[0]!, dir, theme: "bold" });
+    const { video } = resolveProject({ ...project, size: { width: 720, height: 1280 }, fps: 30 }, { library, probes: { [footage]: probe(5, 360, 640) } });
+    assert.ok(video, template.id);
+    const src = pageSource(video);
+    const fresh = {
+      ...src,
+      runtime: `${src.runtime}\n;const _step = __fleece.step; __fleece.step = (t) => { document.body.style.contentVisibility = "hidden"; void document.body.offsetHeight; document.body.style.contentVisibility = ""; return _step(t); };`,
+    };
+    const total = Math.min(video.frames, 60);
+    const check = [...new Set([0, 2, 6, 12, 20, 32, 48, total - 1, video.frames - 1].filter((f) => f >= 0 && f < video.frames))];
+    const seq = new Map<number, string>();
+    await browser.withPage(src, video, {}, async (page) => {
+      let last = "";
+      for (let f = 0; f < total; f++) {
+        const pic = await page.picture(f / 30);
+        if (pic !== undefined) last = pic;
+        if (check.includes(f)) seq.set(f, last);
+      }
+      if (total < video.frames) {
+        const pic = await page.picture((video.frames - 1) / 30);
+        if (pic !== undefined) last = pic;
+        seq.set(video.frames - 1, last);
+      }
+    });
+    await browser.withPage(fresh, video, {}, async (page) => {
+      for (const f of check) {
+        page.forget();
+        assert.equal(await page.picture(f / 30), seq.get(f), `${template.id} frame ${f}`);
+      }
+    });
+  }
 });
