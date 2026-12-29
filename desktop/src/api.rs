@@ -25,6 +25,7 @@ pub enum Error {
     SignedOut,
     /// A plan or more minutes are needed.
     Plan(String),
+    Live(crate::options::LiveOffer),
     /// The server could not be reached.
     Offline,
     /// The server said no.
@@ -40,6 +41,7 @@ impl fmt::Display for Error {
         match self {
             Error::SignedOut => f.write_str("Your sign-in is no longer valid. Sign in again."),
             Error::Plan(m) | Error::Here(m) => f.write_str(m),
+            Error::Live(_) => f.write_str("This stream is live. Check the link again to choose a window."),
             Error::Offline => f.write_str("SupoClip can’t be reached. Check your connection."),
             Error::Refused { message, .. } => f.write_str(message),
             Error::Cancelled => f.write_str("Cancelled"),
@@ -75,7 +77,7 @@ impl Server {
 }
 
 /// `null` counts as missing.
-fn or_default<'de, D: Deserializer<'de>, T: Default + Deserialize<'de>>(d: D) -> std::result::Result<T, D::Error> {
+pub(crate) fn or_default<'de, D: Deserializer<'de>, T: Default + Deserialize<'de>>(d: D) -> std::result::Result<T, D::Error> {
     Ok(Option::deserialize(d)?.unwrap_or_default())
 }
 
@@ -102,6 +104,7 @@ impl Status {
 #[serde(default)]
 pub struct Project {
     pub id: String,
+    pub updated_at: Option<String>,
     pub status: Status,
     #[serde(deserialize_with = "or_default")]
     pub workflow: String,
@@ -123,6 +126,10 @@ pub struct Page {
 #[serde(default)]
 pub struct Detail {
     pub id: String,
+    #[serde(flatten)]
+    pub style: crate::clips::Style,
+    pub share_enabled: Option<bool>,
+    pub preview: Option<crate::clips::Preview>,
     pub status: Status,
     pub progress: Option<f32>,
     #[serde(deserialize_with = "or_default")]
@@ -138,6 +145,8 @@ pub struct Detail {
 #[serde(default)]
 pub struct Clip {
     pub id: String,
+    #[serde(deserialize_with = "or_default")]
+    pub caption_settings: CaptionSettings,
     #[serde(deserialize_with = "or_default")]
     pub filename: String,
     #[serde(deserialize_with = "or_default")]
@@ -162,7 +171,24 @@ pub struct Clip {
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
+pub struct CaptionSettings {
+    #[serde(deserialize_with = "or_default")]
+    pub position: String,
+    #[serde(deserialize_with = "or_default")]
+    pub highlight_words: Vec<String>,
+    pub font_size: Option<f64>,
+    pub position_y: Option<f64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
 pub struct Billing {
+    pub subscription_provider: Option<String>,
+    pub billing_interval: Option<String>,
+    pub subscription_status: Option<String>,
+    pub team_name: Option<String>,
+    pub cancel_at: Option<String>,
+    pub workspace_type: Option<String>,
     #[serde(deserialize_with = "or_default")]
     pub plan: String,
     pub monetization_enabled: bool,
@@ -189,6 +215,8 @@ pub struct Template {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Workflow {
     pub id: String,
+    pub settings: Vec<crate::options::Setting>,
+    pub min_source_seconds: u32,
     /// Whether it takes instructions. Highlights can always be made, but not everybody may say how.
     pub customizable: bool,
 }
@@ -197,6 +225,7 @@ pub struct Workflow {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Checked {
+    pub live: Option<crate::options::LiveOffer>,
     pub title: Option<String>,
     pub duration_seconds: f64,
     pub max_duration_seconds: Option<f64>,
@@ -213,6 +242,8 @@ pub struct PartsOffer {
 /// Everything needed to start a project.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Order {
+    #[serde(flatten)]
+    pub options: crate::options::Options,
     pub source: Source,
     pub workflow: String,
     #[serde(skip_serializing_if = "Value::is_null")]
@@ -228,6 +259,8 @@ pub struct Order {
 pub struct Source {
     pub url: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub live: Option<crate::options::Live>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub start_seconds: Option<f64>,
@@ -241,6 +274,7 @@ pub struct Source {
 #[derive(Clone)]
 pub struct Api {
     pub server: Arc<Server>,
+    pub(crate) media: Arc<crate::cache::Media>,
     grant: Arc<Grant>,
     agent: Agent,
 }
@@ -252,12 +286,15 @@ pub struct Tokens {
     pub refresh: String,
     /// When the access token runs out, in seconds since 1970.
     pub until: u64,
+    /// A local cache id for this sign-in, kept across token rotations.
+    #[serde(default)]
+    pub media_id: String,
 }
 impl Tokens {
     /// From what `/oauth/token` answers.
     pub fn read(v: &Value) -> Result<Tokens> {
         let text = |k: &str| v[k].as_str().filter(|t| !t.is_empty()).map(str::to_string).ok_or(Error::Offline);
-        Ok(Tokens { access: text("access_token")?, refresh: text("refresh_token")?, until: now() + v["expires_in"].as_u64().unwrap_or(3600) })
+        Ok(Tokens { access: text("access_token")?, refresh: text("refresh_token")?, until: now() + v["expires_in"].as_u64().unwrap_or(3600), media_id: random() })
     }
     /// A little early, for requests that take a while to arrive.
     fn is_old(&self) -> bool {
@@ -291,8 +328,14 @@ pub fn safe_id(id: &str) -> Result<&str> {
 }
 
 impl Api {
-    pub fn new(server: Server, tokens: Tokens, kept: bool) -> Api {
-        Api { server: Arc::new(server), grant: Arc::new(Grant { tokens: Mutex::new(tokens), kept }), agent: agent() }
+    pub fn new(server: Server, mut tokens: Tokens, kept: bool) -> Api {
+        // Two windows opening the same legacy keychain entry must agree until the first refresh saves the id.
+        if tokens.media_id.is_empty() {
+            use sha2::{Digest, Sha256};
+            tokens.media_id = format!("{:x}", Sha256::digest(tokens.refresh.as_bytes()));
+        }
+        let media = Arc::new(crate::cache::Media::new(&server, &tokens.media_id));
+        Api { server: Arc::new(server), media, grant: Arc::new(Grant { tokens: Mutex::new(tokens), kept }), agent: agent() }
     }
     fn url(&self, path: &str) -> String {
         format!("{}{path}", self.server.api)
@@ -307,6 +350,10 @@ impl Api {
         }
         // Another window of the app may have been faster.
         if self.grant.kept && let Some(new) = crate::desktop::tokens::load(&self.server.api).filter(|new| new.refresh != t.refresh) {
+            if new.media_id != t.media_id {
+                // Signing out here would delete the other window's credentials.
+                return Err(Error::Here("The account changed in another window. Reopen SupoClip to continue.".into()));
+            }
             *t = new;
             if !t.is_old() {
                 return Ok(with(&t));
@@ -317,7 +364,7 @@ impl Api {
         if matches!(res.status().as_u16(), 400 | 401) {
             return Err(Error::SignedOut);
         }
-        *t = Tokens::read(&read(res)?)?;
+        *t = Tokens { media_id: t.media_id.clone(), ..Tokens::read(&read(res)?)? };
         if self.grant.kept {
             crate::desktop::tokens::save(&self.server.api, &t);
         }
@@ -337,16 +384,25 @@ impl Api {
         let refresh = self.grant.tokens.lock().unwrap_or_else(|e| e.into_inner()).refresh.clone();
         _ = self.agent.post(self.url("/oauth/revoke")).config().timeout_global(Some(SHORT)).build().send_form([("token", refresh.as_str())]);
     }
-    fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+    pub(crate) fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
         read(self.ask(|bearer| self.agent.get(self.url(path)).header("authorization", bearer).config().timeout_global(Some(SHORT)).build().call())?)
     }
+    pub(crate) fn patch<T: DeserializeOwned>(&self, path: &str, body: &Value) -> Result<T> {
+        read(self.ask(|bearer| self.agent.patch(self.url(path)).header("authorization", bearer).config().timeout_global(Some(LONG)).build().send_json(body))?)
+    }
     pub(crate) fn post<T: DeserializeOwned>(&self, path: &str, body: &Value, once: Option<&str>) -> Result<T> {
+        self.post_with_timeout(path, body, once, SHORT * 2)
+    }
+    pub(crate) fn render(&self, path: &str, body: &Value) -> Result<Value> {
+        self.post_with_timeout(path, body, None, LONG)
+    }
+    fn post_with_timeout<T: DeserializeOwned>(&self, path: &str, body: &Value, once: Option<&str>, timeout: Duration) -> Result<T> {
         read(self.ask(|bearer| {
             let mut r = self.agent.post(self.url(path)).header("authorization", bearer);
             if let Some(k) = once {
                 r = r.header("idempotency-key", k);
             }
-            r.config().timeout_global(Some(SHORT * 2)).build().send_json(body)
+            r.config().timeout_global(Some(timeout)).build().send_json(body)
         })?)
     }
     /// A request with a long body to this server.
@@ -363,7 +419,8 @@ impl Api {
         self.get(&format!("/tasks/?limit={limit}&offset={offset}"))
     }
     pub fn project(&self, id: &str) -> Result<Detail> {
-        let mut d: Detail = self.get(&format!("/tasks/{}?view=summary", safe_id(id)?))?;
+        // The summary omits caption settings, which must survive text-only edits.
+        let mut d: Detail = self.get(&format!("/tasks/{}", safe_id(id)?))?;
         d.clips.sort_by_key(|c| c.clip_order);
         Ok(d)
     }
@@ -381,10 +438,18 @@ impl Api {
     pub fn workflows(&self) -> Result<Vec<Workflow>> {
         let v: Value = self.get("/tasks/workflows")?;
         let all = v["workflows"].as_array().into_iter().flatten();
-        Ok(all.filter(|w| w["available"] == true).filter_map(|w| Some(Workflow { id: w["id"].as_str()?.into(), customizable: w["customizable"] != false })).collect())
+        Ok(all.filter(|w| w["available"] == true).filter_map(|w| Some(Workflow {
+            id: w["id"].as_str()?.into(),
+            customizable: w["customizable"] != false,
+            settings: serde_json::from_value(w["settings"].clone()).unwrap_or_default(),
+            min_source_seconds: w["min_source_seconds"].as_u64().and_then(|n| n.try_into().ok()).unwrap_or_default(),
+        })).collect())
     }
     pub fn check(&self, link: &str) -> Result<Checked> {
-        self.post("/tasks/source-check", &json!({ "url": link }), None)
+        match self.post("/tasks/source-check", &json!({ "url": link }), None) {
+            Err(Error::Live(offer)) => Ok(offer.checked()),
+            result => result,
+        }
     }
     /// The id of the new project. The same `once` never makes a second one.
     pub fn create(&self, order: &Order, once: &str) -> Result<String> {
@@ -403,7 +468,7 @@ impl Api {
     pub fn delete_clip(&self, project: &str, clip: &str) -> Result<()> {
         self.remove(&format!("/tasks/{}/clips/{}", safe_id(project)?, safe_id(clip)?))
     }
-    fn remove(&self, path: &str) -> Result<()> {
+    pub(crate) fn remove(&self, path: &str) -> Result<()> {
         read::<Value>(self.ask(|bearer| self.agent.delete(self.url(path)).header("authorization", bearer).config().timeout_global(Some(SHORT)).build().call())?).map(drop)
     }
 
@@ -424,7 +489,7 @@ impl Api {
     }
 
     /// Into a file that is either whole or not there. `progress` returns false to give up.
-    fn download(&self, path: &str, to: &Path, mut progress: impl FnMut(Option<f32>) -> bool) -> Result<()> {
+    pub(crate) fn download(&self, path: &str, to: &Path, mut progress: impl FnMut(Option<f32>) -> bool) -> Result<()> {
         let home = url::Url::parse(&self.server.api).map_err(|_| Error::Offline)?;
         let mut at = url::Url::parse(&self.url(path)).map_err(|_| Error::Offline)?;
         for _ in 0..6 {
@@ -497,6 +562,7 @@ pub(crate) fn refusal(res: Response<Body>) -> Error {
     let said = detail["message"].as_str().or(detail.as_str()).or(body["error_description"].as_str()).unwrap_or_default().trim();
     let code = detail["code"].as_str().unwrap_or_default().to_string();
     match status {
+        422 if code == "LIVE_STREAM_DETECTED" => crate::options::LiveOffer::parse(detail).map(Error::Live).unwrap_or_else(|| Error::Here(said.into())),
         401 => Error::SignedOut,
         402 => Error::Plan(if said.is_empty() { "You need a plan with minutes left to make clips.".into() } else { said.into() }),
         _ => {

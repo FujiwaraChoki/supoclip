@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
@@ -43,6 +43,8 @@ import {
   type UserPreferences,
 } from "@/lib/queries/settings-preferences";
 import { startUpgrade } from "@/lib/start-upgrade";
+import { desktopPlan } from "@/lib/desktop-plan";
+import { signInPath } from "@/lib/auth-redirect";
 import { CreatorCodeField } from "@/components/billing/creator-code-field";
 import { usePageRestored } from "@/hooks/use-page-restored";
 import { CancelSubscriptionDialog } from "@/components/billing/cancel-subscription-dialog";
@@ -60,6 +62,9 @@ const NO_FONTS: FontOption[] = [];
 
 /** Paid and billed here: what the plan card thanks someone for after checkout. */
 const isPaidSummary = (summary: BillingSummary) => summary.monetization_enabled && summary.subscription_provider !== "grant" && isPaidBillingPlan(summary.plan);
+
+/** The plan someone picked in the desktop app before they came here. */
+const CHOSEN = "ring-2 ring-foreground/60 ring-offset-2 ring-offset-background";
 
 function preferencesSnapshot(preferences: UserPreferences) {
   return JSON.stringify([
@@ -108,6 +113,10 @@ export default function SettingsPage() {
   usePageRestored(() => setIsBillingActionLoading(false));
   const [canCancelTransfer, setCanCancelTransfer] = useState(false);
   const [billingInterval, setBillingInterval] = useState<BillingInterval>("month");
+  // Picked in the desktop app. It only preselects; checkout still starts with a click here.
+  const [desktopChoice, setDesktopChoice] = useState<ReturnType<typeof desktopPlan>>(null);
+  const desktopChoiceRef = useRef<HTMLDivElement>(null);
+  const desktopChoiceShown = useRef(false);
   // Back from checkout: wait for the paid plan, then thank them on the plan card.
   const [celebration, setCelebration] = useState<"waiting" | "show" | null>(null);
   const { data: session, isPending, refetch: refetchSession } = useSession();
@@ -139,13 +148,20 @@ export default function SettingsPage() {
   const teamConfig = getTeamBillingConfig();
   const isTeamWorkspace = billingSummary?.workspace_type === "team";
   const upgradeState = getUpgradeState(billingSummary);
-  const upgradeInterval = billingSummary?.billing_interval ?? "month";
+  // A yearly subscriber stays yearly; a monthly one may have picked yearly in the desktop app.
+  const requestedInterval = desktopChoice && desktopChoice.plan === upgradeState?.nextPlan?.id ? desktopChoice.interval : "month";
+  const upgradeInterval = billingSummary?.billing_interval === "year" ? "year" : requestedInterval;
   const paymentNeedsUpdate = upgradeState?.needsPayment ?? false;
   const currentPaidPlan = paidPlans.find((plan) => plan.id === billingSummary?.plan);
 
   // Stripe sends people back here after checkout or a plan change.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    const choice = desktopPlan(params);
+    if (choice) {
+      setDesktopChoice(choice);
+      setBillingInterval(choice.interval);
+    }
     const outcome = params.get("billing");
     if (outcome === "success" || outcome === "upgraded") setCelebration("waiting");
     if (outcome) {
@@ -179,6 +195,16 @@ export default function SettingsPage() {
       toast.success(t("toasts.ready"));
     }
   }, [celebration, billingSummary, polledSummary, pollExhausted, queryClient, t]);
+
+  // The plan section only exists once the summary is in, so the #plan anchor can't scroll by itself.
+  const planShown = Boolean(billingSummary?.monetization_enabled) && !isPending && !firstLoad;
+  useEffect(() => {
+    if (!desktopChoice || !planShown || desktopChoiceShown.current) return;
+    desktopChoiceShown.current = true;
+    const target = desktopChoiceRef.current;
+    (target ?? document.getElementById("plan"))?.scrollIntoView({ block: "center" });
+    target?.querySelector("button")?.focus({ preventScroll: true });
+  }, [desktopChoice, planShown]);
 
   const handlePlanChange = async (plan: BillingPlanId, interval: BillingInterval) => {
     setIsBillingActionLoading(true);
@@ -296,11 +322,15 @@ export default function SettingsPage() {
   }
 
   if (!session?.user) {
+    // Rebuilt from the two checked values, so nothing else in the link gets through sign-in.
+    const signInHref = desktopChoice
+      ? signInPath(`/settings?desktopPlan=${desktopChoice.plan}&interval=${desktopChoice.interval}#plan`)
+      : "/sign-in";
     return (
       <div className="mx-auto max-w-md px-4 py-24 text-center">
         <h1 className="font-display text-[32px] font-[620] leading-tight tracking-[-0.04em] sm:text-4xl">{t("signInRequired.title")}</h1>
         <p className="mb-8 mt-3 text-muted-foreground">{t("signInRequired.body")}</p>
-        <Link href="/sign-in">
+        <Link href={signInHref}>
           <Button size="lg">{t("signInRequired.action")}</Button>
         </Link>
       </div>
@@ -319,6 +349,8 @@ export default function SettingsPage() {
     billingSummary?.subscription_provider === "stripe" &&
     billingSummary.billing_interval === "month" &&
     !billingSummary.cancel_at;
+
+  const switchChosen = desktopChoice?.interval === "year" && desktopChoice.plan === currentPaidPlan?.id;
 
   const offer = pickCancellationOffer({
     eligible: billingSummary?.subscription_provider === "stripe" &&
@@ -436,44 +468,50 @@ export default function SettingsPage() {
                 ) : (
                   <div className="space-y-3">
                     {!paymentNeedsUpdate && upgradeState?.nextPlan && (
-                      <UpgradeNudge
-                        title={
-                          currentPaidPlan
-                            ? t(
-                                upgradeState.nextPlan.resolution !== currentPaidPlan.resolution && !billingSummary.legacy_hd
-                                  ? "plan.upgradeMultiplierHd"
-                                  : "plan.upgradeMultiplier",
-                                {
-                                  multiplier: formatRatio(upgradeState.nextPlan.minuteLimit / currentPaidPlan.minuteLimit),
-                                  resolution: upgradeState.nextPlan.resolution,
-                                  plan: plans.planName(upgradeState.nextPlan.id),
-                                },
-                              )
-                            : t("plan.upgradeMore", { plan: plans.planName(upgradeState.nextPlan.id) })
-                        }
-                        description={t("plan.upgradeDescription", {
-                          price: planPrice(upgradeState.nextPlan, upgradeInterval),
-                          period: plans.t(upgradeInterval === "year" ? "perYear" : "perMonth"),
-                          minutes: plans.formatMinutes(upgradeState.nextPlan.minuteLimit),
-                          resolution: upgradeState.nextPlan.resolution,
-                          length: plans.formatMinutes(upgradeState.nextPlan.youtubeMaxMinutes),
-                        })}
-                        action={t("plan.upgrade")}
-                        onAction={() => handlePlanChange(upgradeState.nextPlan!.id, upgradeInterval)}
-                        loading={isBillingActionLoading}
-                      />
+                      <div ref={desktopChoice?.plan === upgradeState.nextPlan.id ? desktopChoiceRef : undefined}>
+                        <UpgradeNudge
+                          className={cn(desktopChoice?.plan === upgradeState.nextPlan.id && CHOSEN)}
+                          title={
+                            currentPaidPlan
+                              ? t(
+                                  upgradeState.nextPlan.resolution !== currentPaidPlan.resolution && !billingSummary.legacy_hd
+                                    ? "plan.upgradeMultiplierHd"
+                                    : "plan.upgradeMultiplier",
+                                  {
+                                    multiplier: formatRatio(upgradeState.nextPlan.minuteLimit / currentPaidPlan.minuteLimit),
+                                    resolution: upgradeState.nextPlan.resolution,
+                                    plan: plans.planName(upgradeState.nextPlan.id),
+                                  },
+                                )
+                              : t("plan.upgradeMore", { plan: plans.planName(upgradeState.nextPlan.id) })
+                          }
+                          description={t("plan.upgradeDescription", {
+                            price: planPrice(upgradeState.nextPlan, upgradeInterval),
+                            period: plans.t(upgradeInterval === "year" ? "perYear" : "perMonth"),
+                            minutes: plans.formatMinutes(upgradeState.nextPlan.minuteLimit),
+                            resolution: upgradeState.nextPlan.resolution,
+                            length: plans.formatMinutes(upgradeState.nextPlan.youtubeMaxMinutes),
+                          })}
+                          action={t("plan.upgrade")}
+                          onAction={() => handlePlanChange(upgradeState.nextPlan!.id, upgradeInterval)}
+                          loading={isBillingActionLoading}
+                        />
+                      </div>
                     )}
                     {!paymentNeedsUpdate && canSwitchToYearly && annualMonthsFree(currentPaidPlan) > 0 && (
-                      <UpgradeNudge
-                        title={t("plan.switchYearlyTitle", { count: annualMonthsFree(currentPaidPlan) })}
-                        description={t("plan.switchYearlyDescription", {
-                          price: currentPaidPlan.priceAnnual,
-                          monthly: annualMonthlyEquivalent(currentPaidPlan),
-                        })}
-                        action={t("plan.switch")}
-                        onAction={() => handlePlanChange(currentPaidPlan.id, "year")}
-                        loading={isBillingActionLoading}
-                      />
+                      <div ref={switchChosen ? desktopChoiceRef : undefined}>
+                        <UpgradeNudge
+                          className={cn(switchChosen && CHOSEN)}
+                          title={t("plan.switchYearlyTitle", { count: annualMonthsFree(currentPaidPlan) })}
+                          description={t("plan.switchYearlyDescription", {
+                            price: currentPaidPlan.priceAnnual,
+                            monthly: annualMonthlyEquivalent(currentPaidPlan),
+                          })}
+                          action={t("plan.switch")}
+                          onAction={() => handlePlanChange(currentPaidPlan.id, "year")}
+                          loading={isBillingActionLoading}
+                        />
+                      </div>
                     )}
                     {billingSummary.subscription_provider === "affiliate" ? (
                       <p className="rounded-lg bg-muted px-3 py-2 text-sm text-muted-foreground">{t("plan.affiliate")}</p>
@@ -499,51 +537,53 @@ export default function SettingsPage() {
                     plan={paidPlans[0]}
                   />
                   {paidPlans.map((plan) => (
-                    <button
-                      key={plan.id}
-                      type="button"
-                      onClick={() => handleBillingAction(plan.id)}
-                      disabled={isBillingActionLoading}
-                      className={cn(
-                        "rounded-2xl bg-card shadow-surface p-5 text-left transition-colors hover:bg-accent disabled:opacity-60",
-                        plan.highlighted && "bg-accent",
-                      )}
-                    >
-                      <span className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-semibold">{plans.planName(plan.id)}</span>
-                        {plan.highlighted && <span className="text-xs text-muted-foreground">{plans.t("mostPopular")}</span>}
-                      </span>
-                      <span className="mt-1 block text-2xl font-bold tracking-tight">
-                        {billingInterval === "year" && annualMonthsFree(plan) > 0 && (
-                          <span className="mr-1.5 text-sm font-normal text-muted-foreground line-through">${annualFullPrice(plan)}</span>
+                    <div key={plan.id} ref={desktopChoice?.plan === plan.id ? desktopChoiceRef : undefined} className="grid">
+                      <button
+                        type="button"
+                        onClick={() => handleBillingAction(plan.id)}
+                        disabled={isBillingActionLoading}
+                        className={cn(
+                          "rounded-2xl bg-card shadow-surface p-5 text-left transition-colors hover:bg-accent disabled:opacity-60",
+                          plan.highlighted && "bg-accent",
+                          desktopChoice?.plan === plan.id && CHOSEN,
                         )}
-                        ${planPrice(plan, billingInterval)}
-                        <span className="text-xs font-normal text-muted-foreground">
-                          {billingInterval === "year" ? plans.t("perYear") : plans.t("perMonth")}
+                      >
+                        <span className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-semibold">{plans.planName(plan.id)}</span>
+                          {plan.highlighted && <span className="text-xs text-muted-foreground">{plans.t("mostPopular")}</span>}
                         </span>
-                      </span>
-                      {billingInterval === "year" && (
-                        <span className="block text-xs text-muted-foreground">
-                          {t("plan.monthlyEquivalentYearly", { price: annualMonthlyEquivalent(plan) })}
-                        </span>
-                      )}
-                      <span className="mt-3 block space-y-1.5">
-                        {plans.highlights(plan).map((highlight) => (
-                          <span key={highlight} className="flex items-start gap-1.5 text-xs text-muted-foreground">
-                            <CheckIcon className="mt-0.5 size-3 shrink-0" />{highlight}
+                        <span className="mt-1 block text-2xl font-bold tracking-tight">
+                          {billingInterval === "year" && annualMonthsFree(plan) > 0 && (
+                            <span className="mr-1.5 text-sm font-normal text-muted-foreground line-through">${annualFullPrice(plan)}</span>
+                          )}
+                          ${planPrice(plan, billingInterval)}
+                          <span className="text-xs font-normal text-muted-foreground">
+                            {billingInterval === "year" ? plans.t("perYear") : plans.t("perMonth")}
                           </span>
-                        ))}
-                        {plans.comingSoon(plan) && (
-                          <span className="flex items-start gap-1.5 text-xs text-muted-foreground/80">
-                            <ClockIcon className="mt-0.5 size-3 shrink-0" />
-                            <span>{plans.comingSoon(plan)} <ComingSoonTag /></span>
+                        </span>
+                        {billingInterval === "year" && (
+                          <span className="block text-xs text-muted-foreground">
+                            {t("plan.monthlyEquivalentYearly", { price: annualMonthlyEquivalent(plan) })}
                           </span>
                         )}
-                      </span>
-                      <span className={cn("mt-4 flex h-9 items-center justify-center rounded-lg text-sm font-medium", plan.highlighted ? "bg-primary text-primary-foreground" : "bg-foreground/[0.06]")}>
-                        {isBillingActionLoading ? t("plan.openingCheckout") : t("plan.choose", { name: plans.planName(plan.id) })}
-                      </span>
-                    </button>
+                        <span className="mt-3 block space-y-1.5">
+                          {plans.highlights(plan).map((highlight) => (
+                            <span key={highlight} className="flex items-start gap-1.5 text-xs text-muted-foreground">
+                              <CheckIcon className="mt-0.5 size-3 shrink-0" />{highlight}
+                            </span>
+                          ))}
+                          {plans.comingSoon(plan) && (
+                            <span className="flex items-start gap-1.5 text-xs text-muted-foreground/80">
+                              <ClockIcon className="mt-0.5 size-3 shrink-0" />
+                              <span>{plans.comingSoon(plan)} <ComingSoonTag /></span>
+                            </span>
+                          )}
+                        </span>
+                        <span className={cn("mt-4 flex h-9 items-center justify-center rounded-lg text-sm font-medium", plan.highlighted ? "bg-primary text-primary-foreground" : "bg-foreground/[0.06]")}>
+                          {isBillingActionLoading ? t("plan.openingCheckout") : t("plan.choose", { name: plans.planName(plan.id) })}
+                        </span>
+                      </button>
+                    </div>
                   ))}
                   {teamsAvailable && <Link
                     href="/settings/team"

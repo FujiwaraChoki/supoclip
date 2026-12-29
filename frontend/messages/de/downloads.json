@@ -51,7 +51,7 @@
   },
   "alpha": {
     "title": "Gut zu wissen",
-    "web": "Clip Studio, Veröffentlichen und der Kalender öffnen sich im Browser.",
+    "web": "Clips veröffentlichst und planst du direkt in der App. Clip Studio und der KI-Chat öffnen sich im Browser.",
     "updates": "Die App aktualisiert sich selbst. Starte sie neu, wenn eine neue Version bereit ist.",
     "server": "Sie funktioniert mit deinem Konto hier oder mit deinem eigenen SupoClip-Server. Du meldest dich über den Browser an.",
     "source": "Den Quellcode der App findest du <link>auf GitHub</link>."

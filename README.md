@@ -78,11 +78,9 @@ SupoClip gives you the same core pipeline without the leash:
   <img src="docs/images/desktop/sign-in.jpg" alt="Sign-in screen of the SupoClip desktop app, next to a long video that becomes three short clips" width="100%" />
 </p>
 
-Paste a link or drop in a video, follow the progress, then play your clips, save them or drag them into another app. It is a native app written in Rust, not a website in a window.
+Paste a link or drop in a video. Find highlights, edit clips and captions, publish or schedule posts, then check their performance. Replay the guided tours in **Settings → Tours and help**.
 
-Sign in through your browser, with no API key to copy. If SupoClip already runs on your computer, the app finds it and offers it on the sign-in screen. The clip studio, publishing and the calendar still open on the web.
-
-There are no ready-made downloads yet. See [`desktop/README.md`](desktop/README.md) to build it.
+[Download the native app](https://www.supoclip.com/downloads) or [build it from source](desktop/README.md#build). Sign in through your browser, with no API key to copy. The app can find an existing server or [set one up on this computer](desktop/README.md#set-up-a-new-local-server). Full Clip Studio, AI chat, team workspaces and payment confirmation open in your browser.
 
 ## Quick Start
 
