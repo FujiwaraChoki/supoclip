@@ -111,7 +111,7 @@ test("a video without layers needs no Chrome and is a normal transparent movie",
   assert.deepEqual([result.drawn, result.blank], [0, 45]);
   const info = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-count_frames", "-show_streams", "-of", "json", out("empty.mov")], { encoding: "utf8" })).streams[0];
   // One picture for 44 frames, and the last frame by itself.
-  assert.deepEqual([info.codec_name, info.pix_fmt, info.width, info.height, info.nb_read_frames], ["png", "rgba", 1080, 1920, "2"]);
+  assert.deepEqual([info.codec_name, info.pix_fmt, info.width, info.height, info.nb_read_frames], ["qtrle", "argb", 1080, 1920, "2"]);
   assert.ok(Math.abs(Number(info.duration) - 45 / 29.97) < 1e-5);
   assert.equal(new Set(frames(out("empty.mov"))).size, 1);
 });
