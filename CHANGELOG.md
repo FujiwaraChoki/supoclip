@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-29
 
+- **New:** If you joined before the web redesign, you’ll see a one-time invitation to watch a short film about the new SupoClip. Choose **Watch Video** to play it or **Done** to skip it. ([#798](https://github.com/FujiwaraChoki/supoclip/pull/798))
 - **Improved:** Fleece has no switch. When your account has it, SupoClip simply uses it for every clip with edits. ([#789](https://github.com/FujiwaraChoki/supoclip/pull/789))
 - **New:** Fleece, SupoClip's own video engine, for chosen accounts. It cuts a moment into a story, frames what matters, and adds titles, captions, pictures and sounds that land on the words. When your account gets it, a short tour shows what it does the next time you open SupoClip, and new clips are made with it. Self-hosted servers can use it too, with an image built for it. ([#787](https://github.com/FujiwaraChoki/supoclip/pull/787))
 - **New:** Admins choose who gets Fleece, one account at a time, in the Users panel of `/admin`. ([#787](https://github.com/FujiwaraChoki/supoclip/pull/787))

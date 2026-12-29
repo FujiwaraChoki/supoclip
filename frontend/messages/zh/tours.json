@@ -7,6 +7,15 @@
   "start": "带我看看 👀",
   "notNow": "以后再说",
   "progress": "{current} / {total}",
+  "redesign": {
+    "intro": {
+      "title": "来看看新版 SupoClip",
+      "body": "快速了解全新的工作流选择器、素材库和日历。"
+    },
+    "watch": "观看视频",
+    "error": "视频无法播放。请重试或选择“完成”。",
+    "credits": "制作人员"
+  },
   "welcome": {
     "intro": {
       "title": "欢迎使用 SupoClip",

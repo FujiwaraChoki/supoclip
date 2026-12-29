@@ -64,7 +64,7 @@ export type FeatureTour = {
     variants?: string;
   };
   /** The opening is a dialog of its own instead of a title and two lines (`components/tours/`). */
-  showcase?: "fleece";
+  showcase?: "fleece" | "redesign";
   /** Other tours this one already explains, so nobody gets them again. */
   covers?: readonly string[];
   /** Only for accounts with this feature flag on; the host checks `/api/feature-flags` once. */
@@ -88,6 +88,9 @@ export function crossesPages(tour: FeatureTour): boolean {
 /** Never two tours close together, however many features ship. */
 export const TOUR_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 export const TOUR_LAST_SHOWN_KEY = "supoclip.featureTour.lastShown";
+
+// The first production traffic switch that included the redesigned web app.
+export const REDESIGN_RELEASED_AT = "2026-12-28T23:33:39Z";
 
 /** First match wins, so put what matters most first. */
 export const FEATURE_TOURS: readonly FeatureTour[] = [
@@ -118,6 +121,12 @@ export const FEATURE_TOURS: readonly FeatureTour[] = [
       { path: "/settings", requires: "usage", target: "settings-plan", message: "plan", side: "top" },
       { path: "/", target: "composer-source", message: "finish", side: "bottom" },
     ],
+  },
+  {
+    id: "redesign",
+    releasedAt: REDESIGN_RELEASED_AT,
+    showcase: "redesign",
+    steps: [{ target: "app", message: "intro", intro: true }],
   },
   {
     // Live clipping for Creator plans. The hint it points at renders only for accounts that can

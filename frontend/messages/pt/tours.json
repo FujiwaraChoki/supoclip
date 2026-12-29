@@ -7,6 +7,15 @@
   "start": "Mostrar 👀",
   "notNow": "Agora não",
   "progress": "{current} de {total}",
+  "redesign": {
+    "intro": {
+      "title": "Conheça o novo SupoClip",
+      "body": "Veja como escolher um fluxo de trabalho e explore a biblioteca e o calendário."
+    },
+    "watch": "Assistir ao vídeo",
+    "error": "Não foi possível reproduzir o vídeo. Tente novamente ou feche esta janela.",
+    "credits": "Créditos"
+  },
   "welcome": {
     "intro": {
       "title": "Boas-vindas ao SupoClip",
