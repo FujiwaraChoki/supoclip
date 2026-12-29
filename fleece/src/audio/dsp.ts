@@ -90,37 +90,18 @@ export function filter(input: Signal, kind: "low" | "band" | "high", hertz: Curv
   const n = input.length;
   const out = new Float64Array(n);
   const k = 1 / q;
+  const mode = kind === "low" ? 0 : kind === "band" ? 1 : 2;
   let s1 = 0, s2 = 0;
   if (typeof hertz === "number") {
-    const g = Math.tan((Math.PI * Math.min(hertz, NYQUIST_SAFE)) * INV_RATE);
+    const g = Math.tan(Math.PI * Math.min(hertz, NYQUIST_SAFE) * INV_RATE);
     const invD = 1 / (1 + g * (g + k));
-    if (kind === "low") {
-      for (let i = 0; i < n; i++) {
-        const x = input[i]!;
-        const v1 = (s1 + g * (x - s2)) * invD;
-        const v2 = s2 + g * v1;
-        s1 = 2 * v1 - s1;
-        s2 = 2 * v2 - s2;
-        out[i] = v2;
-      }
-    } else if (kind === "band") {
-      for (let i = 0; i < n; i++) {
-        const x = input[i]!;
-        const v1 = (s1 + g * (x - s2)) * invD;
-        const v2 = s2 + g * v1;
-        s1 = 2 * v1 - s1;
-        s2 = 2 * v2 - s2;
-        out[i] = k * v1;
-      }
-    } else {
-      for (let i = 0; i < n; i++) {
-        const x = input[i]!;
-        const v1 = (s1 + g * (x - s2)) * invD;
-        const v2 = s2 + g * v1;
-        s1 = 2 * v1 - s1;
-        s2 = 2 * v2 - s2;
-        out[i] = x - k * v1 - v2;
-      }
+    for (let i = 0; i < n; i++) {
+      const x = input[i]!;
+      const v1 = (s1 + g * (x - s2)) * invD;
+      const v2 = s2 + g * v1;
+      s1 = 2 * v1 - s1;
+      s2 = 2 * v2 - s2;
+      out[i] = mode === 0 ? v2 : mode === 1 ? k * v1 : x - k * v1 - v2;
     }
     return out;
   }
@@ -137,34 +118,13 @@ export function filter(input: Signal, kind: "low" | "band" | "high", hertz: Curv
     const end = Math.min(n, block + STRIDE);
     const gNext = end < n ? evalG(end) : gCur;
     const dg = (gNext - gCur) * invStride;
-    let g = gCur;
-    if (kind === "low") {
-      for (let i = block; i < end; i++, g += dg) {
-        const x = input[i]!;
-        const v1 = (s1 + g * (x - s2)) / (1 + g * (g + k));
-        const v2 = s2 + g * v1;
-        s1 = 2 * v1 - s1;
-        s2 = 2 * v2 - s2;
-        out[i] = v2;
-      }
-    } else if (kind === "band") {
-      for (let i = block; i < end; i++, g += dg) {
-        const x = input[i]!;
-        const v1 = (s1 + g * (x - s2)) / (1 + g * (g + k));
-        const v2 = s2 + g * v1;
-        s1 = 2 * v1 - s1;
-        s2 = 2 * v2 - s2;
-        out[i] = k * v1;
-      }
-    } else {
-      for (let i = block; i < end; i++, g += dg) {
-        const x = input[i]!;
-        const v1 = (s1 + g * (x - s2)) / (1 + g * (g + k));
-        const v2 = s2 + g * v1;
-        s1 = 2 * v1 - s1;
-        s2 = 2 * v2 - s2;
-        out[i] = x - k * v1 - v2;
-      }
+    for (let i = block, g = gCur; i < end; i++, g += dg) {
+      const x = input[i]!;
+      const v1 = (s1 + g * (x - s2)) / (1 + g * (g + k));
+      const v2 = s2 + g * v1;
+      s1 = 2 * v1 - s1;
+      s2 = 2 * v2 - s2;
+      out[i] = mode === 0 ? v2 : mode === 1 ? k * v1 : x - k * v1 - v2;
     }
     gCur = gNext;
   }

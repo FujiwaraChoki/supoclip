@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -9,9 +9,12 @@ import {
   lufsFromStepEnergies,
   masterLimitToWav,
   measureLoudness,
+  measureStoreLoudness,
   measureTruePeak,
   mixMusicInto,
+  mixMusicStoreInto,
   readWav48kStereo,
+  StereoStore,
   writeSilentWav24,
   writeWav24,
 } from "../../../src/audio/process.ts";
@@ -118,4 +121,67 @@ test("24-bit WAV write/read round-trip and true-peak mastering limiter preserve 
   const limited = await readWav48kStereo(limPath);
   assert.equal(limited?.length, src.length);
   assert.ok(measureTruePeak(limited!) <= -1.85);
+});
+
+test("readWav48kStereo reads bounded frame slices and leaves mono and non-WAV files to FFmpeg", async () => {
+  const stereoPath = join(dir, "long-stereo.wav");
+  await writeWav24(stereoPath, sineStereo(2, 440, 0.4), 1.0);
+  const slice = await readWav48kStereo(stereoPath, 1200);
+  assert.equal(slice?.length, 1200 * 2);
+
+  // Non-WAV file returns undefined after header check.
+  const notWav = join(dir, "not.wav");
+  writeFileSync(notWav, Buffer.alloc(1024, 0x42));
+  assert.equal(await readWav48kStereo(notWav, 100), undefined);
+
+  // Mono 48 kHz WAV returns undefined so FFmpeg performs standard SQRT1_2 stereo upmix.
+  const monoPath = join(dir, "mono48.wav");
+  const monoHdr = Buffer.alloc(44 + 480 * 2);
+  monoHdr.write("RIFF", 0); monoHdr.writeUInt32LE(36 + 480 * 2, 4); monoHdr.write("WAVEfmt ", 8);
+  monoHdr.writeUInt32LE(16, 16); monoHdr.writeUInt16LE(1, 20); monoHdr.writeUInt16LE(1, 22);
+  monoHdr.writeUInt32LE(RATE, 24); monoHdr.writeUInt32LE(RATE * 2, 28); monoHdr.writeUInt16LE(2, 32); monoHdr.writeUInt16LE(16, 34);
+  monoHdr.write("data", 36); monoHdr.writeUInt32LE(480 * 2, 40);
+  writeFileSync(monoPath, monoHdr);
+  assert.equal(await readWav48kStereo(monoPath, 480), undefined);
+});
+
+test("disk-backed StereoStore matches in-memory processing across chunks and honors abort signals", async () => {
+  // 2 seconds spans > 1 CHUNK_FRAMES (65536), exercising chunk boundaries in file-backed mode.
+  const src = sineStereo(2, 440, 0.5);
+  const musSrc = sineStereo(0.7, 880, 0.25);
+  const memMix = StereoStore.fromArray(new Float32Array(src));
+  const memMus = StereoStore.fromArray(new Float32Array(musSrc));
+  const diskMix = await StereoStore.create(src.length >>> 1, join(dir, "mix.f32"), true);
+  const diskMus = await StereoStore.create(musSrc.length >>> 1, join(dir, "mus.f32"), true);
+  try {
+    await diskMix.write(0, src);
+    await diskMus.write(0, musSrc);
+    const opts = { gain: 0.5, loopFrames: Math.round(0.7 * RATE), fadeIn: 0.1, fadeOut: 0.1, duck: true };
+    await mixMusicStoreInto(memMix, memMus, musSrc.length >>> 1, opts);
+    await mixMusicStoreInto(diskMix, diskMus, musSrc.length >>> 1, opts);
+    const [mMem, mDisk] = [
+      await measureStoreLoudness(memMix, memMix.frames, true),
+      await measureStoreLoudness(diskMix, diskMix.frames, true),
+    ];
+    assert.ok(Math.abs(mMem.lufs - mDisk.lufs) < 1e-6, `LUFS mem=${mMem.lufs} disk=${mDisk.lufs}`);
+    assert.ok(Math.abs(mMem.truePeak - mDisk.truePeak) < 1e-6, `TP mem=${mMem.truePeak} disk=${mDisk.truePeak}`);
+
+    const limit = 10 ** (-1.9 / 20);
+    const [limMem, limDisk] = [
+      await masterLimitToWav(memMix, 8, limit, join(dir, "lim-mem.wav")),
+      await masterLimitToWav(diskMix, 8, limit, join(dir, "lim-disk.wav")),
+    ];
+    assert.ok(Math.abs(limMem.lufs - limDisk.lufs) < 1e-6);
+    assert.ok(Math.abs(limMem.truePeak - limDisk.truePeak) < 1e-6);
+    const [wMem, wDisk] = [await readWav48kStereo(join(dir, "lim-mem.wav")), await readWav48kStereo(join(dir, "lim-disk.wav"))];
+    assert.deepEqual(wDisk, wMem);
+  } finally {
+    await Promise.all([diskMix.close(), diskMus.close()]);
+  }
+
+  // Aborted signals must immediately reject in writers and mastering limiter.
+  const aborted = AbortSignal.abort(new Error("cancelled"));
+  await assert.rejects(() => writeSilentWav24(join(dir, "aborted-silent.wav"), RATE, aborted), /cancelled/);
+  await assert.rejects(() => writeWav24(join(dir, "aborted-wav.wav"), src, 1, aborted), /cancelled/);
+  await assert.rejects(() => masterLimitToWav(src, 6, 0.8, join(dir, "aborted-lim.wav"), aborted), /cancelled/);
 });

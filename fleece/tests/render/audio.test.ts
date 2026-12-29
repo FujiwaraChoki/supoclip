@@ -165,3 +165,29 @@ test("sound files are playable 48 kHz stereo", async () => {
   const [s] = ffprobe(await soundFile("ding", at("sounds")), "stream=sample_rate,channels").streams;
   assert.deepEqual([s.sample_rate, s.channels], ["48000", 2]);
 });
+
+test("mono 48 kHz WAV cues match FFmpeg's -3.01 dB stereo upmix and limiter matches FFmpeg true-peak target", async () => {
+  // 48 kHz mono WAV cue vs the same cue pre-converted to stereo by FFmpeg's standard aresample/aformat.
+  ffmpeg("-f", "lavfi", "-i", "sine=1000:r=48000:d=1", "-af", "volume=-6dB", "-ac", "1", "-c:a", "pcm_s24le", at("cue-mono48.wav"));
+  ffmpeg("-i", at("cue-mono48.wav"), "-af", "aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo", "-c:a", "pcm_s24le", at("cue-stereo48.wav"));
+  const mixCue = async (path: string) => (await mix(makeVideo([makeClip(at("mute.mp4"), 0, 2, 0)], { cues: [cue(path, 0.2, 0.5)] }))).signal;
+  const [fromMono, fromStereo] = [await mixCue(at("cue-mono48.wav")), await mixCue(at("cue-stereo48.wav"))];
+  assert.ok(Math.abs(rms(fromMono, 0.3, 1.1) - rms(fromStereo, 0.3, 1.1)) < 0.05,
+    `mono cue ${rms(fromMono, 0.3, 1.1).toFixed(2)} dB vs FFmpeg stereo ${rms(fromStereo, 0.3, 1.1).toFixed(2)} dB`);
+
+  // Compare heavily limited speech+cues mix against FFmpeg's 192 kHz alimiter + ebur128 reference.
+  const loudVideo = makeVideo([makeClip(at("speech.mkv"), 0, 6, 0)], {
+    cues: [cue("impact", 0.5, 1), cue("cash", 1.8, 1), cue("ding", 3.2, 1), cue("impact", 4.5, 1)],
+    ...audio({ loudness: -10, truePeak: -1.5 }),
+  });
+  const res = await mix(loudVideo);
+  const measuredTp = 20 * Math.log10(read(at("mix.wav"), "aresample=192000").reduce((m, x) => Math.max(m, Math.abs(x)), 0));
+  assert.ok(Math.abs(res.outputLufs + 10) < 0.3, `limited outputLufs=${res.outputLufs}`);
+  assert.ok(measuredTp <= -1.8 && measuredTp > -2.1, `FFmpeg 192 kHz truePeak=${measuredTp.toFixed(2)} dBTP`);
+});
+
+test("mixSoundtrack honors AbortSignal on both silent and active paths", async () => {
+  const aborted = AbortSignal.abort(new Error("stop-audio"));
+  await assert.rejects(() => mixSoundtrack(makeVideo([makeClip(at("mute.mp4"), 0, 2, 0)], audio({ voice: 0 })), at("cancel1.wav"), { signal: aborted }), /stop-audio/);
+  await assert.rejects(() => mixSoundtrack(makeVideo([makeClip(at("speech.mkv"), 0, 2, 0)]), at("cancel2.wav"), { signal: aborted }), /stop-audio/);
+});
