@@ -380,7 +380,7 @@ video worker, the AI worker and every [remote render worker](render-worker.md#dy
 | `FLEECE_PLAN_TIMEOUT_SECONDS` | `240` | The whole plan, one repair included |
 | `FLEECE_RENDER_TIMEOUT_SECONDS` | `420` | Drawing and encoding one clip |
 | `FLEECE_CONCURRENCY` | `2` | Chrome processes per clip |
-| `FLEECE_THREADS` | `4` | Threads for each FFmpeg stage |
+| `FLEECE_THREADS` | `4` | Default thread budget up to 1080p, split 2:1:1 across decoding, filtering and encoding (rounded up). Per-stage cap above 1080p. |
 | `FLEECE_PICTURES` | all | Where photos come from: a list of `pexels`, `wikimedia`, `openverse`, or `off` |
 | `PICTURES_USER_AGENT` | empty | Who is asking, for Wikimedia: `Name/1.0 (contact)`. Empty: no searches there, only article look-ups |
 | `OPENVERSE_CLIENT_ID`, `OPENVERSE_CLIENT_SECRET` | empty | Free registration with Openverse; without it about ten searches a day |
@@ -724,7 +724,9 @@ pictures are compared), on top of the beat tagging, and 65 processor-seconds per
 while a clip is drawn.
 
 **Installing.** The engine is part of the worker image when it is built with `--build-arg FLEECE=on` (`FLEECE=on` in
-the environment of `docker compose build`; linux/amd64 only, about 480 MB). Every image that renders or serves the API
+the environment of `docker compose build`, linux/amd64 only, about 660 MB including the CPU text detector).
+The worker runs the existing text model with OpenVINO on the CPU for portrait frames. OpenCV handles other frame
+sizes and takes over if the runtime is unavailable. Every image that renders or serves the API
 needs it: the API offers the switch only when its own image has the engine and an OpenAI key.
 `docker run --rm <image> fleece doctor` checks an image.
 

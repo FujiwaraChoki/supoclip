@@ -6,22 +6,29 @@ import { dirname, extname, join } from "node:path";
 import type { Band } from "../capture/bands.ts";
 import { onProcessEnd } from "../cleanup.ts";
 import type { ResolvedVideo } from "../types.ts";
-import { fileUrl, runFfmpeg } from "./ffmpeg.ts";
+import { FleeceError } from "../errors.ts";
+import { fileUrl, MAX_PIXELS, runFfmpeg } from "./ffmpeg.ts";
 import { buildGraph } from "./graph.ts";
-import type { MediaDetails } from "./probe.ts";
+import { probe, type MediaDetails } from "./probe.ts";
 
 export const PRESETS = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"] as const;
 export type Preset = (typeof PRESETS)[number];
 
+/** A final-size, straight-alpha PNG on top of the finished picture. Times are whole seconds. */
+export interface OutputLogo {
+  path: string;
+  x: number;
+  y: number;
+  cycle?: { show: number; hide: number };
+}
+
 export interface RenderOptions {
-  /**
-   * x264 preset. The default is "superfast" with the bit distribution of "veryfast": the same picture as "veryfast" (VMAF
-   * 98.7, PSNR 47.5 dB) for 60% of the CPU and about 10% more bytes. Slower presets save bytes, nothing you can see.
-   */
+  logo?: OutputLogo;
+  /** x264 preset. The default trades a larger upload for less CPU. An explicit preset keeps its own compression settings. */
   preset?: Preset;
   /** x264 quality, default 17. Platforms encode again, so the upload should be better than what viewers get. */
   crf?: number;
-  /** Threads for each stage of FFmpeg, default 4 or as many as there are. More hardly finish sooner and cost up to 30% more CPU. */
+  /** FFmpeg thread budget, shared up to 1080p with the default preset. Defaults to 4 or as many as there are. */
   threads?: number;
   details?: Record<string, MediaDetails>;
   signal?: AbortSignal;
@@ -29,10 +36,54 @@ export interface RenderOptions {
   onFrames?: (frames: number) => void;
 }
 
+/** Overlay repeats the one decoded PNG on the output clock, after all cuts, effects and captions. */
+async function logoFilters(logo: OutputLogo, input: number, video: ResolvedVideo): Promise<string[]> {
+  const { path, x, y, cycle } = logo;
+  const image = await probe(path);
+  const seconds = (n: number) => Number.isInteger(n) && n >= 1 && n <= 600;
+  if (!image.still || !image.hasVideo || !Number.isInteger(x) || !Number.isInteger(y) ||
+      x < 0 || y < 0 || x + image.width > video.width || y + image.height > video.height ||
+      (cycle && (!seconds(cycle.show) || !seconds(cycle.hide)))) {
+    throw new FleeceError({ code: "invalid-logo", severity: "error", where: "logo", message: "The logo or its timing is invalid.",
+      fix: "Use a PNG inside the frame and a cycle of 1 to 600 whole seconds each for show and hide." });
+  }
+  const gate = cycle ? `:enable='lt(mod(t+0.000001,${cycle.show + cycle.hide}),${cycle.show})'` : "";
+  return [
+    `[${input}:v:0]format=rgba,scale=out_color_matrix=bt709:out_range=tv,format=yuva420p[logo]`,
+    `[picture][logo]overlay=${x}:${y}:format=yuv420${gate}[branded]`,
+  ];
+}
+
+// Most of the work of a finer motion search goes into saving bytes. Keep the lookahead,
+// macroblock tree, adaptive quantization and deblocking, which protect detail and gradients.
+// Keep scene-cut detection and CABAC to avoid carrying a poor prediction through a cut or bloating the upload.
+const DEFAULT_ENCODING = [
+  "-preset", "superfast", "-mbtree", "1", "-rc-lookahead", "10",
+  "-x264-params", "subme=0:b-adapt=0:weightp=0:weightb=0",
+];
+
+/** At up to 1080p the decoder, filters and encoder can share the budget, since all three run at once. */
+export function encodingFor(pixels: number, { preset, threads = Math.min(4, availableParallelism()) }: RenderOptions) {
+  const share = !preset && pixels <= 1920 * 1080;
+  return {
+    decoder: share ? Math.ceil(threads / 2) : threads,
+    filters: share ? Math.ceil(threads / 4) : threads,
+    encoder: share ? Math.ceil(threads / 4) : threads,
+    args: preset ? ["-preset", preset] : DEFAULT_ENCODING,
+  };
+}
+
 /** Footage, B-roll, overlay and soundtrack to the finished MP4, in one FFmpeg run. */
 export async function renderVideo(video: ResolvedVideo, overlay: string | undefined, soundtrack: string, out: string, options: RenderOptions = {}): Promise<void> {
-  const { preset, crf = 17, threads = Math.min(4, availableParallelism()), details, signal, timeoutMs, onFrames } = options;
-  const graph = await buildGraph(video, overlay, { first: 0, frames: video.frames }, threads, { details });
+  const { crf = 17, details, signal, timeoutMs, onFrames } = options;
+  const encoding = encodingFor(video.width * video.height, options);
+  const graph = await buildGraph(video, overlay, { first: 0, frames: video.frames }, encoding.decoder, { details });
+  const { logo } = options;
+  if (logo) {
+    graph.chains.push(...await logoFilters(logo, graph.count, video));
+    graph.inputs.push("-threads", "1", ...MAX_PIXELS, "-f", "png_pipe", "-i", fileUrl(logo.path));
+    graph.count++;
+  }
   const seconds = String(video.frames / video.fps);
   // A stopped render must not leave half a video under the final name.
   const draft = `${out}.${randomUUID().slice(0, 8)}.part`;
@@ -41,12 +92,14 @@ export async function renderVideo(video: ResolvedVideo, overlay: string | undefi
   const forget = onProcessEnd(removeDraft);
   try {
     await runFfmpeg([
-      "-filter_complex_threads", String(threads),
+      ...(logo ? ["-xerror"] : []),
+      "-filter_complex_threads", String(encoding.filters),
       ...graph.inputs, "-i", fileUrl(soundtrack),
       "-filter_complex", [...graph.chains, `[${graph.count}:a:0]aresample=48000,apad,atrim=end=${seconds}[sound]`].join(";"),
-      "-map", "[picture]", "-map", "[sound]", "-map_metadata", "-1",
+      "-map", logo ? "[branded]" : "[picture]", "-map", "[sound]", "-map_metadata", "-1",
       "-frames:v", String(video.frames), "-r", String(video.fps), "-fps_mode", "cfr",
-      "-c:v", "libx264", ...(preset ? ["-preset", preset] : ["-preset", "superfast", "-mbtree", "1", "-rc-lookahead", "10"]), "-crf", String(crf), "-profile:v", "high", "-pix_fmt", "yuv420p", "-threads", String(threads),
+      "-c:v", "libx264", ...encoding.args, "-crf", String(crf),
+      "-profile:v", "high", "-pix_fmt", "yuv420p", "-threads", String(encoding.encoder),
       // What YouTube asks for: closed GOPs of half a second to two, two B-frames. aq-mode 3 keeps dark skin and gradients from banding.
       "-g", String(Math.round(video.fps * 2)), "-bf", "2", "-flags", "+cgop", "-aq-mode", "3",
       "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",

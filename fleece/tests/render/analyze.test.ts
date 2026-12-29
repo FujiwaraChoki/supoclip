@@ -8,6 +8,7 @@ import { detectFaces, detectShotsAndFaces } from "../../src/analyze/faces.ts";
 import { detectShots } from "../../src/analyze/shots.ts";
 import { analyze } from "../../src/cli/media-commands.ts";
 import { FleeceError } from "../../src/errors.ts";
+import { ffmpeg } from "./media-helpers.ts";
 
 const W = 160, H = 90, FPS = 30;
 let dir = "";
@@ -41,6 +42,27 @@ async function film(name: string, frames: number, look: (n: number) => Look): Pr
 }
 
 const starts = async (path: string, options = {}) => (await detectShots(path, options)).map((s) => Math.round(s.start * FPS));
+
+test("text detection gets the same BGR frames as a separate seek, without changing shots or faces", async () => {
+  const path = await film("text", 155, (n) => ({ seed: n < 47 ? 1 : 4, pan: n * 2 }));
+  const signal = new AbortController().signal;
+  await analyze.run([path], { dir }, signal);
+  const read = (suffix: string) => readFile(join(dir, "text." + suffix));
+  const shots = await read("shots.json"), faces = await read("faces.json");
+  for (const step of [1, 1.5, 1.123]) {
+    const args = { dir, "writing-step": String(step) };
+    await analyze.run([path], args, signal);
+    const raw = ffmpeg("-threads", "2", "-ss", (step / 2).toFixed(3), "-i", path, "-an",
+      "-vf", `fps=${(1 / step).toFixed(6)}:round=down:start_time=0,scale=480:270`, "-pix_fmt", "bgr24", "-f", "rawvideo", "-");
+    assert.ok(raw.length >= 2 * 480 * 270 * 3);
+    assert.ok(raw.equals(await read("writing.bgr")), `interval ${step}`);
+    assert.ok(shots.equals(await read("shots.json")) && faces.equals(await read("faces.json")));
+    await assert.rejects(analyze.run([path], args, signal), { code: "EEXIST" });
+    assert.ok(raw.equals(await read("writing.bgr")));
+    await rm(join(dir, "text.writing.bgr"));
+  }
+  await assert.rejects(analyze.run([path], { dir, "writing-step": "0" }, signal), FleeceError);
+});
 
 test("hard cuts are found on the exact frame, and shots cover the whole file", async () => {
   const path = await film("cuts", 90, (n) => ({ seed: n < 25 ? 1 : n < 61 ? 2 : 5 }));

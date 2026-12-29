@@ -21,6 +21,8 @@ export interface Span {
   from?: number;
   to?: number;
   signal?: AbortSignal;
+  /** Optional worker output for text detection. These frames go straight to the open file. */
+  writing?: { step: number; height: number; file: FileHandle };
   /** Worker thumbnails for long-view detection, recorded during the shot scan. */
   thumbnails?: FileHandle;
 }
@@ -34,7 +36,7 @@ export function readFrames(path: string, options: View & Span): AsyncGenerator<F
  * The same for several views of one file, which is decoded once for all of them: decoding costs more than anything that is done with
  * the small frames. All views have to be read at the same time, because FFmpeg waits for the slowest.
  */
-export function readViews(path: string, views: View[], { from = 0, to, signal, thumbnails }: Span): AsyncGenerator<Frame>[] {
+export function readViews(path: string, views: View[], { from = 0, to, signal, writing, thumbnails }: Span): AsyncGenerator<Frame>[] {
   signal?.throwIfAborted();
   if (!views.length) return [];
   // Keep showinfo for every view on one graph so their log lines cannot interleave.
@@ -50,7 +52,19 @@ export function readViews(path: string, views: View[], { from = 0, to, signal, t
   const graph = views.length === 1 ? parts : [`[0:v:0]split=${views.length}${views.map((_, i) => `[in${i}]`).join("")};${parts.join(";")}`];
   // One decode thread avoids frame-threading sync overhead and fits concurrency without oversubscription.
   const outputs = views.flatMap((_, i) => ["-map", `[view${i}]`, "-fps_mode", "passthrough", "-threads", "1", "-f", "rawvideo", `pipe:${i + 3}`]);
-  if (thumbnails) {
+  const stdio = views.map(() => "pipe" as const);
+  if (writing) {
+    const { height, step } = writing;
+    if (!Number.isInteger(height) || height < 2 || height > 960 || !Number.isFinite(step) || step < 1 || step > 900) {
+      throw new RangeError("Invalid text sample size or interval");
+    }
+    // Match the worker's input seek to half a step, including how it rounds to the source time base.
+    // The fps filter chooses the last frame in each bucket. A select at the centre would change the text.
+    const skip = (step / 2).toFixed(3);
+    graph.push(`[0:v:0]trim=start=${skip},setpts=PTS-round(${skip}/TB),` +
+      `fps=${(1 / step).toFixed(6)}:round=down:start_time=0,trim=end_frame=40,scale=480:${height},format=bgr24[writing]`);
+    outputs.push("-map", "[writing]", "-fps_mode", "passthrough", "-threads", "1", "-f", "rawvideo", `pipe:${3 + views.length}`);
+  } else if (thumbnails) {
     // Match the worker's stand-alone MJPEG stream. Leave the original PTS and colour conversion of
     // the shot detector alone, including on variable-rate footage.
     graph.push("[0:v:0]fps=2:start_time=0,trim=end_frame=240,scale=480:-2[thumbs]");
@@ -60,7 +74,7 @@ export function readViews(path: string, views: View[], { from = 0, to, signal, t
     "-hide_banner", "-nostats", "-nostdin", "-filter_complex_threads", "1", "-threads", "1", "-an", "-sn", "-dn",
     ...(from > 0 ? ["-ss", from.toFixed(6)] : []), ...(to === undefined ? [] : ["-t", (to - from).toFixed(6)]),
     ...CONFINED, ...MAX_PIXELS, "-i", fileUrl(path), "-filter_complex", graph.join(";"), ...outputs,
-  ], { stdio: ["ignore", "ignore", "pipe", ...views.map(() => "pipe" as const), ...(thumbnails ? [thumbnails.fd] : [])] });
+  ], { stdio: ["ignore", "ignore", "pipe", ...stdio, ...(writing ? [writing.file.fd] : thumbnails ? [thumbnails.fd] : [])] });
   const stop = (): void => void child.kill("SIGKILL");
   signal?.addEventListener("abort", stop, { once: true });
 

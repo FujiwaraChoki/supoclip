@@ -7,9 +7,10 @@ import { captureOverlay, openBrowser, type Browser } from "../capture/index.ts";
 import { withScratch } from "../cleanup.ts";
 import { type Extras, looks, planVideo, reviewVideo, timelineOf, type PlanResult, type ReviewResult } from "../director/index.ts";
 import { FleeceError, hasErrors, type Problem } from "../errors.ts";
-import { contactSheet, ffmpegVersion, renderVideo, type Preset } from "../media/index.ts";
+import { contactSheet, ffmpegVersion, renderVideo, type OutputLogo, type Preset } from "../media/index.ts";
 import type { MediaDetails } from "../media/probe.ts";
 import { engineVersion } from "../package.ts";
+import { fileProblem } from "../project/paths.ts";
 import type { Model, ProbeInfo, Project, ResolvedVideo } from "../types.ts";
 import { drawFrames, drawSheets, pickMoments, type Moment } from "./pictures.ts";
 import { prepare, type Input, type PrepareContext, type Prepared } from "./prepare.ts";
@@ -17,7 +18,7 @@ import { prepare, type Input, type PrepareContext, type Prepared } from "./prepa
 export interface FleeceOptions {
   /** Chrome processes that may draw at the same time, over all jobs. Default: half the processor threads, at most 4. */
   concurrency?: number;
-  /** Threads for each stage of FFmpeg. Default: 4, or as many as there are. */
+  /** FFmpeg thread budget, shared up to 1080p with the default preset. Default 4 or as many as there are. */
   threads?: number;
   /** Where the built-in sounds are kept between renders. Default: ~/.cache/fleece. */
   cacheDir?: string;
@@ -65,6 +66,8 @@ export interface PreviewResult extends Report { out: string; moments: Moment[] }
 export interface Progress { stage: "prepare" | "draw" | "encode"; /** Of the whole job, 0 to 1. */ progress: number }
 
 export interface RenderJobOptions extends JobOptions {
+  /** Draw this PNG above every other layer in the final export. */
+  logo?: OutputLogo;
   onProgress?: (progress: Progress) => void;
   /** x264 quality (default 17, lower is better) and preset. The default is made for speed: see renderVideo. */
   crf?: number;
@@ -164,7 +167,11 @@ export async function createFleece(options: FleeceOptions = {}): Promise<Fleece>
       onProgress?.({ stage: "prepare", progress: 0 });
       const prepared = await ready(input, job);
       const { video, problems } = prepared;
-      protect(prepared.files, out);
+      if (job.logo) {
+        const problem = fileProblem(job.logo.path, mediaRoots);
+        if (problem) throw new FleeceError({ ...problem, where: "logo", severity: "error" });
+      }
+      protect(job.logo ? [...prepared.files, job.logo.path] : prepared.files, out);
       const timings = { prepare: since(started), overlay: 0, soundtrack: 0, encode: 0, total: 0 };
 
       const stop = new AbortController();
@@ -190,6 +197,7 @@ export async function createFleece(options: FleeceOptions = {}): Promise<Fleece>
 
         const encoding = performance.now();
         await renderVideo(video, drawn && overlay, soundtrack, out, {
+          logo: job.logo,
           crf, preset, threads, details: prepared.details, signal, timeoutMs,
           onFrames: (done) => onProgress?.({ stage: "encode", progress: DRAWN + (1 - DRAWN) * Math.min(1, done / video.frames) }),
         });
