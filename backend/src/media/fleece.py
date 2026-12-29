@@ -678,7 +678,10 @@ _slots_taken = 0
 
 @contextmanager
 def _render_slot(cancelled: Callable[[], bool]) -> Iterator[None]:
-    """Reserve a place for the final draw in this process. Clips can still run analysis outside the draw limit."""
+    """Hold a process slot from analysis of the finished base through the last render attempt.
+
+    Limit this overlap to avoid running out of memory. Cutting, reframing and planning can still run in parallel.
+    """
     global _slots_taken
     deadline = time.monotonic() + fx_env.fleece_render_timeout()
     while True:

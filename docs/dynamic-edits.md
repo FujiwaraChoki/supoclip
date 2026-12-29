@@ -384,7 +384,7 @@ video worker, the AI worker and every [remote render worker](render-worker.md#dy
 | `FLEECE_PICTURES` | all | Where photos come from: a list of `pexels`, `wikimedia`, `openverse`, or `off` |
 | `PICTURES_USER_AGENT` | empty | Who is asking, for Wikimedia: `Name/1.0 (contact)`. Empty: no searches there, only article look-ups |
 | `OPENVERSE_CLIENT_ID`, `OPENVERSE_CLIENT_SECRET` | empty | Free registration with Openverse; without it about ten searches a day |
-| `FLEECE_MAX_RENDERS` | `2` | Layers one worker process draws at the same time. Other clips can be in analysis while they wait. |
+| `FLEECE_MAX_RENDERS` | `2` | Concurrent clips per process from analysis of the finished base through rendering. Other clips can still be in planning. |
 | `FLEECE_BIN` | empty | Another way to start the engine; empty finds `fleece` on the path |
 | `REACTIONS_PROVIDER` | `off` | `giphy` enables GIF reactions (hosted stays `off` until legal review) |
 | `GIPHY_API_KEY` | empty | Needed with `REACTIONS_PROVIDER=giphy` |
