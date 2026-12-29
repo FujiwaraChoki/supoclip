@@ -8,7 +8,7 @@ from arq import create_pool
 from arq.connections import RedisSettings, ArqRedis
 from arq.constants import job_key_prefix, result_key_prefix
 from ..config import get_config
-from . import canary
+from . import canary, dispatch
 from .redis_settings import arq_redis_settings, use_socket_options
 
 logger = logging.getLogger(__name__)
@@ -102,6 +102,7 @@ class JobQueue:
         if not job_id:
             raise RuntimeError("Failed to enqueue job: missing job ID")
 
+        await dispatch.notify(pool, queue_name, str(job_id), function_name, args)
         logger.info(f"Enqueued job {job_id}: {function_name} on queue {queue_name}")
         return str(job_id)
 

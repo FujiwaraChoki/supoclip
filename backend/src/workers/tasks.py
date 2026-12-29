@@ -167,6 +167,8 @@ async def process_video_task(
                 clip_length=clip_length,
             )
 
+            if source_type == "youtube" and (inbox := ctx.get(dispatch.CONTEXT_KEY)):
+                await inbox.remember_cache(ctx["redis"], url)
             logger.info(f"Task {task_id} completed successfully")
             return result
 
@@ -416,15 +418,23 @@ async def on_worker_startup(ctx: Dict[str, Any]) -> None:
     await use_socket_options(ctx["redis"])
     await check_media_volume(ctx["redis"])
     hold = overflow.overflow_after_seconds()
+    if dispatch.enabled() and canary.video_queue(DEFAULT_QUEUE_NAME) == DEFAULT_QUEUE_NAME:
+        ctx[dispatch.CONTEXT_KEY] = dispatch.Inbox(DEFAULT_QUEUE_NAME, hold)
     if hold:
         overflow.take_only_overflow(ctx["redis"], DEFAULT_QUEUE_NAME, hold)
-        logger.info("Overflow worker: takes video jobs once they have waited %s s", hold)
+        logger.info("Overflow worker: polls for unassigned video jobs after %s s", hold)
     ctx["scratch_maintenance"] = asyncio.create_task(_maintain_scratch_forever())
 
 
 async def on_worker_shutdown(ctx: Dict[str, Any]) -> None:
     import asyncio
 
+    if inbox := ctx.pop(dispatch.CONTEXT_KEY, None):
+        try:
+            async with asyncio.timeout(1):
+                await inbox.close(ctx["redis"])
+        except Exception:
+            logger.warning("Letting video dispatch registration expire", exc_info=True)
     maintenance = ctx.get("scratch_maintenance")
     if maintenance is not None:
         maintenance.cancel()
@@ -442,7 +452,7 @@ from ..services.clip_export_service import (
     export_clip_preset,
 )
 from ..services.social_service import PUBLISH_JOB_TIMEOUT_SECONDS
-from . import arq_resilience, canary, host_jobs, overflow
+from . import arq_resilience, canary, dispatch, host_jobs, overflow
 from .job_queue import DEFAULT_QUEUE_NAME
 from .queue_delay import on_video_job_start
 

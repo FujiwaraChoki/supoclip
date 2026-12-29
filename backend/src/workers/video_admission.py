@@ -23,7 +23,7 @@ from sqlalchemy import text
 
 from ..config import get_config
 from ..repositories.task_repository import TaskRepository
-from . import canary
+from . import canary, dispatch
 from .job_queue import DEFAULT_QUEUE_NAME, JobQueue
 
 logger = logging.getLogger(__name__)
@@ -290,6 +290,7 @@ async def wake_next_video_jobs(
     )[:free]:
         for queue in canary.video_queues(DEFAULT_QUEUE_NAME):
             if int(await redis.eval(_WAKE_LUA, 1, queue, job_id, str(now_ms))):
+                await dispatch.notify(redis, queue, job_id, "process_video_task")
                 woken.append(task_id)
                 break
     if woken:

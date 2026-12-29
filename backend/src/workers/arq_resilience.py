@@ -66,6 +66,8 @@ from arq.constants import in_progress_key_prefix
 from arq.utils import timestamp_ms
 from redis.exceptions import RedisError, ResponseError, WatchError
 
+from . import dispatch
+
 logger = logging.getLogger(__name__)
 
 STALL_WARNING_SECONDS = 180
@@ -81,6 +83,10 @@ _original_poll_iteration = arq_worker.Worker._poll_iteration
 
 
 _RELEASE_CLAIM = """
+if KEYS[2] and redis.call('GET', KEYS[2]) == string.match(ARGV[1], '^[^:]+') then
+    -- Fence a late push claim whose reply timed out.
+    redis.call('DEL', KEYS[2])
+end
 local value = redis.call('GET', KEYS[1])
 if value == ARGV[1] then
     redis.call('DEL', KEYS[1])
@@ -102,8 +108,12 @@ async def _claim(worker: arq_worker.Worker, job_id: str) -> int | None:
     pipe = worker.pool.pipeline(transaction=True)
     finished = False
     try:
-        await pipe.watch(in_progress_key)
-        ongoing_exists = await pipe.exists(in_progress_key)
+        keys = [in_progress_key]
+        if getattr(worker, "ctx", {}).get(dispatch.CONTEXT_KEY):
+            # A reservation may have appeared since the batched prefilter.
+            keys.append(dispatch.reservation(worker.queue_name, job_id))
+        await pipe.watch(*keys)
+        ongoing_exists = await pipe.exists(*keys)
         score = await pipe.zscore(worker.queue_name, job_id)
         if ongoing_exists or not score or score > timestamp_ms():
             # Running elsewhere, already finished, or re-queued with a delay.
@@ -168,9 +178,10 @@ async def _settle_abandoned_claims(worker: arq_worker.Worker) -> None:
     claims = _unsettled_claims(worker)
     for job_id, token in list(claims.items()):
         try:
-            released = await worker.pool.eval(
-                _RELEASE_CLAIM, 1, in_progress_key_prefix + job_id, token
-            )
+            keys = [in_progress_key_prefix + job_id]
+            if getattr(worker, "ctx", {}).get(dispatch.CONTEXT_KEY):
+                keys.append(dispatch.reservation(worker.queue_name, job_id))
+            released = await worker.pool.eval(_RELEASE_CLAIM, len(keys), *keys, token)
         except ResponseError as error:
             # Redis refuses the script (e.g. no EVAL permission): the claim
             # expires with the job timeout, as it did before this release.
@@ -194,9 +205,16 @@ async def _settle_abandoned_claims(worker: arq_worker.Worker) -> None:
             )
 
 
-async def start_jobs(self: arq_worker.Worker, job_ids: list[bytes]) -> None:
+async def start_jobs(
+    self: arq_worker.Worker, job_ids: list[bytes], *, dispatch_token: bytes | None = None
+) -> None:
     """arq 0.28's ``start_jobs``, giving the slot back when a claim fails."""
+    inbox = getattr(self, "ctx", {}).get(dispatch.CONTEXT_KEY)
+    if job_ids and inbox and dispatch_token is None:
+        job_ids = await inbox.unreserved(self.pool, job_ids)
     for job_id_b in job_ids:
+        if inbox and not self.allow_pick_jobs:
+            return
         await self.sem.acquire()
 
         if self.job_counter >= self.max_jobs:
@@ -206,7 +224,15 @@ async def start_jobs(self: arq_worker.Worker, job_ids: list[bytes]) -> None:
         self.job_counter = self.job_counter + 1
         job_id = job_id_b.decode()
         try:
-            score = await _claim(self, job_id)
+            if dispatch_token is None:
+                score = await _claim(self, job_id)
+            else:
+                # A retry after a lost reply may still own the in-progress key.
+                # A fresh suffix distinguishes a replay from a transport retry.
+                token = dispatch_token + b":" + uuid4().hex.encode()
+                _unsettled_claims(self)[job_id] = token
+                score = await inbox.claim(self, job_id, token)
+                del _unsettled_claims(self)[job_id]
         except BaseException as error:
             # Also when the poll deadline cancels the claim: the slot goes back.
             self.job_counter = self.job_counter - 1
@@ -238,7 +264,15 @@ async def _poll_iteration(self: arq_worker.Worker) -> None:
     try:
         async with deadline:
             await _settle_abandoned_claims(self)
+            inbox = getattr(self, "ctx", {}).get(dispatch.CONTEXT_KEY)
+            if not inbox or self.burst:
+                await _original_poll_iteration(self)
+                return
+            until = time.monotonic() + min(0.5, self.poll_delay_s)
             await _original_poll_iteration(self)
+            if not _unsettled_claims(self):
+                await inbox.advertise(self)
+                await inbox.listen(self, until)
     except _TRANSIENT as error:
         if deadline.expired():
             logger.warning(

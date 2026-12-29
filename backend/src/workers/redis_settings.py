@@ -17,8 +17,8 @@ proxy or NAT that keeps the client's side open): with no read timeout the worker
 the OS takes to notice, and the worker silently stops taking jobs. arq's
 ``RedisSettings`` has no socket options, so ``use_socket_options`` adds a read
 timeout and TCP keepalive to a pool once it exists; the timeout is retried on a
-new connection like any other. No arq pool runs blocking commands (BLPOP,
-pub/sub); progress streams use their own Redis client.
+new connection like any other. Video dispatch bounds its XREAD wait to one
+poll interval. Progress streams use their own Redis client.
 
 Each retry is logged, so an outage the workers ride out still shows up.
 
