@@ -1774,6 +1774,23 @@ def _with_fills(
     return [*input_args, *more], shown
 
 
+def _work_cut_threads(video_path: Path) -> int:
+    """Decoder budget for a plain Fleece work cut, which has no filter graph to trigger the usual limit."""
+    raw = os.getenv("FFMPEG_FILTER_THREADS", "").strip()
+    if raw:
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            pass
+    # Audio stream selection has already cached the source probe. A single decoder
+    # can stall the encoder on high-resolution footage, before planning can start.
+    try:
+        width, height = ffprobe_video_size(video_path)
+    except (RuntimeError, OSError, subprocess.SubprocessError):
+        return 2
+    return 2 if width * height > 1920 * 1080 else 1
+
+
 def render_source_ranges_ffmpeg(
     video_path: Path,
     keep_ranges: List[Tuple[float, float]],
@@ -1810,10 +1827,10 @@ def render_source_ranges_ffmpeg(
         map_args = audio_stream_map_args(audio_stream)
         if graph:
             map_args = ["-filter_complex", ";".join(graph), "-map", shown, *map_args[2:]]
-        elif ephemeral and seekable and fx_env.fleece_job() and not os.getenv("FFMPEG_FILTER_THREADS", "").strip():
-            # No video graph, so the usual thread limiter doesn't run. A decoder
-            # per core costs more CPU than the cut. Leave the encoder budget alone.
-            input_args = ["-threads", "1", "-filter_threads", "1", *input_args]
+        elif ephemeral and seekable and fx_env.fleece_job():
+            threads = _work_cut_threads(video_path)
+            if threads:
+                input_args = ["-threads", str(threads), "-filter_threads", str(threads), *input_args]
         command = [
             "ffmpeg",
             "-y",
