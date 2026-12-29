@@ -128,10 +128,10 @@ jobs:
       - name: Run frontend unit tests
         run: cd frontend && pnpm run test:coverage
 
-  # Fleece, the engine behind animated graphics. Its render tests need chrome-headless-shell: image-security.yml runs
-  # `fleece doctor`, which draws and encodes a video, in the image itself.
+  # Ubuntu 24.04 exercises the media pipeline on FFmpeg 6.1 without a browser.
+  # The worker image check also draws and encodes a clip using Chrome and FFmpeg 7.1.
   fleece:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -148,8 +148,13 @@ jobs:
         run: cd fleece && pnpm install --frozen-lockfile
       - name: Type-check and test Fleece
         run: cd fleece && pnpm run check
-      - name: Check planning, probe reuse and analysis on real video
-        run: cd fleece && node --test --test-concurrency=1 tests/render/planning-frames.test.ts tests/render/prepare-reuse.test.ts tests/render/analyze.test.ts
+      - name: Check planning, analysis, compositing and audio with FFmpeg
+        working-directory: fleece
+        run: >-
+          node --test --test-concurrency=1
+          tests/render/planning-frames.test.ts tests/render/prepare-reuse.test.ts
+          tests/render/analyze.test.ts tests/render/frames.test.ts
+          tests/render/media.test.ts tests/render/audio.test.ts
 
   mcp:
     runs-on: ubuntu-latest
