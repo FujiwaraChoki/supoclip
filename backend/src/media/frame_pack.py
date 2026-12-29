@@ -10,13 +10,15 @@ video decode passes across those stages while preserving exact framing outputs.
 from __future__ import annotations
 
 from collections import OrderedDict
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 import mmap
 import os
 from pathlib import Path
 import subprocess
 import threading
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
@@ -216,6 +218,26 @@ _LOCK = threading.Lock()
 _CACHE: "OrderedDict[tuple, ClipFramePack]" = OrderedDict()
 _CACHE_BYTES = 0
 _INFLIGHT: Dict[tuple, threading.Event] = {}
+_CLIP_PACK: ContextVar[Optional[dict[tuple, ClipFramePack]]] = ContextVar("clip_frames", default=None)
+
+
+@contextmanager
+def share_analysis_frames() -> Iterator[dict[tuple, ClipFramePack]]:
+    """Keep one large decode just for the stages planning this clip.
+
+    A minute of portrait frames is over the shared cache's per-entry limit.
+    ContextPool passes the same slot to the clip's parallel readers. A cache-only
+    caller still sees a miss, so it keeps using its usual full-resolution input.
+    """
+    from ..edit_fx.env import fleece_job
+
+    slot: dict[tuple, ClipFramePack] = {}
+    token = _CLIP_PACK.set(slot if fleece_job() else None)
+    try:
+        yield slot
+    finally:
+        _CLIP_PACK.reset(token)
+        slot.clear()
 
 
 def clear_frame_pack_cache() -> None:
@@ -460,15 +482,7 @@ def get_clip_frame_pack(
         keep_ranges=keep_ranges,
         output_offsets=output_offsets,
     )
-    # Fast cache hit check before entering single-flight wait loop.
-    with _LOCK:
-        cached = _CACHE.get(key)
-        if cached is not None:
-            _CACHE.move_to_end(key)
-            return cached
-        if not create:
-            return None
-
+    slot = _CLIP_PACK.get()
     while True:
         with _LOCK:
             cached = _CACHE.get(key)
@@ -477,6 +491,8 @@ def get_clip_frame_pack(
                 return cached
             if not create:
                 return None
+            if slot is not None and key in slot:
+                return slot[key]
             inflight = _INFLIGHT.get(key)
             if inflight is None:
                 my_ev = threading.Event()
@@ -495,7 +511,12 @@ def get_clip_frame_pack(
             output_offsets=output_offsets,
         )
         if pack is not None:
-            _cache_store(key, pack)
+            if slot is not None and MAX_SINGLE_PACK_BYTES < pack.nbytes <= MAX_CACHE_BYTES:
+                with _LOCK:
+                    slot.clear()
+                    slot[key] = pack
+            else:
+                _cache_store(key, pack)
         return pack
     finally:
         with _LOCK:
