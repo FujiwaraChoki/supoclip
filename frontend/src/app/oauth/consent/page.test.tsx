@@ -151,8 +151,11 @@ it("checks again when the tab regains focus after verifying elsewhere", async ()
   vi.stubGlobal("fetch", fetchMock);
   render(<OAuthConsentPage />);
   await screen.findByRole("button", { name: "Send verification email" });
-  await act(async () => { window.dispatchEvent(new Event("focus")); });
-  await waitFor(() => expect(screen.getByRole("button", { name: "Allow" })).toBeEnabled());
+  // The page starts listening in an effect, which can come after the button is on screen: focus until it has checked.
+  await waitFor(async () => {
+    if (fetchMock.mock.calls.length < 2) await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(screen.getByRole("button", { name: "Allow" })).toBeEnabled();
+  });
   expect(screen.queryByRole("button", { name: "Send verification email" })).not.toBeInTheDocument();
 });
 
