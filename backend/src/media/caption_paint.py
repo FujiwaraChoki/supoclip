@@ -11,8 +11,10 @@ from __future__ import annotations
 import hashlib
 import os
 import queue
+import selectors
 import subprocess
 import threading
+import time
 from collections import OrderedDict
 from dataclasses import dataclass, replace
 from functools import cache
@@ -269,20 +271,6 @@ def boxes_from_samples(samples: Sequence[Tuple[float, Sequence[Rect]]], duration
     return boxes
 
 
-def _strip_threads_flag(args: Sequence[str]) -> List[str]:
-    out: List[str] = []
-    skip = False
-    for token in args:
-        if skip:
-            skip = False
-            continue
-        if token == "-threads":
-            skip = True
-            continue
-        out.append(token)
-    return out
-
-
 def _stream_caption_strips(
     command: List[str],
     strip_h: int,
@@ -292,89 +280,110 @@ def _stream_caption_strips(
     *,
     timeout: float = 300.0,
 ) -> Tuple[List[int], Dict[int, List[Rect]]]:
-    """Stream raw BGR strips from ffmpeg into bounded reusable buffers and ``ContextPool``."""
+    """Stream raw BGR strips from ffmpeg into bounded reusable buffers and ``ContextPool``.
+
+    ``timeout`` bounds time spent waiting for ffmpeg (not detector runtime), matching the
+    previous ``subprocess.run(..., timeout=300)`` contract while keeping peak RAM O(1).
+    """
     size = TRACK_WIDTH * strip_h * 3
     workers = min(4, max(1, (os.cpu_count() or 2) // 2))
-    free_bufs: "queue.Queue[Tuple[bytearray, memoryview, np.ndarray]]" = queue.Queue()
+    if not hasattr(selectors, "PollSelector"):
+        result = subprocess.run(command, capture_output=True, timeout=timeout)
+        count = len(result.stdout) // size
+        if result.returncode != 0 or not count:
+            reason = result.stderr.decode("utf-8", "replace").strip()[-300:]
+            raise RuntimeError(f"the caption rows could not be decoded: {reason or 'no frames'}")
+        strips = np.frombuffer(result.stdout[:count * size], dtype=np.uint8).reshape(count, strip_h, TRACK_WIDTH, 3)
+        first_of: List[int] = []
+        previous: Optional[np.ndarray] = None
+        for index, strip in enumerate(strips):
+            thumb = dedup_thumb(strip)
+            if same_picture(thumb, previous):
+                first_of.append(first_of[-1])
+            else:
+                first_of.append(index)
+                previous = thumb
+        todo = sorted(set(first_of))
+        with ContextPool(max_workers=workers) as pool:
+            return first_of, dict(zip(todo, pool.map(lambda index: list(detect(strips[index])), todo)))
+
+    free_bufs: "queue.Queue[Tuple[memoryview, np.ndarray]]" = queue.Queue()
     for _ in range(workers + 1):
         raw = bytearray(size)
-        view = memoryview(raw)
         arr = np.frombuffer(raw, dtype=np.uint8).reshape(strip_h, TRACK_WIDTH, 3)
         arr.flags.writeable = False
-        free_bufs.put((raw, view, arr))
+        free_bufs.put((memoryview(raw), arr))
 
-    proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
-    assert proc.stdout is not None and proc.stderr is not None
+    proc: Optional[subprocess.Popen] = None
+    err_thread: Optional[threading.Thread] = None
     stderr_tail = bytearray()
+    first_of = []
+    futures: List[Tuple[int, Any]] = []
+    failed = threading.Event()
+    previous = None
+    remaining = float(timeout)
 
-    def _drain_stderr() -> None:
+    def _drain_stderr(stream: Any) -> None:
         try:
-            while True:
-                chunk = proc.stderr.read(8192)
-                if not chunk:
-                    break
+            while chunk := stream.read(8192):
                 stderr_tail.extend(chunk)
                 if len(stderr_tail) > 4096:
                     del stderr_tail[:-4096]
         finally:
-            proc.stderr.close()
+            stream.close()
 
-    err_thread = threading.Thread(target=_drain_stderr, daemon=True)
-    err_thread.start()
-
-    timed_out = False
-
-    def _on_timeout() -> None:
-        nonlocal timed_out
-        timed_out = True
+    def _run_detect(slot: Tuple[memoryview, np.ndarray]) -> List[Rect]:
         try:
-            proc.kill()
-        except OSError:
-            pass
-
-    timer = threading.Timer(timeout, _on_timeout)
-    timer.start()
-
-    first_of: List[int] = []
-    futures: List[Tuple[int, Any]] = []
-    failed = threading.Event()
-    previous: Optional[np.ndarray] = None
-    count = 0
-    rc = -1
-
-    def _run_detect(slot: Tuple[bytearray, memoryview, np.ndarray]) -> List[Rect]:
-        try:
-            return list(detect(slot[2]))
+            return list(detect(slot[1]))
         except BaseException:
             failed.set()
             raise
         finally:
             free_bufs.put(slot)
 
+    def _raise_timeout() -> None:
+        assert proc is not None and err_thread is not None
+        proc.kill()
+        proc.wait()
+        err_thread.join(timeout=5.0)
+        raise subprocess.TimeoutExpired(command, timeout, stderr=bytes(stderr_tail)) from None
+
     try:
+        proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+        assert proc.stdout is not None and proc.stderr is not None
+        err_thread = threading.Thread(target=_drain_stderr, args=(proc.stderr,), daemon=True)
+        err_thread.start()
+
         with ContextPool(max_workers=workers) as pool:
             slot = free_bufs.get()
             aborted = True
             try:
-                while not failed.is_set():
-                    view = slot[1]
-                    got = 0
-                    while got < size:
-                        n = proc.stdout.readinto(view[got:])
-                        if not n:
+                with selectors.PollSelector() as selector:
+                    selector.register(proc.stdout, selectors.EVENT_READ)
+                    while not failed.is_set():
+                        view, arr = slot
+                        got = 0
+                        while got < size:
+                            wait_t0 = time.monotonic()
+                            ready = selector.select(remaining) if remaining > 0 else []
+                            remaining -= time.monotonic() - wait_t0
+                            if not ready:
+                                _raise_timeout()
+                            n = proc.stdout.readinto(view[got:])
+                            if not n:
+                                break
+                            got += n
+                        if got < size:
                             break
-                        got += n
-                    if got < size:
-                        break
-                    thumb = dedup_thumb(slot[2])
-                    if same_picture(thumb, previous):
-                        first_of.append(first_of[-1])
-                    else:
-                        first_of.append(count)
-                        previous = thumb
-                        futures.append((count, pool.submit(_run_detect, slot)))
-                        slot = free_bufs.get()
-                    count += 1
+                        thumb = dedup_thumb(arr)
+                        if same_picture(thumb, previous):
+                            first_of.append(first_of[-1])
+                        else:
+                            index = len(first_of)
+                            first_of.append(index)
+                            previous = thumb
+                            futures.append((index, pool.submit(_run_detect, slot)))
+                            slot = free_bufs.get()
                 aborted = False
             finally:
                 free_bufs.put(slot)
@@ -384,25 +393,30 @@ def _stream_caption_strips(
                         fut.cancel()
                     if proc.poll() is None:
                         proc.kill()
-                rc = proc.wait()
-                timer.cancel()
-                err_thread.join(timeout=5.0)
             if failed.is_set():
                 for _, fut in futures:
                     if not fut.cancelled():
                         fut.result()
-            if timed_out:
-                raise subprocess.TimeoutExpired(command, timeout, stderr=bytes(stderr_tail))
-            if rc != 0 or not count:
+            try:
+                rc = proc.wait(timeout=max(0.0, remaining))
+            except subprocess.TimeoutExpired:
+                _raise_timeout()
+            err_thread.join(timeout=5.0)
+            if rc != 0 or not first_of:
                 reason = bytes(stderr_tail).decode("utf-8", "replace").strip()[-300:]
                 raise RuntimeError(f"the caption rows could not be decoded: {reason or 'no frames'}")
             found = {index: fut.result() for index, fut in futures}
     finally:
-        timer.cancel()
-        if proc.poll() is None:
-            proc.kill()
+        if proc is not None:
+            if proc.stdout is not None and not proc.stdout.closed:
+                proc.stdout.close()
+            if proc.poll() is None:
+                proc.kill()
             proc.wait()
-        err_thread.join(timeout=5.0)
+            if err_thread is not None:
+                err_thread.join(timeout=5.0)
+            elif proc.stderr is not None and not proc.stderr.closed:
+                proc.stderr.close()
 
     return first_of, found
 
@@ -417,6 +431,7 @@ def track_caption_boxes(
 
     Raises RuntimeError when the picture could not be read: that is not the same as a clip without captions."""
     from .ffmpeg import build_analysis_range_args
+    from .frame_pack import fast_decode_input_args
     from .screen_text import dedup_thumb, same_picture
 
     top = int(max(0.0, band[0] - TRACK_REACH) * height)
@@ -428,17 +443,13 @@ def track_caption_boxes(
           f"scale={TRACK_WIDTH}:{strip_h}:flags=area,format=bgr24")
     if keep_ranges and len(keep_ranges) >= 2:
         in_args, flt_args = build_analysis_range_args(video_path, keep_ranges, vf, output_offsets)
-        in_args = _strip_threads_flag(in_args)
-        filter_thread_args = ["-filter_complex_threads", "1"]
     else:
         seek = ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}"] if clip_duration is not None else []
         in_args, flt_args = [*seek, "-i", str(video_path)], ["-vf", vf]
-        filter_thread_args = ["-filter_threads", "1"]
     # A held picture is looked at once; stream frames into bounded reusable buffers so long clips stay O(1) RAM.
     first_of, found = _stream_caption_strips(
-        ["ffmpeg", "-v", "error", "-nostdin", *filter_thread_args,
-         "-threads", "1", "-flags2", "fast", "-skip_loop_filter", "all", *in_args,
-         "-an", "-sn", *flt_args, "-threads", "1", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
+        ["ffmpeg", "-v", "error", "-nostdin", *fast_decode_input_args(), *in_args, "-an", "-sn", *flt_args,
+         "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
         strip_h, detect, dedup_thumb, same_picture,
     )
     aspect = width / height

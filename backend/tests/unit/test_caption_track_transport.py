@@ -1,4 +1,4 @@
-"""Tests for track_caption_boxes() streaming transport, bounded buffers, and failure handling."""
+"""Tests for track_caption_boxes() streaming transport, bounded buffers, timeouts, and cleanup."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import hashlib
 import io
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -44,12 +45,15 @@ def _write_synthetic_video(
 
 
 def _fake_popen(stdout_bytes: bytes, stderr_bytes: bytes = b"", returncode: int = 0) -> SimpleNamespace:
+    stdout = tempfile.TemporaryFile(buffering=0)
+    stdout.write(stdout_bytes)
+    stdout.seek(0)
     state = {"rc": returncode, "killed": False}
     return SimpleNamespace(
-        stdout=io.BytesIO(stdout_bytes),
+        stdout=stdout,
         stderr=io.BytesIO(stderr_bytes),
         poll=lambda: state["rc"],
-        wait=lambda: state["rc"],
+        wait=lambda **_kw: state["rc"],
         kill=lambda: state.__setitem__("killed", True),
         state=state,
     )
@@ -103,11 +107,12 @@ def test_track_caption_boxes_stream_matches_reference_rawvideo_and_dedup(tmp_pat
     assert all(shape == (strip_h, paint.TRACK_WIDTH, 3) for shape in stream_shapes)
 
 
-def test_track_caption_boxes_sets_single_thread_flags_for_single_and_multi_range(
+def test_track_caption_boxes_retains_decoder_thread_env_and_multi_range(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     video = tmp_path / "ranges.mp4"
     _write_synthetic_video(video, [(40, 120, 40), (180, 50, 50), (50, 50, 190)], fps=12, frames_per_color=12)
+    monkeypatch.setenv("FFMPEG_ANALYSIS_THREADS", "3")
 
     recorded_cmds: List[List[str]] = []
     real_stream = paint._stream_caption_strips
@@ -128,21 +133,17 @@ def test_track_caption_boxes_sets_single_thread_flags_for_single_and_multi_range
 
     assert single and multi
     assert len(recorded_cmds) == 2
-    assert recorded_cmds[0][recorded_cmds[0].index("-filter_threads") + 1] == "1"
-    assert recorded_cmds[1][recorded_cmds[1].index("-filter_complex_threads") + 1] == "1"
-    # Multi-range strips build_analysis_range_args's "-threads 2" so decode stays single-threaded.
-    for cmd in recorded_cmds:
-        thread_vals = [cmd[i + 1] for i, tok in enumerate(cmd[:-1]) if tok == "-threads"]
-        assert thread_vals == ["1", "1"]
+    assert recorded_cmds[0][recorded_cmds[0].index("-threads") + 1] == "3"
+    assert "-filter_complex" in recorded_cmds[1]
 
 
-def test_stream_caption_strips_reuses_bounded_buffers_and_ignores_trailing_bytes(
+def test_stream_caption_strips_reuses_bounded_buffers_without_early_overwrite(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     strip_h = 32
     frame_size = paint.TRACK_WIDTH * strip_h * 3
-    # 16 distinct frames + 1 duplicate + partial trailing bytes.
-    shades = [idx * 15 for idx in range(16)] + [15 * 15]
+    # 24 distinct frames + 1 duplicate + partial trailing bytes.
+    shades = [idx * 10 for idx in range(24)] + [23 * 10]
     payload = b"".join(bytes([shade]) * frame_size for shade in shades) + b"partial"
     monkeypatch.setattr(paint.subprocess, "Popen", lambda *a, **k: _fake_popen(payload))
 
@@ -151,18 +152,47 @@ def test_stream_caption_strips_reuses_bounded_buffers_and_ignores_trailing_bytes
     seen_values: List[int] = []
 
     def detect(strip: np.ndarray):
+        before = hashlib.blake2b(strip, digest_size=16).digest()
+        val = int(strip[0, 0, 0])
+        time.sleep(0.015)
+        after = hashlib.blake2b(strip, digest_size=16).digest()
+        assert before == after, "strip buffer was overwritten while detector still held it"
         with lock:
             buffer_ptrs.add(strip.ctypes.data)
-            seen_values.append(int(strip[0, 0, 0]))
+            seen_values.append(val)
         return [(0.1, 0.2, 0.3, 0.4)]
 
     first_of, found = paint._stream_caption_strips(["ffmpeg"], strip_h, detect, dedup_thumb, same_picture)
-    assert len(first_of) == 17
-    assert first_of[-1] == first_of[-2] == 15
-    assert sorted(seen_values) == [idx * 15 for idx in range(16)]
-    assert len(found) == 16
+    assert len(first_of) == 25
+    assert first_of[-1] == first_of[-2] == 23
+    assert sorted(seen_values) == [idx * 10 for idx in range(24)]
+    assert len(found) == 24
     # At most max_workers + 1 backing buffers ever allocated (capped at 5).
     assert len(buffer_ptrs) <= 5
+
+
+def test_stream_caption_strips_timeout_counts_only_decode_wait_not_detector_time() -> None:
+    strip_h = 32
+    frame_size = paint.TRACK_WIDTH * strip_h * 3
+    # Child emits 24 distinct frames immediately (~0.01s), while detector takes >0.8s wall (> 0.35s timeout).
+    emitter = [
+        sys.executable,
+        "-c",
+        f"import sys\nfor i in range(24):\n sys.stdout.buffer.write(bytes([i * 10]) * {frame_size})\nsys.stdout.buffer.flush()\n",
+    ]
+
+    def slow_detect(strip: np.ndarray):
+        time.sleep(0.08)
+        return [(0.1, 0.2, 0.3, 0.4)]
+
+    t0 = time.monotonic()
+    first_of, found = paint._stream_caption_strips(
+        emitter, strip_h, slow_detect, dedup_thumb, same_picture, timeout=0.35
+    )
+    elapsed = time.monotonic() - t0
+    assert elapsed > 0.4, f"expected total detector runtime to exceed timeout, got {elapsed:.3f}s"
+    assert len(first_of) == 24
+    assert len(found) == 24
 
 
 def test_stream_caption_strips_raises_on_ffmpeg_error_or_empty(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -186,7 +216,6 @@ def test_stream_caption_strips_raises_on_ffmpeg_error_or_empty(monkeypatch: pyte
 def test_stream_caption_strips_propagates_detector_error_and_stops_child() -> None:
     strip_h = 32
     frame_size = paint.TRACK_WIDTH * strip_h * 3
-    # Real child emitting frames slowly so we verify child termination and clean exception propagation.
     emitter = [
         sys.executable,
         "-c",
@@ -199,15 +228,53 @@ def test_stream_caption_strips_propagates_detector_error_and_stops_child() -> No
     t0 = time.monotonic()
     with pytest.raises(ValueError, match="detector crashed"):
         paint._stream_caption_strips(emitter, strip_h, boom, dedup_thumb, same_picture, timeout=10.0)
-    # Must stop promptly instead of waiting for all 40 frames (2s).
     assert time.monotonic() - t0 < 1.5
 
 
-def test_stream_caption_strips_enforces_timeout() -> None:
+def test_stream_caption_strips_enforces_timeout_on_stalled_child() -> None:
     strip_h = 32
     sleeper = [sys.executable, "-c", "import sys, time; sys.stderr.write('stalled'); sys.stderr.flush(); time.sleep(10)"]
     t0 = time.monotonic()
     with pytest.raises(subprocess.TimeoutExpired) as exc_info:
-        paint._stream_caption_strips(sleeper, strip_h, lambda _s: [], dedup_thumb, same_picture, timeout=0.15)
-    assert time.monotonic() - t0 < 2.0
+        paint._stream_caption_strips(sleeper, strip_h, lambda _s: [], dedup_thumb, same_picture, timeout=1.0)
+    assert time.monotonic() - t0 < 3.0
     assert b"stalled" in (exc_info.value.stderr or b"")
+
+
+def test_stream_caption_strips_cleans_up_child_on_startup_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    strip_h = 32
+    spawned: List[subprocess.Popen] = []
+    real_popen = subprocess.Popen
+
+    def track_popen(*args, **kwargs):
+        proc = real_popen(*args, **kwargs)
+        spawned.append(proc)
+        return proc
+
+    monkeypatch.setattr(paint.subprocess, "Popen", track_popen)
+    monkeypatch.setattr(paint.selectors, "PollSelector", lambda: (_ for _ in ()).throw(RuntimeError("poll init failed")))
+
+    sleeper = [sys.executable, "-c", "import time; time.sleep(10)"]
+    with pytest.raises(RuntimeError, match="poll init failed"):
+        paint._stream_caption_strips(sleeper, strip_h, lambda _s: [], dedup_thumb, same_picture, timeout=5.0)
+
+    assert len(spawned) == 1
+    assert spawned[0].poll() is not None
+
+
+def test_stream_caption_strips_falls_back_when_poll_selector_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    strip_h = 32
+    frame_size = paint.TRACK_WIDTH * strip_h * 3
+    payload = bytes([30]) * frame_size + bytes([30]) * frame_size + bytes([200]) * frame_size
+    monkeypatch.delattr(paint.selectors, "PollSelector", raising=False)
+    monkeypatch.setattr(
+        paint.subprocess,
+        "run",
+        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout=payload, stderr=b""),
+    )
+
+    first_of, found = paint._stream_caption_strips(
+        ["ffmpeg"], strip_h, lambda s: [(0.1, 0.2, 0.3, float(s[0, 0, 0]) / 255.0)], dedup_thumb, same_picture
+    )
+    assert first_of == [0, 0, 2]
+    assert sorted(found) == [0, 2]
