@@ -204,6 +204,223 @@ def detect_optimal_crop_region(
         return (x_offset, y_offset, new_width, new_height)
 
 
+_FACE_GRAB_MAX_FPS = 240.0
+_FACE_GRAB_MAX_GAP_SECONDS = 4.0
+# OpenCV maps frame timestamps to integer frame indices via int(pts * fps + 0.5).
+# Keeping every grabbed frame within 0.35 frames of idx / fps leaves a 0.15-frame
+# margin against rounding flips at any keyframe while allowing 1 ms MKV rounding.
+_FACE_GRAB_POS_TOLERANCE_FRAMES = 0.35
+_FACE_GRAB_STEP_TOLERANCE_FRAMES = 0.35
+_UNINDEXED_SEEK_SUFFIXES = frozenset(
+    {".ts", ".m2ts", ".mts", ".m2t", ".mpg", ".mpeg", ".vob"}
+)
+
+
+def _opencv_msec_frame_index(sample_time: float, fps: float) -> int:
+    """Frame index OpenCV's FFmpeg backend seeks to for ``CAP_PROP_POS_MSEC``.
+
+    Matches ``CvCapture_FFMPEG::setProperty(CAP_PROP_POS_MSEC, value)``, which
+    computes ``(int64_t)((value / 1000.0) * get_fps() + 0.5)`` on the exact
+    millisecond float passed to ``capture.set``.
+    """
+    msec = max(0.0, float(sample_time)) * 1000.0
+    return int((msec / 1000.0) * fps + 0.5)
+
+
+def _is_opencv_capture(capture: Any) -> bool:
+    return isinstance(capture, cv2.VideoCapture)
+
+
+def _iter_face_sample_frames(
+    capture: Any,
+    video_path: Path,
+    sample_times: Sequence[float],
+):
+    """Yield ``(sample_indices, frame_bgr)`` matching ``set(CAP_PROP_POS_MSEC) + read()``.
+
+    On indexed CFR ``cv2.VideoCapture`` streams with dense samples, seeks once to
+    the earliest target frame and advances with ``grab()`` (skipping YUV->BGR
+    conversion on skipped frames) while verifying ``CAP_PROP_POS_FRAMES`` and
+    ``CAP_PROP_POS_MSEC`` on every grabbed frame. Any timestamp drift, VFR or
+    dropped-frame step, EOF, non-OpenCV capture, or unindexed container falls
+    back to exact per-sample ``set(CAP_PROP_POS_MSEC) + read()`` for all
+    unvisited samples.
+    """
+    visited: set[int] = set()
+
+    can_grab = (
+        _is_opencv_capture(capture)
+        and len(sample_times) >= 2
+        and Path(video_path).suffix.lower() not in _UNINDEXED_SEEK_SUFFIXES
+        and all(math.isfinite(t) for t in sample_times)
+    )
+    if can_grab:
+        try:
+            fps = float(capture.get(cv2.CAP_PROP_FPS) or 0.0)
+            if math.isfinite(fps) and 0.0 < fps <= _FACE_GRAB_MAX_FPS:
+                by_idx: Dict[int, List[int]] = {}
+                for i, t in enumerate(sample_times):
+                    by_idx.setdefault(_opencv_msec_frame_index(t, fps), []).append(i)
+
+                sorted_indices = sorted(by_idx)
+                max_gap_frames = max(1, int(_FACE_GRAB_MAX_GAP_SECONDS * fps))
+                dense = all(
+                    b - a <= max_gap_frames
+                    for a, b in zip(sorted_indices, sorted_indices[1:])
+                )
+                if dense:
+                    first_idx = sorted_indices[0]
+                    last_idx = sorted_indices[-1]
+                    first_t_ms = (
+                        max(0.0, float(sample_times[by_idx[first_idx][0]])) * 1000.0
+                    )
+                    if (
+                        capture.set(cv2.CAP_PROP_POS_MSEC, first_t_ms)
+                        and abs(capture.get(cv2.CAP_PROP_POS_FRAMES) - first_idx)
+                        <= 0.01
+                    ):
+                        frame_ms = 1000.0 / fps
+                        pos_tol_ms = _FACE_GRAB_POS_TOLERANCE_FRAMES * frame_ms
+                        step_tol_ms = _FACE_GRAB_STEP_TOLERANCE_FRAMES * frame_ms
+                        prev_pm: Optional[float] = None
+                        idx = first_idx
+                        while idx <= last_idx:
+                            if not capture.grab():
+                                break
+                            pf = float(capture.get(cv2.CAP_PROP_POS_FRAMES))
+                            pm = float(capture.get(cv2.CAP_PROP_POS_MSEC))
+                            if not (math.isfinite(pf) and math.isfinite(pm)):
+                                break
+                            if abs(pf - (idx + 1)) > 0.01:
+                                break
+                            expected_pm = idx * frame_ms
+                            if abs(pm - expected_pm) > pos_tol_ms:
+                                break
+                            if (
+                                prev_pm is not None
+                                and abs((pm - prev_pm) - frame_ms) > step_tol_ms
+                            ):
+                                break
+                            if int((pm / 1000.0) * fps + 0.5) != idx:
+                                break
+                            prev_pm = pm
+
+                            sample_indices = by_idx.get(idx)
+                            if sample_indices is not None:
+                                ok, frame_bgr = capture.retrieve()
+                                visited.update(sample_indices)
+                                if ok and frame_bgr is not None:
+                                    yield sample_indices, frame_bgr
+                            idx += 1
+        except Exception as e:
+            logger.debug("Sequential face grab fell back to per-sample seek: %s", e)
+
+    if len(visited) < len(sample_times):
+        for i, sample_time in enumerate(sample_times):
+            if i in visited:
+                continue
+            try:
+                capture.set(cv2.CAP_PROP_POS_MSEC, max(0.0, sample_time) * 1000.0)
+                ok, frame_bgr = capture.read()
+            except Exception as e:
+                logger.warning(
+                    f"Error detecting faces in frame at {sample_time}s: {e}"
+                )
+                continue
+            if not ok or frame_bgr is None:
+                continue
+            yield (i,), frame_bgr
+
+
+def _detect_faces_in_frame(
+    frame_bgr: np.ndarray,
+    sample_time: float,
+    yunet: Any,
+    dnn_net: Any,
+    haar_cascade: Any,
+) -> List[Tuple[int, int, int, float]]:
+    """Run YuNet -> DNN -> Haar detection on a single BGR frame."""
+    height, width = frame_bgr.shape[:2]
+    detected_faces = []
+
+    # Try YuNet first (most accurate)
+    if yunet is not None:
+        try:
+            for fx, fy, fw, fh, confidence in yunet.detect(frame_bgr):
+                x, y, w, h = int(fx), int(fy), int(fw), int(fh)
+                if w > 30 and h > 30:  # Minimum face size
+                    detected_faces.append((x, y, w, h, confidence))
+        except Exception as e:
+            logger.warning(f"YuNet detection failed for frame at {sample_time}s: {e}")
+
+    # If YuNet didn't find faces, try DNN detector
+    if not detected_faces and dnn_net is not None:
+        try:
+            blob = cv2.dnn.blobFromImage(frame_bgr, 1.0, (300, 300), [104, 117, 123])
+            dnn_net.setInput(blob)
+            detections = dnn_net.forward()
+
+            for i in range(detections.shape[2]):
+                confidence = detections[0, 0, i, 2]
+                if confidence > 0.5:  # Confidence threshold
+                    x1 = int(detections[0, 0, i, 3] * width)
+                    y1 = int(detections[0, 0, i, 4] * height)
+                    x2 = int(detections[0, 0, i, 5] * width)
+                    y2 = int(detections[0, 0, i, 6] * height)
+
+                    w = x2 - x1
+                    h = y2 - y1
+
+                    if w > 30 and h > 30:  # Minimum face size
+                        detected_faces.append((x1, y1, w, h, confidence))
+        except Exception as e:
+            logger.warning(f"DNN detection failed for frame at {sample_time}s: {e}")
+
+    # If still no faces found, use Haar cascade
+    if not detected_faces:
+        try:
+            gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
+
+            faces = haar_cascade.detectMultiScale(
+                gray,
+                scaleFactor=1.05,  # More sensitive
+                minNeighbors=3,  # Less strict
+                minSize=(40, 40),  # Smaller minimum size
+                maxSize=(
+                    int(width * 0.7),
+                    int(height * 0.7),
+                ),  # Maximum size limit
+            )
+
+            for x, y, w, h in faces:
+                # Estimate confidence based on face size and position
+                face_area = w * h
+                relative_size = face_area / (width * height)
+                confidence = min(
+                    0.9, 0.3 + relative_size * 2
+                )  # Rough confidence estimate
+                detected_faces.append((x, y, w, h, confidence))
+        except Exception as e:
+            logger.warning(
+                f"Haar cascade detection failed for frame at {sample_time}s: {e}"
+            )
+
+    # Process detected faces
+    frame_centers: List[Tuple[int, int, int, float]] = []
+    frame_area = width * height
+    for x, y, w, h, confidence in detected_faces:
+        face_center_x = x + w // 2
+        face_center_y = y + h // 2
+        face_area = w * h
+
+        # Filter out very small or very large faces
+        relative_area = face_area / frame_area
+
+        if 0.005 < relative_area < 0.3:  # Face should be 0.5% to 30% of frame
+            frame_centers.append((face_center_x, face_center_y, face_area, confidence))
+    return frame_centers
+
+
 def detect_faces_in_clip(
     video_path: Path, start_time: float, end_time: float
 ) -> List[Tuple[int, int, int, float]]:
@@ -263,105 +480,29 @@ def detect_faces_in_clip(
             logger.warning("Unable to open video for face detection: %s", video_path)
             return []
 
-        for sample_time in sample_times:
-            try:
-                capture.set(cv2.CAP_PROP_POS_MSEC, max(0.0, sample_time) * 1000.0)
-                ok, frame_bgr = capture.read()
-                if not ok or frame_bgr is None:
+        per_sample_faces: Dict[int, List[Tuple[int, int, int, float]]] = {}
+        try:
+            for sample_indices, frame_bgr in _iter_face_sample_frames(
+                capture, video_path, sample_times
+            ):
+                sample_time = sample_times[sample_indices[0]]
+                try:
+                    detected = _detect_faces_in_frame(
+                        frame_bgr, sample_time, yunet, dnn_net, haar_cascade
+                    )
+                except Exception as e:
+                    logger.warning(
+                        f"Error detecting faces in frame at {sample_time}s: {e}"
+                    )
                     continue
-                height, width = frame_bgr.shape[:2]
-                detected_faces = []
+                for sample_i in sample_indices:
+                    per_sample_faces[sample_i] = detected
+        finally:
+            capture.release()
 
-                # Try YuNet first (most accurate)
-                if yunet is not None:
-                    try:
-                        for fx, fy, fw, fh, confidence in yunet.detect(frame_bgr):
-                            x, y, w, h = int(fx), int(fy), int(fw), int(fh)
-                            if w > 30 and h > 30:  # Minimum face size
-                                detected_faces.append((x, y, w, h, confidence))
-                    except Exception as e:
-                        logger.warning(
-                            f"YuNet detection failed for frame at {sample_time}s: {e}"
-                        )
-
-                # If YuNet didn't find faces, try DNN detector
-                if not detected_faces and dnn_net is not None:
-                    try:
-                        blob = cv2.dnn.blobFromImage(
-                            frame_bgr, 1.0, (300, 300), [104, 117, 123]
-                        )
-                        dnn_net.setInput(blob)
-                        detections = dnn_net.forward()
-
-                        for i in range(detections.shape[2]):
-                            confidence = detections[0, 0, i, 2]
-                            if confidence > 0.5:  # Confidence threshold
-                                x1 = int(detections[0, 0, i, 3] * width)
-                                y1 = int(detections[0, 0, i, 4] * height)
-                                x2 = int(detections[0, 0, i, 5] * width)
-                                y2 = int(detections[0, 0, i, 6] * height)
-
-                                w = x2 - x1
-                                h = y2 - y1
-
-                                if w > 30 and h > 30:  # Minimum face size
-                                    detected_faces.append((x1, y1, w, h, confidence))
-                    except Exception as e:
-                        logger.warning(
-                            f"DNN detection failed for frame at {sample_time}s: {e}"
-                        )
-
-                # If still no faces found, use Haar cascade
-                if not detected_faces:
-                    try:
-                        gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
-
-                        faces = haar_cascade.detectMultiScale(
-                            gray,
-                            scaleFactor=1.05,  # More sensitive
-                            minNeighbors=3,  # Less strict
-                            minSize=(40, 40),  # Smaller minimum size
-                            maxSize=(
-                                int(width * 0.7),
-                                int(height * 0.7),
-                            ),  # Maximum size limit
-                        )
-
-                        for x, y, w, h in faces:
-                            # Estimate confidence based on face size and position
-                            face_area = w * h
-                            relative_size = face_area / (width * height)
-                            confidence = min(
-                                0.9, 0.3 + relative_size * 2
-                            )  # Rough confidence estimate
-                            detected_faces.append((x, y, w, h, confidence))
-                    except Exception as e:
-                        logger.warning(
-                            f"Haar cascade detection failed for frame at {sample_time}s: {e}"
-                        )
-
-                # Process detected faces
-                for x, y, w, h, confidence in detected_faces:
-                    face_center_x = x + w // 2
-                    face_center_y = y + h // 2
-                    face_area = w * h
-
-                    # Filter out very small or very large faces
-                    frame_area = width * height
-                    relative_area = face_area / frame_area
-
-                    if (
-                        0.005 < relative_area < 0.3
-                    ):  # Face should be 0.5% to 30% of frame
-                        face_centers.append(
-                            (face_center_x, face_center_y, face_area, confidence)
-                        )
-
-            except Exception as e:
-                logger.warning(f"Error detecting faces in frame at {sample_time}s: {e}")
-                continue
-
-        capture.release()
+        for i in range(len(sample_times)):
+            if i in per_sample_faces:
+                face_centers.extend(per_sample_faces[i])
 
         # Remove outliers (faces that are very far from the median position)
         if len(face_centers) > 2:
