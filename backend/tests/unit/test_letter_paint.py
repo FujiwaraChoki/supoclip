@@ -204,7 +204,7 @@ def test_paint_letters_keeps_last_captioned_frame_painted_on_off_grid_timestamps
     ground = _ground()
     worded = _worded(ground)
     source, target = tmp_path / "offgrid.mp4", tmp_path / "offgrid_out.mp4"
-    # Timestamps shifted +2 ms off the nominal 30 fps grid (still accepted by _steady).
+    # Shift interior frames 2 ms past their floored 30 fps timestamps.
     frames = [worded if 3 <= i <= 20 else ground for i in range(60)]
     raw = b"".join(frame.tobytes() for frame in frames)
     subprocess.run([
@@ -212,9 +212,17 @@ def test_paint_letters_keeps_last_captioned_frame_painted_on_off_grid_timestamps
         "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", "30", "-i", "-",
         "-vf", "settb=1/1000,setpts='if(between(N,1,57),floor(N*1000/30)+2,floor(N*1000/30))'",
         "-fps_mode", "passthrough", "-enc_time_base", "1/1000", "-video_track_timescale", "1000",
-        "-c:v", "libx264", "-crf", "8", "-pix_fmt", "yuv420p", str(source),
+        # FFmpeg 7.1 can leave the last sample without a duration. Preserve both
+        # timestamps through B-frame reordering and give it a full 33 ms.
+        "-c:v", "libx264", "-crf", "8", "-pix_fmt", "yuv420p",
+        "-bsf:v", "setts=pts=PTS:dts=DTS:duration=33", str(source),
     ], input=raw, check=True)
     assert letter_paint._steady(source) == "30/1"
+    pts = subprocess.check_output([
+        "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts",
+        "-of", "csv=p=0", str(source),
+    ], text=True)
+    assert sorted(map(int, pts.splitlines()))[20] == 668
     box = PaintBox(0.10, 20 / 30.0, 175 / W, 258 / H, 455 / W, 310 / H, 30 / H)
 
     assert letter_paint.paint_letters(source, [box], W, H, target)
