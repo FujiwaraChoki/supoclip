@@ -199,9 +199,9 @@ function master(input: string, gain: number, ceiling: number, length: number, ou
  * loudnorm can measure too, but reads a short, busy mix half a dB too low. The summary rounds loudness to 0.1, so the
  * running value is printed as well; the last one counts.
  */
-const METER = "ebur128=peak=true:metadata=1:framelog=quiet,ametadata=print:key=lavfi.r128.I";
+export const METER = "ebur128=peak=true:metadata=1:framelog=quiet,ametadata=print:key=lavfi.r128.I";
 /** Loudness only (no 4x oversampled true-peak filter) for stems whose peak is not used. */
-const LOUDNESS_METER = "ebur128=peak=none:metadata=1:framelog=quiet,ametadata=print:key=lavfi.r128.I";
+export const LOUDNESS_METER = "ebur128=peak=none:metadata=1:framelog=quiet,ametadata=print:key=lavfi.r128.I";
 
 async function measured(args: string[], run: RunOptions): Promise<Loudness> {
   const { stderr } = await runFfmpeg(args, { ...run, loglevel: "info" });

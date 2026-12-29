@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { mixSoundtrack, soundFile } from "../../src/audio/index.ts";
+import { LOUDNESS_METER, METER } from "../../src/audio/mix.ts";
+import { fileUrl, runFfmpeg } from "../../src/media/ffmpeg.ts";
 import { renderVideo } from "../../src/media/index.ts";
 import { probeDetails } from "../../src/media/probe.ts";
 import type { ResolvedVideo, SoundCue } from "../../src/types.ts";
@@ -175,4 +177,15 @@ test("reusing pre-probed details produces the exact same WAV and loudness", asyn
   const reused = await mixSoundtrack(video, at("reused.wav"), { cacheDir: at("sounds"), details });
   assert.deepEqual(reused, plain);
   assert.ok(readFileSync(at("reused.wav")).equals(readFileSync(at("plain.wav"))));
+});
+
+test("loudness-only stem meter matches full peak meter integrated loudness on stereo audio", async () => {
+  ffmpeg("-f", "lavfi", "-i", "aevalsrc='0.25*sin(2*PI*220*t)+0.15*sin(2*PI*660*t)|0.2*sin(2*PI*330*t)+0.1*sin(2*PI*880*t)':s=48000:d=3", "-c:a", "pcm_f32le", at("stereo.wav"));
+  const integrated = async (filter: string) => {
+    const { stderr } = await runFfmpeg(["-i", fileUrl(at("stereo.wav")), "-map", "0:a:0", "-af", filter, "-f", "null", "-"], { loglevel: "info" });
+    return /^.*lavfi\.r128\.I=(\S+)/s.exec(stderr)?.[1];
+  };
+  const [withPeak, withoutPeak] = [await integrated(METER), await integrated(LOUDNESS_METER)];
+  assert.ok(withPeak !== undefined && Number.isFinite(Number(withPeak)));
+  assert.equal(withoutPeak, withPeak);
 });
