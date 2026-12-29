@@ -161,6 +161,22 @@ test("tween moves a CSS variable to its exact end value", async () => {
   assert.deepEqual([await p.at(0, value), await p.at(1, value), await p.at(1.5, value)], ["0.2", "0.41", "0.62"]);
 });
 
+test("a tween can start a CSS animation that keeps moving after the container stops growing", async () => {
+  const p = await page([{
+    css: `.box { container-type: inline-size; width: calc(var(--w, 100) * 1px) }
+      @keyframes appear { from { opacity: 0 } to { opacity: 1 } }
+      @container (min-width: 300px) { .label { animation: appear 2s linear both } }`,
+    html: '<div class="box" data-tween="--w 100 500" data-dur="1000" data-ease="linear"><span class="label">label</span></div>',
+  }]);
+  const opacity = style(".label", "opacity");
+  assert.equal(await p.at(0, opacity), "1");
+  assert.equal(await p.at(0.6, opacity), "0.3");
+  assert.deepEqual(await p.evaluate("__fleece.step(1.25)"), [1, 1250]);
+  assert.equal(await p.at(1.5, opacity), "0.75");
+  assert.equal(await p.at(0.1, opacity), "1");
+  assert.equal(await p.at(1.5, opacity), "0.75");
+});
+
 test("type shows whole graphemes, keeps the layout and joins Arabic letters", async () => {
   const p = await page('<div class="x" data-in="type" data-at="0" data-dur="1000">a👩‍👩‍👧é <b>bold</b></div><div class="y" data-in="type" data-at="0" data-dur="1000">مرحبا</div>');
   const visible = `[...find(".x").childNodes].filter((n) => !(n.style?.visibility === "hidden")).map((n) => n.firstChild?.data ?? n.data ?? "").join("")`;

@@ -19,7 +19,7 @@
    * @property {Motion[]} motions
    * @property {Tick[]} ticks
    * @property {boolean} hasCss  its CSS may start animations of its own
-   * @property {boolean} cssDirty  true when displaying the layer or toggling `.on` may have created/removed CSS animations
+   * @property {boolean} cssDirty  a change to the layer may have started or stopped CSS animations
    * @property {Set<Animation>} css  those animations, as far as they are known
    * @property {Set<string>} ownCss  the CSS animations that run without any `on` class
    * @property {Span[]} moving
@@ -464,10 +464,7 @@
         layer.ticks.push((ms) => {
           const active = ms >= on && ms < off;
           const changed = el.classList.contains("on") !== active;
-          if (changed) {
-            el.classList.toggle("on");
-            if (layer.hasCss) layer.cssDirty = true;
-          }
+          if (changed) el.classList.toggle("on");
           return { changed, next: ms < on ? on : ms < off ? off : Infinity };
         });
       }
@@ -501,8 +498,7 @@
   }
 
   /**
-   * The browser creates CSS animations anew whenever their element appears or toggles `.on`, so we only force layout
-   * and re-query `getAnimations()` when the layer's CSS animation set may have changed.
+   * Force layout and re-query `getAnimations()` only when the layer's CSS animation set may have changed.
    * @param {Layer} layer @param {boolean} [force]
    */
   function cssAnimations(layer, force = false) {
@@ -568,7 +564,11 @@
       const ms = Math.round((time - layer.start) * 1e3) / 1e3;
       for (const tick of layer.ticks) {
         const res = tick(ms);
-        if (res.changed) changed = true;
+        if (res.changed) {
+          changed = true;
+          // Even a width tween can switch a descendant's animation through a container query.
+          if (layer.hasCss) layer.cssDirty = true;
+        }
         if (res.next < Infinity) next = Math.min(next, layer.start + res.next);
       }
       for (const motion of layer.motions) {
