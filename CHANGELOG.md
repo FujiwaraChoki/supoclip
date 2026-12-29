@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-29
 
+- **Improved:** When your account has Fleece, every new clip is made with it, also with a preset saved before you had it, and wherever you start it: on the website, in Chat, in the apps or through an AI app. The **Off** choice is gone; pick **Subtle**, **Bold** or **Max**. ([#860](https://github.com/FujiwaraChoki/supoclip/pull/860))
 - **New:** Claude, ChatGPT and other AI apps connected to SupoClip can now do nearly everything the website does: edit a clip in words, change captions, cuts and effects, make and correct presets, upload videos and logos, learn your style, and schedule or publish posts. Paying, signing in and connecting social accounts stay on the website. If you're connected already, your app may ask you to reload its SupoClip tools. ([#859](https://github.com/FujiwaraChoki/supoclip/pull/859))
 - **Improved:** Clips made through a connected AI app now use SupoClip's own engine when your account has it, like clips made on the website. ([#859](https://github.com/FujiwaraChoki/supoclip/pull/859))
 - **Improved:** Downloads through a connected AI app now give you a link to the video. ([#859](https://github.com/FujiwaraChoki/supoclip/pull/859))

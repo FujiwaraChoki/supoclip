@@ -979,6 +979,24 @@ describe("dynamic edits", () => {
     expect(body.caption_template).toBe("default");
   });
 
+  it("makes every clip with Fleece for an account that has it, whatever was saved before or a preset says", async () => {
+    editStylesResponse = () => Response.json({ ...editStylesInfo, intensities: ["subtle", "bold", "max"], graphics_available: true });
+    const { settings, logo } = presetFromLook(lookFromPreset({ settings: {}, logo: null }));
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    const preset = { id: "p1", name: "Interview", settings: { ...settings, clip_length: "medium" }, logo, updated_at: "1" };
+    vi.mocked(fetch).mockImplementation(async (input, init) => String(input).includes("/api/presets") ? Response.json({ presets: [preset] }) : answer(input, init));
+    savedCreateSettings = { editStyle: { intensity: "off" }, preset: { id: "p1", version: "1" } };
+    await renderHome();
+    await waitFor(() => expect(settingsChip()).toHaveAccessibleName(/Bold/));
+    expect(await screen.findByRole("button", { name: /Interview/ })).not.toHaveTextContent("Edited");
+    openSection(/Edits/);
+    const group = screen.getByRole("radiogroup", { name: "Edit intensity" });
+    expect(within(group).getAllByRole("radio")).toHaveLength(3);
+    expect(within(group).queryByRole("radio", { name: /Off/ })).toBeNull();
+    fireEvent.change(urlInput(), { target: { value: LINK } });
+    expect((await submit("Generate clips")).edit_style).toEqual({ intensity: "bold" });
+  });
+
   it("sends today's request with edits off, even with the feature on", async () => {
     await renderWithEdits();
     fireEvent.change(urlInput(), { target: { value: LINK } });

@@ -734,7 +734,8 @@ export function FxPanel({ doc, asset, update, seek, editor, info, cueId, selectC
   const t = useTranslations("editor");
   const { style, busy } = editor;
   const fx = doc.fx;
-  const intensities = INTENSITIES.filter((level) => !info?.enabled || info.intensities.includes(level));
+  // The studio places its own edits, so here they can be taken off, also by accounts that have Fleece.
+  const intensities = INTENSITIES.filter((level) => level === "off" || !info?.enabled || info.intensities.includes(level));
   const active = style.intensity !== "off";
   const cues = useMemo(() => mappedFx(doc), [doc]);
   const beats = useMemo(() => mappedFxBeats(doc), [doc]);

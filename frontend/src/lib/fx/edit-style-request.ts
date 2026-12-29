@@ -54,7 +54,7 @@ export interface EditStylesInfo {
   templates: readonly FxCaptionTemplate[];
   /** GIF reactions need a provider configured on the server. */
   reactions_available: boolean;
-  /** This account's clips are made with Fleece. Not a choice: the server decides. It only makes edits start on (`withFleeceDefault`). */
+  /** This account's clips are made with Fleece. Not a choice: the server decides. With it there is no "off" (`withFleeceDefault`). */
   graphics_available: boolean;
 }
 
@@ -138,25 +138,23 @@ export function readEditStyle(value: unknown): EditStyle {
 
 /**
  * What the create screen remembers: every choice that differs from the defaults, so the sub-toggles survive turning
- * edits off and on again. `{}` is "never touched". With `chosen` the intensity is kept even when it is off, so an
- * account that has Fleece doesn't start with edits on again (`withFleeceDefault`).
+ * edits off and on again. `{}` is "never touched".
  */
-export function editStylePreference(style: EditStyle, chosen = false): Partial<EditStyle> {
+export function editStylePreference(style: EditStyle): Partial<EditStyle> {
   const out: Record<string, unknown> = {};
   const defaults = DEFAULT_EDIT_STYLE as unknown as Record<string, unknown>;
-  for (const [key, value] of Object.entries(style)) if (key !== "graphics" && (value !== defaults[key] || (chosen && key === "intensity"))) out[key] = value;
+  for (const [key, value] of Object.entries(style)) if (key !== "graphics" && value !== defaults[key]) out[key] = value;
   return out as Partial<EditStyle>;
 }
 
-/** An account that has Fleece starts with edits on, until it chooses an intensity itself. */
+/** Fleece makes every clip of an account that has it, so "off" is Bold there, as on the server. */
 export function withFleeceDefault(style: EditStyle): EditStyle {
   return { ...style, intensity: style.intensity === "off" ? "bold" : style.intensity };
 }
 
 /** A stored preference back into the partial form, validated (the preferences body can be anything). */
 export function parseEditStylePreference(value: unknown): Partial<EditStyle> | undefined {
-  const fields = parseEditStyleFields(value);
-  const compact = editStylePreference({ ...DEFAULT_EDIT_STYLE, ...fields }, fields.intensity !== undefined);
+  const compact = editStylePreference(readEditStyle(value));
   return Object.keys(compact).length ? compact : undefined;
 }
 

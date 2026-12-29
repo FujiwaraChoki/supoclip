@@ -105,12 +105,11 @@ describe("send-time sanitiser", () => {
     expect(parseEditStylesInfo(ENABLED).graphics_available).toBe(false);
   });
 
-  it("starts an account that has Fleece with edits on, and remembers when it chose none", () => {
+  it("has no Off for an account that has Fleece, and remembers none", () => {
     expect(withFleeceDefault(DEFAULT_EDIT_STYLE)).toEqual({ ...DEFAULT_EDIT_STYLE, intensity: "bold" });
     expect(withFleeceDefault({ ...DEFAULT_EDIT_STYLE, intensity: "max", music: false })).toMatchObject({ intensity: "max", music: false });
     expect(editStylePreference(DEFAULT_EDIT_STYLE)).toEqual({});
-    const off = editStylePreference(DEFAULT_EDIT_STYLE, true);
-    expect(parseEditStylePreference(JSON.parse(JSON.stringify(off)))).toEqual({ intensity: "off" });
+    expect(parseEditStylePreference({ intensity: "off" })).toBeUndefined();
   });
 
   it.each([
