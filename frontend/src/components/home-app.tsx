@@ -72,7 +72,7 @@ import {
 import { detectWorkflowIntent, looksLikeInstruction, splitSourceAndInstructions, type WorkflowIntent } from "@/lib/workflow-intent";
 import { cn } from "@/lib/utils";
 import { coversWholeSource, DEFAULT_MIN_RANGE_SECONDS, defaultSourceRange, fittingSourceLimits, sourceRangeFields, sourceRangeProblem, tooLongRangeOffer, type SourceRange } from "@/lib/source-range";
-import { checkableLink, fetchSourceCheck, isLiveOnlyLink, lengthProblemForError, liveChannelVideosUrl, partLimitsForCheck, rangeOfferForCheck, SOURCE_CHECK_DELAY_MS, type LengthProblem, type PartsOffer } from "@/lib/source-check";
+import { checkableLink, fetchSourceCheck, fetchUploadCheck, isLiveOnlyLink, lengthProblemForError, liveChannelVideosUrl, partLimitsForCheck, rangeOfferForCheck, SOURCE_CHECK_DELAY_MS, type LengthProblem, type PartsOffer } from "@/lib/source-check";
 import { checkoutOutcome, clearPendingGeneration, coversWholeVideo, planCoversPending, readPendingGeneration, RESUME_RETURN_PATH, savePendingGeneration, type CheckoutOutcome, type PendingGeneration } from "@/lib/pending-generation";
 import { useAwaitPlanChange } from "@/lib/queries/settings-preferences";
 import { formatMoney, useProratedUpgradePrice } from "@/lib/queries/upgrade-preview";
@@ -322,7 +322,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
   const urlSource = url.trim() ? validateVideoSourceUrl(url).source : undefined;
   // A source over the plan's per-video limit: clip a part of it instead (see `tooLongPanel`).
   // `uploadedUrl` keeps a file that was already uploaded, so picking a part doesn't upload it again.
-  // `partsOffer`: the whole video can be clipped as a row of parts instead (Creator), from the paste check.
+  // `partsOffer`: the whole video can be clipped as a row of parts instead (Creator), from the length check.
   const [rangeOffer, setRangeOffer] = useState<{ durationSeconds: number; maxSeconds: number; minSeconds: number; uploadedUrl?: string; partsOffer?: PartsOffer } | null>(null);
   const [sourceRange, setSourceRange] = useState<SourceRange | null>(null);
   const rangePanelRef = useRef<HTMLElement | null>(null);
@@ -430,6 +430,20 @@ export default function HomeApp({ agentMoved = false, preview }: {
       window.clearTimeout(timer);
     };
   }, [url, file, canCheckSources, sourceCheckRun, offerRange, liveClippingOn]);
+
+  // A file over the limit is measured in the browser, which can't know whether it can be clipped whole in
+  // parts: ask, before anything is uploaded. Without an answer the panel offers a part, as always.
+  const uploadOverLimit = file && canCheckSources && rangeOffer && !rangeOffer.partsOffer ? rangeOffer.durationSeconds : null;
+  useEffect(() => {
+    if (uploadOverLimit === null) return;
+    const controller = new AbortController();
+    void fetchUploadCheck(uploadOverLimit, controller.signal).then((result) => {
+      if (controller.signal.aborted || !result?.ok) return;
+      const partsOffer = rangeOfferForCheck(result.check)?.partsOffer;
+      if (partsOffer) setRangeOffer((current) => (current ? { ...current, partsOffer } : current));
+    });
+    return () => controller.abort();
+  }, [file, uploadOverLimit]);
 
   // Back from checkout (`/?resume=generation`): put the link that sent them there back in the form.
   const queryClient = useQueryClient();
@@ -971,6 +985,8 @@ export default function HomeApp({ agentMoved = false, preview }: {
   const partLimits = activeWorkflow === "highlights" && canCheckSources && !rangeOffer && !liveOffer
     ? file ? fittingSourceLimits(sourceSeconds, uploadMaxSeconds) : linkLimits
     : null;
+  // A whole video in parts is plain highlights: the server refuses a workflow or instructions with it.
+  const wholeOffer = activeWorkflow === "highlights" && instructionsUsed === 0 ? rangeOffer?.partsOffer : undefined;
   const chosenLimits = rangeOffer ?? partLimits;
   const chosenRange = rangeOffer ? sourceRange : partLimits ? pickedPart : null;
   const rangeProblem = chosenLimits && chosenRange ? sourceRangeProblem(chosenRange, chosenLimits) : null;
@@ -1003,6 +1019,8 @@ export default function HomeApp({ agentMoved = false, preview }: {
         },
       }
     : null;
+  // The parts offer for a file arrives after the refusal itself: still one refusal.
+  const overLimitKey = rangeOffer ? `${rangeOffer.durationSeconds}/${rangeOffer.maxSeconds}` : null;
   const analyticsSourceKind = () => (file ? "upload" as const : validateVideoSourceUrl(url).source ?? "unknown");
   useEffect(() => {
     // A video whose length can't be read wasn't refused for being too long.
@@ -1018,7 +1036,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
     });
     // Once per refusal; the plan and source are read as they were then.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rangeOffer, lengthError]);
+  }, [overLimitKey, lengthError]);
   useEffect(() => {
     if (lengthError?.kind !== "live" && lengthError?.kind !== "processing") return;
     trackEvent("source_not_recording_shown", {
@@ -1147,7 +1165,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
     if (!hasSource || isLoading || lengthLoading || !session?.user?.id || awaitingWorkflows || awaitingEditStyles) return;
     // Clicking Generate first blurs the link box; if that blur just held a request back, let the user see it.
     if (heldAt.current > 0 && performance.now() - heldAt.current < 800) return;
-    const wholeInParts = whole && Boolean(rangeOffer?.partsOffer?.allowed);
+    const wholeInParts = whole && Boolean(wholeOffer?.allowed);
     if (rangeProblem && !wholeInParts) {
       (rangeOffer ? rangePanelRef : clipPartRef).current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
       return;
@@ -1188,6 +1206,19 @@ export default function HomeApp({ agentMoved = false, preview }: {
       openUpgrade(memberLimitReason(billingSummary) ?? { kind: upgradeState?.isPaid ? "limit" : "start" });
       return;
     }
+    // Every minute of a whole video is needed up front: say what is missing before hours of video are uploaded.
+    if (wholeInParts && wholeOffer && sourceType === "upload" && !rangeOffer?.uploadedUrl && billingSummary?.monetization_enabled) {
+      const requiredMinutes = wholeOffer.minutes;
+      const memberLeft = billingSummary.member_remaining_minutes;
+      const left = billingSummary.remaining_minutes;
+      const missing = typeof memberLeft === "number" && memberLeft < requiredMinutes
+        ? memberLimitReason({ ...billingSummary, member_limit_reached: true }, requiredMinutes)
+        : null;
+      if (missing || (typeof left === "number" && left < requiredMinutes)) {
+        openUpgrade(missing ?? { kind: "limit", requiredMinutes, remainingMinutes: Math.max(0, left ?? 0) });
+        return;
+      }
+    }
     if (sourceType !== "upload") {
       const validation = validateVideoSourceUrl(sourceUrl);
       if (validation.error) { setError(validation.error); return; }
@@ -1217,6 +1248,8 @@ export default function HomeApp({ agentMoved = false, preview }: {
         } else {
           setStatusMessage(t("status.uploading"));
           videoUrl = await uploadVideoFile(file, uploadLimitBytes);
+          // Kept for another try: a video this long takes a while to upload.
+          setRangeOffer((current) => (current ? { ...current, uploadedUrl: videoUrl } : current));
         }
       }
 
@@ -1265,6 +1298,8 @@ export default function HomeApp({ agentMoved = false, preview }: {
 
       if (!startResponse.ok) {
         const info = await parseApiError(startResponse, t("errors.api", { status: startResponse.status }));
+        // A kept upload that failed again may be gone from the server: the next try sends the file again.
+        if (videoUrl === rangeOffer?.uploadedUrl && (startResponse.status === 404 || startResponse.status >= 500)) setRangeOffer((current) => (current ? { ...current, uploadedUrl: undefined } : current));
         if (freePreview && (info.code === "VIDEO_TOO_LONG" || info.code === "PREVIEW_UNAVAILABLE")) {
           // Agent explains (in the dock) and offers the plans; the form shows the same line.
           emitPebble("pebble:preview-error", { code: info.code ?? null, message: info.message });
@@ -1948,7 +1983,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
           {rangeOffer && sourceRange && (
             <TooLongPanel
               ref={rangePanelRef}
-              offer={rangeOffer}
+              offer={{ ...rangeOffer, partsOffer: wholeOffer }}
               range={sourceRange}
               onRangeChange={setSourceRange}
               nextPlan={tooLongUpgradePlan}

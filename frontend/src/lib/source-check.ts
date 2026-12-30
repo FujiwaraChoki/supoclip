@@ -11,7 +11,7 @@ import { DEFAULT_MIN_RANGE_SECONDS, fittingSourceLimits } from "@/lib/source-ran
 import { validateVideoSourceUrl } from "@/lib/video-upload";
 
 export type SourceCheck = {
-  source_type: "youtube" | "twitch" | "kick";
+  source_type: "youtube" | "twitch" | "kick" | "upload";
   title: string | null;
   duration_seconds: number;
   max_duration_seconds: number | null;
@@ -117,12 +117,21 @@ export type SourceCheckResult =
   | { ok: false; info: ApiErrorInfo };
 
 /** Checks a link. Null when the check itself failed (network, rate limit): Generate checks again anyway. */
-export async function fetchSourceCheck(url: string, signal?: AbortSignal): Promise<SourceCheckResult | null> {
+export function fetchSourceCheck(url: string, signal?: AbortSignal): Promise<SourceCheckResult | null> {
+  return postSourceCheck({ url: url.trim() }, signal);
+}
+
+/** The same answer for a file, by the length the browser read, so it comes before the upload. */
+export function fetchUploadCheck(durationSeconds: number, signal?: AbortSignal): Promise<SourceCheckResult | null> {
+  return postSourceCheck({ duration_seconds: durationSeconds }, signal);
+}
+
+async function postSourceCheck(body: { url: string } | { duration_seconds: number }, signal?: AbortSignal): Promise<SourceCheckResult | null> {
   try {
     const response = await fetch("/api/tasks/source-check", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url: url.trim() }),
+      body: JSON.stringify(body),
       signal,
     });
     if (response.ok) {
