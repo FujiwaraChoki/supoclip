@@ -32,7 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import get_config
 from .recording_parts import (
-    KIND_RECORDING, NEXT_STEP_SECONDS, PARTS_PER_STEP, PlannedPart, RecordingPart, plan_recording,
+    KIND_RECORDING, NEXT_STEP_SECONDS, PARTS_PER_STEP, UPLOAD_PLATFORM, PlannedPart, RecordingPart, plan_recording,
 )
 from .live_source import (
     LiveSourceError, LiveStream, measure_recording_edge, resolve_live_stream, resolve_recording_length,
@@ -57,6 +57,7 @@ PART_OPTION_KEYS = (
     "filtered_words", "edit_style", "instructions", "workflow", "workflow_options", "logo",
 )
 ACTIVE = "active"
+ENDED = "ended"
 PUBLIC_COLUMNS = (
     "id, user_id, team_id, platform, channel_url, channel, title, recording_id, recording_url, status, "
     "stop_reason, covered_until_seconds, parts_created, last_error, next_check_at, stream_started_at, "
@@ -291,7 +292,8 @@ def session_public(row, parts: Optional[list[dict]] = None) -> dict:
         "id": str(row.id),
         "platform": row.platform,
         "channel": row.channel,
-        "channel_url": row.channel_url,
+        # An upload has no page to open, and its storage path is nobody's business.
+        "channel_url": None if row.platform == UPLOAD_PLATFORM else row.channel_url,
         "title": row.title,
         "status": row.status,
         "stop_reason": row.stop_reason,
@@ -518,11 +520,12 @@ async def advance_recording_session(db: AsyncSession, session) -> str:
     planned = recording_plan(session)
     done = int(session.parts_created or 0)
     created = 0
+    upload_seconds = float(session.recording_seconds) if session.platform == UPLOAD_PLATFORM else None
     for part in planned[done:done + PARTS_PER_STEP]:
         if not await _still_active(db, str(session.id)):
             return "stopped"
         try:
-            response = await _create_part(db, session, RecordingPart(str(session.id), part))
+            response = await _create_part(db, session, RecordingPart(str(session.id), part, upload_seconds))
         except HTTPException as exc:
             return await _part_refused(db, session, exc, final=True)
         # Not due again while this step is still adding parts (another run would only adopt them).
@@ -530,7 +533,7 @@ async def advance_recording_session(db: AsyncSession, session) -> str:
                            next_in=CLAIM_MINUTES * 60)
         created += 1
     if done + created >= len(planned):
-        await stop_session(db, str(session.id), "complete", status="ended")
+        await stop_session(db, str(session.id), "complete", status=ENDED)
         return "ended"
     await _reschedule(db, str(session.id), NEXT_STEP_SECONDS, consecutive_failures=0)
     return "part_created" if created else "waiting"

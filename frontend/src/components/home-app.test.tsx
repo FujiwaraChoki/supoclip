@@ -1427,6 +1427,80 @@ describe("a video over the per-video limit", () => {
     expect(within(panel).queryByTestId("whole-video-parts")).toBeNull();
   });
 
+  describe("an uploaded file over the limit", () => {
+    const creator = {
+      ...billingSummary, plan: "scale", minute_limit: 1500, remaining_minutes: 1400,
+      max_youtube_duration_seconds: 10_800, max_upload_duration_seconds: 10_800,
+    };
+    const offer = (allowed = true) => check({
+      source_type: "upload", title: null, duration_seconds: 28_800, max_duration_seconds: 10_800,
+      parts_offer: { parts: 9, part_seconds: 3600, minutes: 480, allowed },
+    });
+    async function attach(summary: Record<string, unknown> = creator, answer: () => Response = offer()) {
+      summaryResponse = summary;
+      durations.seconds = 28_800;
+      vi.mocked(uploadVideoFile).mockClear();
+      await renderHome();
+      respond({ "/api/tasks/source-check": answer });
+      fireEvent.change(document.getElementById("video-upload") as HTMLInputElement, { target: { files: [videoFile("day.mp4", 1000)] } });
+      return screen.findByTestId("source-range-panel");
+    }
+    const clipAll = async () => fireEvent.click(await screen.findByRole("button", { name: "Clip all 9 parts" }));
+
+    it("offers all of it in parts before uploading, and sends that", async () => {
+      const panel = await attach();
+      expect(await within(panel).findByTestId("whole-video-parts")).toHaveTextContent("Or clip all 8 h in 9 parts");
+      expect(uploadVideoFile).not.toHaveBeenCalled();
+      expect(callsTo("/api/tasks/source-check").map(([, init]) => JSON.parse(String(init?.body)))).toEqual([{ duration_seconds: 28_800 }]);
+      expect(eventsNamed("video_too_long_shown")).toHaveLength(1);
+
+      vi.mocked(uploadVideoFile).mockResolvedValueOnce("upload://demo.mp4");
+      await clipAll();
+      await waitFor(() => expect(created).toHaveLength(1));
+      expect(created[0].source).toMatchObject({ url: "upload://demo.mp4", parts: "all" });
+      expect(created[0].source).not.toHaveProperty("start_seconds");
+      expect(eventsNamed("whole_video_parts_chosen")[0][1]).toMatchObject({ source_kind: "upload", parts: 9 });
+    });
+
+    it("doesn't upload the file again when the request has to be repeated", async () => {
+      await attach();
+      vi.mocked(uploadVideoFile).mockResolvedValueOnce("upload://demo.mp4");
+      createResponse = () => Response.json({ detail: "Try again" }, { status: 500 });
+      await clipAll();
+      await waitFor(() => expect(created).toHaveLength(1));
+      createResponse = () => Response.json({ task_id: "task-1" });
+      await waitFor(() => expect(screen.getByRole("button", { name: "Clip all 9 parts" })).toBeEnabled());
+      await clipAll();
+      await waitFor(() => expect(created).toHaveLength(2));
+      expect(created[1].source).toMatchObject({ url: "upload://demo.mp4", parts: "all" });
+      expect(uploadVideoFile).toHaveBeenCalledTimes(1);
+    });
+
+    it("says which minutes are missing before uploading hours of video", async () => {
+      await attach({ ...creator, remaining_minutes: 200 });
+      await clipAll();
+      expect(await screen.findByRole("dialog")).toHaveTextContent(/480 minutes.*200/);
+      expect(uploadVideoFile).not.toHaveBeenCalled();
+      expect(created).toHaveLength(0);
+    });
+
+    it("tells Pro that Creator clips all of it", async () => {
+      const panel = await attach({
+        ...creator, plan: "pro", max_upload_duration_seconds: 7200, plan_max_duration_seconds: { pro: 7200, scale: 10_800 },
+      }, offer(false));
+      await waitFor(() => expect(panel).toHaveTextContent("On Creator, you can clip all of it in 9 parts."));
+      expect(within(panel).queryByTestId("whole-video-parts")).toBeNull();
+    });
+
+    it("still offers a part when the check gives no answer", async () => {
+      const panel = await attach(creator, () => Response.json({}, { status: 503 }));
+      await act(async () => {});
+      expect(within(panel).getByRole("button", { name: "Clip this part" })).toBeEnabled();
+      expect(within(panel).queryByTestId("whole-video-parts")).toBeNull();
+      expect(callsTo("/api/tasks/source-check")).toHaveLength(1);
+    });
+  });
+
   it("quotes the server's limit for the next plan", async () => {
     summaryResponse = { ...billingSummary, plan_max_duration_seconds: { pro: 7200, scale: 14_400 } };
     await renderHome();

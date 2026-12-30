@@ -493,7 +493,7 @@ async def supoclip_create_clip_task(
             "size", "opacity"}, all 0-1 (x 1 = right edge, y 0 = top; size of the frame's short side).
         filtered_words: Words to cut out of the clips, e.g. ["basically"].
         pause_threshold_ms: Shorten silences longer than this (250-3000; 0 = default).
-        whole_video: Clip a video over the plan's per-video limit whole, in parts (Creator plan).
+        whole_video: Clip a video or upload over the plan's per-video limit whole, in parts (Creator plan).
         workflow_settings: Advanced settings of the workflow; ``settings`` in
             supoclip_list_workflows says which exist.
         free_preview: Accounts without a plan: make the best clip for free and list the rest as

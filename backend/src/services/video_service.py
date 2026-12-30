@@ -135,6 +135,7 @@ from ..media.upload_ingest import (
     read_upload_reference,
     upload_needs_remote_copy,
 )
+from ..media.upload_section import fetch_upload_section
 from ..media_storage import MediaStorage
 from ..source_range import (
     SourceRange,
@@ -2550,6 +2551,8 @@ class VideoService:
             stage_start = now
 
         range_dir: Optional[Path] = None
+        # Just the picked part of an upload, with its own timeline (media/upload_section.py).
+        upload_section: Optional[Path] = None
         # Background work that overlaps the pipeline's critical path (see below).
         metadata_task: Optional[asyncio.Task] = None
         peaks_task: Optional[asyncio.Task] = None
@@ -2765,7 +2768,15 @@ class VideoService:
                             should_cancel=should_cancel,
                     )
             else:
-                if url.startswith("upload://s3/"):
+                if source_range is not None:
+                    # A worker without the file reads only the part from the bucket, not a 12-hour upload per part.
+                    upload_section = await fetch_upload_section(
+                        url, float(source_range.start), float(source_range.end), range_dir,
+                        source_duration=source_range.source_duration,
+                    )
+                if upload_section is not None:
+                    video_path = upload_section
+                elif url.startswith("upload://s3/"):
                     video_path = await run_in_thread(VideoService.resolve_local_video_path, url)
                 else:
                     video_path = await materialize_stored_upload(url)
@@ -2801,8 +2812,10 @@ class VideoService:
             source_to_prepare = video_path
             if full_for_range:
                 range_render_source = video_path
+                section_map = await run_in_thread(load_time_map, video_path) if upload_section is not None else None
                 video_path = await run_in_thread(
                     cut_audio_range, video_path, range_dir / "analysis.m4a", source_range,
+                    **({"offset": section_map.spans[0].original_start} if section_map else {}),
                 )
                 file_duration = VideoService._get_file_duration(video_path)
 
@@ -3194,10 +3207,17 @@ class VideoService:
                 # cleaned with it, so it takes the timings directly.
                 analysis_path = video_path
                 video_path = (
-                    range_render_source if source_type in {"twitch", "kick"}
+                    # A section of an upload is this job's own file already.
+                    range_render_source if source_type in {"twitch", "kick"} or upload_section is not None
                     else await run_in_thread(_private_link, range_render_source, range_dir)
                 )
-                await run_in_thread(copy_transcript_sidecar, analysis_path, video_path)
+                if upload_section is not None:
+                    await run_in_thread(
+                        copy_transcript_sidecar, analysis_path, video_path,
+                        await run_in_thread(load_time_map, video_path),
+                    )
+                else:
+                    await run_in_thread(copy_transcript_sidecar, analysis_path, video_path)
 
             finish_stage("materialize_seconds")
             # The picture is only available now when analysis ran on audio.

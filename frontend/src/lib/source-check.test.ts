@@ -1,6 +1,6 @@
 import {
   checkableLink,
-  fetchSourceCheck,
+  fetchSourceCheck, fetchUploadCheck,
   isLiveOnlyLink,
   lengthProblemForError,
   liveChannelVideosUrl,
@@ -137,6 +137,14 @@ describe("fetchSourceCheck", () => {
     vi.stubGlobal("fetch", fetchMock);
     await expect(fetchSourceCheck(" https://youtu.be/abcdefghijk ")).resolves.toEqual({ ok: true, check: check() });
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ url: "https://youtu.be/abcdefghijk" });
+  });
+
+  it("measures a file by its length, before it is uploaded", async () => {
+    const answer = check({ source_type: "upload", title: null, duration_seconds: 28_800, max_duration_seconds: 10_800 });
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(answer), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(fetchUploadCheck(28_800.02)).resolves.toEqual({ ok: true, check: answer });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ duration_seconds: 28_800.02 });
   });
 
   it("returns a 422's code and detail", async () => {

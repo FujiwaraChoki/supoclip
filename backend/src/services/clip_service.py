@@ -64,6 +64,7 @@ from ..youtube_source import (
 )
 from ..media.ffmpeg import cap_video_short_side, ffprobe_duration, rendered_clip_duration
 from ..media.render_ranges import burned_hook_title, point_labels_for
+from ..media.upload_section import section_for_edit
 from ..source_range import (
     METADATA_KEY as SOURCE_RANGE_KEY,
     SourceRange,
@@ -1158,6 +1159,7 @@ class ClipEditingMixin:
                     segment["fx_cleanup_recomputed"] = True
 
         video_path: Path
+        upload_section: Optional[Path] = None
         if source_type == "youtube":
             downloaded = await self.video_service.download_video(
                 source_url,
@@ -1176,7 +1178,8 @@ class ClipEditingMixin:
                 await self._source_media_duration(task_id, task), task_id,
             )
         else:
-            video_path = await resolve_upload_for_edit(self.video_service, source_url)
+            upload_section = await section_for_edit(source_url, ranges_from_segments(segments), metadata)
+            video_path = upload_section or await resolve_upload_for_edit(self.video_service, source_url)
             if not video_path.exists():
                 raise ValueError("Source video file no longer exists")
 
@@ -1224,7 +1227,7 @@ class ClipEditingMixin:
                         )
         finally:
             self._release_part_words(video_path)
-            if source_type in {"youtube", "twitch", "kick"}:
+            if source_type in {"youtube", "twitch", "kick"} or upload_section is not None:
                 self._cleanup_source_video(downloaded_path, source_type, source_url)
 
         # Render IDs are one-based input positions, even when renders finish out of order.
@@ -2252,10 +2255,17 @@ class ClipEditingMixin:
         """The source video a clip edit renders from, and the downloaded file to clean up afterwards (or None).
 
         The processing cache first, then the upload, then a fresh (section) download of the clip's ranges.
+        A clip of a picked part of an upload reads just its footage from the bucket.
         """
         transcript_video_path: Optional[Path] = None
         source_url = task.get("source_url")
         source_type = task.get("source_type")
+        if source_url and source_type not in {"youtube", "twitch", "kick"} and self.db is not None:
+            section = await section_for_edit(
+                source_url, source_ranges, await self.task_repo.load_source_metadata(self.db, task_id),
+            )
+            if section is not None:
+                return section, section
         processing_mode = (
             task.get("processing_mode") or self.config.default_processing_mode
         )
