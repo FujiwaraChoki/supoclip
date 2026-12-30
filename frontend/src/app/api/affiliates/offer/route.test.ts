@@ -65,6 +65,7 @@ describe("GET /api/affiliates/offer", () => {
     const destinationList = vi.fn();
     const user = vi.fn();
     const migration = vi.fn();
+    const sourceSubscriptions = vi.fn();
 
     beforeEach(() => {
       vi.stubEnv("STRIPE_ACCOUNT_MIGRATION_ENABLED", "true");
@@ -81,6 +82,7 @@ describe("GET /api/affiliates/offer", () => {
         stripeAccountMigration: { findUnique: migration },
       } as never);
       migration.mockResolvedValue(null);
+      sourceSubscriptions.mockResolvedValue({ data: [] });
       findUnique.mockResolvedValue(null);
       sourceList.mockImplementation(async () => ({
         data: [{ id: "promo_house_source", promotion: { coupon: "creator-source" }, expires_at: null }],
@@ -90,6 +92,7 @@ describe("GET /api/affiliates/offer", () => {
       }));
       vi.mocked(verifiedStripeClient).mockImplementation(async (account) => ({
         promotionCodes: { list: account === source ? sourceList : destinationList },
+        subscriptions: { list: sourceSubscriptions },
       }) as never);
       // Exercise the real context guard which throws in production, rather than
       // returning a client regardless of whether the route established a scope.
@@ -121,15 +124,25 @@ describe("GET /api/affiliates/offer", () => {
       expect(verifiedStripeClient).toHaveBeenCalledWith(destination);
     });
 
-    it("uses the signed-in user's source account even when new checkout uses destination", async () => {
+    it("uses the source account for a signed-in user whose subscription there is still running", async () => {
       vi.mocked(auth.api.getSession).mockResolvedValue({ user: { id: "buyer-1" } } as never);
-      user.mockResolvedValue({ stripe_account_id: source });
+      user.mockResolvedValue({ stripe_account_id: source, stripe_customer_id: "cus_source" });
+      sourceSubscriptions.mockResolvedValue({ data: [{ id: "sub_source", status: "active" }] });
 
       expect((await lookup("producthunt")).status).toBe(200);
       expect(user).toHaveBeenCalledWith({ where: { id: "buyer-1" } });
       expect(verifiedStripeClient).toHaveBeenCalledWith(source);
       expect(sourceList).toHaveBeenCalled();
       expect(destinationList).not.toHaveBeenCalled();
+    });
+
+    it("uses the account checkout will open in for a source customer without a subscription", async () => {
+      vi.mocked(auth.api.getSession).mockResolvedValue({ user: { id: "buyer-1" } } as never);
+      user.mockResolvedValue({ stripe_account_id: null, stripe_customer_id: "cus_source" });
+
+      expect((await lookup("producthunt")).status).toBe(200);
+      expect(destinationList).toHaveBeenCalled();
+      expect(sourceList).not.toHaveBeenCalled();
     });
 
     it("keeps anonymous and signed-in account scopes isolated during concurrent validation", async () => {

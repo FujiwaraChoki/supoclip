@@ -3,7 +3,14 @@ import { safeReturnPath, withQuery } from "@/lib/return-path";
 import { accountPortalConfiguration } from "@/lib/stripe-accounts";
 import { stripeAccountsEnabled } from "@/lib/stripe-accounts";
 import { billingAccountRoute } from "@/server/stripe-account-routing";
-import { stripeAccountContext, stripePriceEnvPrefix } from "@/lib/stripe-accounts";
+import {
+  assertNewCheckoutAllowed,
+  checkoutCustomerId,
+  createCheckoutCustomer,
+  findBlockingSubscription,
+  retryableBilling,
+} from "@/server/stripe-checkout-account";
+import { stripePriceEnvPrefix } from "@/lib/stripe-accounts";
 import { NextResponse } from "next/server";
 import { headers } from "next/headers";
 import { auth } from "@/lib/auth";
@@ -15,7 +22,6 @@ import { isBillingInterval, type BillingInterval } from "@/lib/billing-plans";
 import { findCreatorOffer, INVALID_CREATOR_CODE, type CreatorOffer } from "@/server/affiliates";
 import { captureServerEvent, type ServerEventProperties } from "@/server/analytics";
 import {
-  CHECKOUT_BLOCKING_STATUSES,
   EXISTING_SUBSCRIPTION_NEEDS_PAYMENT,
   EXISTING_SUBSCRIPTION_NEEDS_PAYMENT_MESSAGE,
   subscriptionNeedsPayment,
@@ -106,6 +112,7 @@ export async function POST(request: Request) {
       where: { id: session.user.id },
       select: {
         stripe_customer_id: true,
+        stripe_account_id: true,
         stripe_subscription_id: true,
         subscription_provider: true,
         subscription_status: true,
@@ -144,14 +151,16 @@ export async function POST(request: Request) {
     const stripe = getStripeClient();
     const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3107";
 
+    let customerId = checkoutCustomerId(user);
+
     // Existing subscribers change plans in place; a second Checkout would bill them twice.
     if (
-      user?.stripe_customer_id &&
-      user.stripe_subscription_id &&
+      customerId &&
+      user?.stripe_subscription_id &&
       PAID_SUBSCRIPTION_STATUSES.has(user.subscription_status)
     ) {
       const planChange = await createPlanChangeSession(stripe, {
-        customerId: user.stripe_customer_id,
+        customerId,
         subscriptionId: user.stripe_subscription_id,
         priceId,
         appUrl,
@@ -163,25 +172,7 @@ export async function POST(request: Request) {
       return planChange;
     }
 
-    let customerId = user?.stripe_customer_id || null;
-    if (!customerId) {
-      const customer = await stripe.customers.create({
-        email: session.user.email,
-        name: session.user.name || undefined,
-        metadata: { userId: session.user.id, app: "supoclip" },
-      });
-      customerId = customer.id;
-
-      await prisma.user.update({
-        where: { id: session.user.id },
-        data: {
-          stripe_customer_id: customerId,
-          ...(stripeAccountContext()
-            ? { stripe_account_id: stripeAccountContext()?.accountId }
-            : {}),
-        },
-      });
-    } else {
+    if (customerId) {
       // The DB plan can already say Free while Stripe is still retrying. A second
       // Checkout subscription on this customer would bill them twice if the old one recovers.
       const existing = await findBlockingSubscription(stripe, customerId);
@@ -208,6 +199,9 @@ export async function POST(request: Request) {
         return planChange;
       }
     }
+
+    // Everything below sells a new subscription.
+    assertNewCheckoutAllowed();
 
     // A typed code must be valid; a code from the signup ?ref= link is applied when it matches one.
     let offer: CreatorOffer | null = null;
@@ -238,6 +232,13 @@ export async function POST(request: Request) {
         if (offer?.affiliateUserId === session.user.id) offer = null;
       }
     }
+
+    // After the code check: this can move someone off the source account.
+    customerId ??= await createCheckoutCustomer(prisma, stripe, userId, {
+      email: session.user.email,
+      name: session.user.name || undefined,
+      metadata: { userId, app: "supoclip" },
+    });
 
     // Tilly analytics attributes revenue to the visitor through this cookie.
     const tillyVisitorId = request.headers
@@ -296,20 +297,6 @@ export async function POST(request: Request) {
   });
 }
 
-async function findBlockingSubscription(stripe: Stripe, customerId: string) {
-  // Payment problems win over an active sub so we never open a second checkout
-  // or a plan change while an invoice is still unpaid.
-  const pages = await Promise.all(
-    CHECKOUT_BLOCKING_STATUSES.map((status) =>
-      stripe.subscriptions.list({ customer: customerId, status, limit: 1 }),
-    ),
-  );
-  for (const page of pages) {
-    if (page.data[0]) return page.data[0];
-  }
-  return null;
-}
-
 async function createPlanChangeSession(
   stripe: Stripe,
   {
@@ -330,7 +317,9 @@ async function createPlanChangeSession(
     interval: BillingInterval;
   }
 ) {
-  const subscription = await stripe.subscriptions.retrieve(subscriptionId, { expand: ["discounts.source.coupon"] });
+  const subscription = await retryableBilling(
+    stripe.subscriptions.retrieve(subscriptionId, { expand: ["discounts.source.coupon"] }),
+  );
   const item = subscription.items.data[0];
   if (!item) {
     return NextResponse.json({ error: "Subscription has no items" }, { status: 500 });

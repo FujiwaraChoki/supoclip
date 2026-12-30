@@ -1,6 +1,6 @@
 import { dispatchBillingEvent } from "../src/server/stripe-billing-webhook";
 import { getPrismaClient } from "../src/server/prisma";
-import { afterAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import Stripe from "stripe";
 import { PrismaClient } from "../src/generated/prisma";
 import {
@@ -11,11 +11,17 @@ import {
 import { createPrismaWebhookInbox } from "../src/server/stripe-webhook-inbox";
 import { createAccountWebhookHandler } from "../src/server/stripe-account-webhook";
 import { withUserBillingAccount } from "../src/server/stripe-account-routing";
+import { createCheckoutCustomer } from "../src/server/stripe-checkout-account";
 import {
   runWithStripeAccount,
   stripeAccountContext,
 } from "../src/lib/stripe-accounts";
 import { syncSubscriptionUpdate } from "../src/server/stripe-subscription-sync";
+
+const captureException = vi.hoisted(() => vi.fn());
+vi.mock("../src/server/posthog", () => ({
+  getPostHogServer: () => ({ captureExceptionImmediate: captureException }),
+}));
 
 const address = process.env.TEST_MIGRATION_DATABASE_URL;
 if (
@@ -638,7 +644,7 @@ describe("ordinary new-US customer risk dispatch through the real database", () 
     vi.spyOn(client(destination).subscriptions, "cancel").mockImplementation(async id => { const value = objects.get(destination+":"+id)!; value.status = "canceled"; return structuredClone(value) as Stripe.Response<Stripe.Subscription>; });
     return sub;
   }
-  const riskEvent = (type: string) => ({ id: "evt_risk", type, data: { object: type === "charge.refunded" ? { id: "ch_owned", customer, refunded: true } : { id: "dp_owned", charge: "ch_owned" } } }) as Stripe.Event;
+  const riskEvent = (type: string) => ({ id: "evt_risk", type, data: { object: type === "charge.refunded" ? { id: "ch_owned", customer, refunded: true } : { id: "dp_owned", charge: "ch_owned", status: "needs_response" } } }) as Stripe.Event;
   test.each(["charge.refunded", "charge.dispute.created", "radar.early_fraud_warning.created"])("%s cancels only the owned invoice subscription", async type => {
     await seedNewCustomer();
     await runWithStripeAccount({ accountId: destination, client: client(destination) }, () => dispatchBillingEvent(riskEvent(type)));
@@ -678,4 +684,95 @@ test("payment recovery rechecks that source billing cannot still renew", async (
   const response = await deliver(destination, "evt_source_resumed_recovery", "invoice.payment_action_required", { id: "in_wrong_source", customer, parent: { subscription_details: { subscription: "sub_destination" } } });
   expect(response.status).toBe(503);
   expect((await createPrismaMigrationStore(db).byCustomer(source, customer))?.recoveryRequired).toBe(false);
+});
+
+describe("replacing an old customer at checkout, in the real database", () => {
+  const params = { email: "old@example.invalid", metadata: { userId: "old_user" } };
+  const deps = { db, client: async (id: string) => client(id) };
+  const move = () =>
+    withUserBillingAccount("old_user", "checkout", () =>
+      createCheckoutCustomer(db, client(destination), "old_user", params), deps);
+
+  beforeEach(async () => {
+    process.env.STRIPE_CHECKOUT_ACCOUNT_ID = destination;
+    await db.user.create({ data: { id: "old_user", name: "Synthetic", email: "old@example.invalid", stripe_customer_id: "cus_old", stripe_subscription_id: "sub_ended", subscription_provider: "stripe", subscription_status: "active", plan: "pro" } });
+    vi.spyOn(client(source).subscriptions, "list").mockResolvedValue({ data: [] } as never);
+    vi.spyOn(client(source).checkout.sessions, "list").mockResolvedValue({ data: [] } as never);
+    let created = 0;
+    vi.spyOn(client(destination).customers, "create").mockImplementation(async () => ({ id: created++ ? `cus_unused_${created}` : "cus_new" }) as never);
+  });
+  afterEach(() => { delete process.env.STRIPE_CHECKOUT_ACCOUNT_ID; });
+
+  test("ending the plan and restoring a creator's free Pro commit together", async () => {
+    await db.affiliate.create({ data: { user_id: "old_user", platform: "youtube", profile_url: "https://example.invalid", audience_size: "1k", status: "approved", terms_accepted_at: new Date() } });
+    expect(await move()).toBe("cus_new");
+    expect(await db.user.findUniqueOrThrow({ where: { id: "old_user" } })).toMatchObject({ plan: "pro", subscription_status: "active", subscription_provider: "affiliate", stripe_customer_id: "cus_new", legacy_hd: false });
+  });
+  test("two requests end up with one stored customer, and the old account's events no longer reach the user", async () => {
+    const [first, second] = await Promise.all([move(), move()]);
+    expect(second).toBe(first);
+    const moved = await db.user.findUniqueOrThrow({ where: { id: "old_user" } });
+    expect(moved).toMatchObject({ stripe_customer_id: first, stripe_account_id: destination, stripe_subscription_id: null, plan: "free", subscription_status: "canceled" });
+    const late = { ...subscription(source, "sub_ended", "price_source", paidThrough), customer: "cus_old", status: "canceled" };
+    await runWithStripeAccount({ accountId: source, client: client(source) }, () =>
+      dispatchBillingEvent({ id: "evt_late", type: "customer.subscription.deleted", data: { object: late } } as Stripe.Event));
+    expect(await db.user.findUniqueOrThrow({ where: { id: "old_user" } })).toEqual(moved);
+  });
+  test("a transfer armed during the checkout keeps the row", async () => {
+    vi.mocked(client(destination).customers.create).mockImplementationOnce(async () => {
+      await db.stripeAccountMigration.create({ data: { id: "armed", user_id: "old_user", source_account: source, source_customer: "cus_old", source_subscription: "sub_ended", destination_account: destination, destination_customer: "cus_planned", stage: "prepared", paid_through: new Date(paidThrough * 1000), livemode: false } });
+      return { id: "cus_new" } as never;
+    });
+    await expect(move()).rejects.toThrow("being verified");
+    expect((await db.user.findUniqueOrThrow({ where: { id: "old_user" } })).stripe_customer_id).toBe("cus_old");
+  });
+});
+
+describe("a checkout paid on the source account after its user moved, in the real database", () => {
+  const session = {
+    id: "cs_test_late", mode: "subscription", payment_status: "paid", customer: "cus_old",
+    subscription: "sub_late", metadata: { userId: "moved_user" },
+  };
+  // The signed handler with its real inbox, dispatching to the real billing code.
+  const paid = async (id: string, type: string) => {
+    dispatched.mockImplementation((event) => dispatchBillingEvent(event));
+    return deliver(source, id, type, session);
+  };
+  const incidents = () => db.stripeWebhookEvent.findMany({ where: { type: "retired_checkout_paid" } });
+
+  beforeEach(async () => {
+    process.env.STRIPE_CHECKOUT_ACCOUNT_ID = destination;
+    captureException.mockReset().mockResolvedValue(undefined);
+    await db.user.create({ data: { id: "moved_user", name: "Synthetic", email: "moved@example.invalid", stripe_account_id: destination, stripe_customer_id: "cus_new", plan: "free" } });
+    subscription(source, "sub_late", "price_source", paidThrough);
+    vi.spyOn(client(source).checkout.sessions, "retrieve").mockResolvedValue(session as never);
+  });
+  afterEach(() => {
+    delete process.env.STRIPE_CHECKOUT_ACCOUNT_ID;
+    dispatched.mockReset().mockResolvedValue(undefined);
+  });
+
+  test("two events of one payment make one incident", async () => {
+    const before = await db.user.findUniqueOrThrow({ where: { id: "moved_user" } });
+    expect((await paid("evt_async", "checkout.session.async_payment_succeeded")).status).toBe(200);
+    expect((await paid("evt_completed", "checkout.session.completed")).status).toBe(200);
+    expect(captureException).toHaveBeenCalledOnce();
+    expect(await incidents()).toMatchObject([{ id: `retired_checkout_paid:${source}:cs_test_late`, status: "processed" }]);
+    expect(await db.user.findUniqueOrThrow({ where: { id: "moved_user" } })).toEqual(before);
+  });
+  test("so do two that arrive at the same moment", async () => {
+    const responses = await Promise.all([
+      paid("evt_async", "checkout.session.async_payment_succeeded"),
+      paid("evt_completed", "checkout.session.completed"),
+    ]);
+    expect(responses.map((response) => response.status)).toEqual([200, 200]);
+    expect(captureException).toHaveBeenCalledOnce();
+    expect(await incidents()).toHaveLength(1);
+  });
+  test("a report that can't be sent leaves the incident in the table", async () => {
+    captureException.mockRejectedValue(new Error("Error tracking is down"));
+    expect((await paid("evt_async", "checkout.session.async_payment_succeeded")).status).toBe(200);
+    expect((await paid("evt_completed", "checkout.session.completed")).status).toBe(200);
+    expect(await incidents()).toHaveLength(1);
+  });
 });

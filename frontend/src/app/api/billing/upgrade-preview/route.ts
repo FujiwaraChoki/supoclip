@@ -42,7 +42,7 @@ export async function POST(request: Request) {
   const requestedPlan = typeof body.plan === "string" ? body.plan : "";
   const userId = session.user.id;
 
-  return billingAccountRoute(userId, "checkout", async () => {
+  return billingAccountRoute(userId, "preview", async () => {
     // Inside the account scope: each Stripe account has its own price ids, and a price
     // from the other account can't be previewed on this subscription.
     const plan = getServerBillingPlan(requestedPlan);

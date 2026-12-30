@@ -6,13 +6,16 @@ import {
 } from "@/server/stripe-migration-store";
 import {
   assertStripeEventMode,
+  checkoutStripeAccountId,
   configuredStripeClient,
   sourceStripeAccountId,
+  stripeAccountContext,
   stripeAccountsEnabled,
   stripeWebhookSecret,
   verifiedStripeClient,
 } from "@/lib/stripe-accounts";
 import { createAccountWebhookHandler } from "@/server/stripe-account-webhook";
+import { reportRetiredCheckout } from "@/server/stripe-checkout-account";
 import { createPrismaWebhookInbox } from "@/server/stripe-webhook-inbox";
 import { NextResponse } from "next/server";
 import { restoreAffiliateProIfApproved } from "@/server/affiliates";
@@ -182,7 +185,8 @@ async function handleCheckoutCompleted(session: Stripe.Checkout.Session, analyti
   }
   const stripe = getServerStripeClient();
   const subscription = await stripe.subscriptions.retrieve(subscriptionId);
-  if (stripeAccountsEnabled() && !getPaidSubscriptionPlan(subscription)) return;
+  // With several accounts, a price the app doesn't know never binds or grants anything.
+  const activates = !stripeAccountsEnabled() || getPaidSubscriptionPlan(subscription) !== null;
 
   let userId = session.metadata?.userId ?? null;
   if (!userId) {
@@ -205,8 +209,16 @@ async function handleCheckoutCompleted(session: Stripe.Checkout.Session, analyti
 
   if (userId) {
     if (stripeAccountsEnabled()) {
-      if (!(await bindAccountCheckout(userId, customerId, subscriptionId)))
+      if (!activates || !(await bindAccountCheckout(userId, customerId, subscriptionId))) {
+        // Whatever was bought: a payment on the account this user has left needs someone to settle it.
+        const user = await prisma.user.findUnique({
+          where: { id: userId },
+          select: { stripe_account_id: true, stripe_migration: { select: { id: true } } },
+        });
+        if (user && !user.stripe_migration)
+          await reportRetiredCheckout(prisma, userId, user.stripe_account_id, session.id);
         return;
+      }
     } else
       await prisma.user.update({
         where: { id: userId },
@@ -216,6 +228,7 @@ async function handleCheckoutCompleted(session: Stripe.Checkout.Session, analyti
         },
       });
   }
+  if (!activates) return;
 
   await upsertSubscriptionState(subscription);
 
@@ -252,6 +265,8 @@ const PAID_OR_PENDING_STATUSES = new Set(["active", "trialing", "past_due"]);
  */
 async function handleCheckoutExpired(session: Stripe.Checkout.Session) {
   if (session.mode !== "subscription" || isTeamCheckoutSession(session)) return;
+  // Its recovery link would reopen Checkout on an account that no longer sells.
+  if (stripeAccountsEnabled() && stripeAccountContext()?.accountId !== checkoutStripeAccountId()) return;
   const userId = session.metadata?.userId;
   const recoveryUrl = session.after_expiration?.recovery?.url;
   if (!userId || !recoveryUrl) return;

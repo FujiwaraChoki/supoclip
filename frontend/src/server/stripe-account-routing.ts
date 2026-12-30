@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import {
   BillingAccountHoldError,
+  BillingAccountUnavailableError,
   checkoutStripeAccountId,
+  type RetiredStripeCustomer,
   runWithStripeAccount,
   sourceStripeAccountId,
   stripeAccountsEnabled,
@@ -9,6 +11,7 @@ import {
 } from "@/lib/stripe-accounts";
 import { resolveMigrationBillingRoute } from "@/lib/billing-migration";
 import { requestMigrationCancellation } from "@/lib/stripe-migration-engine";
+import { resolveCheckoutAccount } from "@/server/stripe-checkout-account";
 import { getPrismaClient } from "@/server/prisma";
 import {
   createPrismaMigrationStore,
@@ -18,7 +21,7 @@ import type { PrismaClient } from "@/generated/prisma";
 import type Stripe from "stripe";
 
 export type BillingAction =
-  "checkout" | "portal" | "resume" | "cancel" | "recovery";
+  "checkout" | "preview" | "portal" | "resume" | "cancel" | "recovery";
 
 /** Select the authenticated user's account; migration holds never fall back to source. */
 export async function withUserBillingAccount<T>(
@@ -43,6 +46,8 @@ export async function withUserBillingAccount<T>(
   let recoveryOnly = false;
   let recoverySubscriptionId: string | undefined;
   let customerId = user.stripe_customer_id || undefined;
+  let retired: RetiredStripeCustomer | undefined;
+  let existingSubscriptionOnly: boolean | undefined;
   if (row) {
     const migration = migrationRecord(row);
     if (
@@ -88,10 +93,16 @@ export async function withUserBillingAccount<T>(
         throw new BillingAccountHoldError();
       }
     }
+  } else if (action === "checkout") {
+    ({ accountId, customerId, retired, existingSubscriptionOnly } = await resolveCheckoutAccount(
+      user,
+      accountId,
+      clientFor,
+    ));
   }
   const client = await clientFor(accountId);
   return runWithStripeAccount(
-    { accountId, client, recoveryOnly, recoverySubscriptionId, customerId },
+    { accountId, client, recoveryOnly, recoverySubscriptionId, customerId, retired, existingSubscriptionOnly },
     callback,
   );
 }
@@ -121,9 +132,9 @@ export async function billingAccountRoute(
         { error: error.message, code: "billing_transfer_pending" },
         { status: 409 },
       );
-    if (invoked) throw error;
+    if (invoked && !(error instanceof BillingAccountUnavailableError)) throw error;
     return NextResponse.json(
-      { error: "Billing account is temporarily unavailable" },
+      { error: new BillingAccountUnavailableError().message },
       { status: 503 },
     );
   }

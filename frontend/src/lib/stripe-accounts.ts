@@ -1,6 +1,14 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import Stripe from "stripe";
 
+/** The customer someone leaves behind in the source account, with that account's client. */
+export type RetiredStripeCustomer = {
+  customerId: string;
+  /** The ended subscription the row still names, if any. */
+  subscriptionId: string | null;
+  client: Stripe;
+};
+
 export type StripeAccountContext = {
   accountId: string;
   client: Stripe;
@@ -8,6 +16,10 @@ export type StripeAccountContext = {
   recoverySubscriptionId?: string;
   riskSubscriptionId?: string;
   customerId?: string;
+  /** Checkout only: the stored customer belongs to the source account and is being replaced. */
+  retired?: RetiredStripeCustomer;
+  /** Checkout only: the source account was picked for a running subscription, so nothing new is sold in it. */
+  existingSubscriptionOnly?: boolean;
 };
 const scope = new AsyncLocalStorage<StripeAccountContext>();
 const clients = new Map<
@@ -152,6 +164,14 @@ export class BillingAccountHoldError extends Error {
   constructor() {
     super("Your billing transfer is being verified. Please try again shortly.");
     this.name = "BillingAccountHoldError";
+  }
+}
+
+/** The other account could not be checked, so no account is guessed; trying again is safe. */
+export class BillingAccountUnavailableError extends Error {
+  constructor() {
+    super("Billing account is temporarily unavailable");
+    this.name = "BillingAccountUnavailableError";
   }
 }
 
