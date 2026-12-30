@@ -103,7 +103,8 @@ async def test_ordinary_spoken_source_is_analysed_exactly_as_before(monkeypatch)
     result = await ai.get_most_relevant_parts_by_transcript(transcript, clip_signals="- [00:30 - 00:35] score=2.0: hint")
 
     # One call, the unchanged prompt, no comparison, the model's own order.
-    assert prompts == [ai.build_transcript_analysis_prompt(transcript, clip_signals="- [00:30 - 00:35] score=2.0: hint")]
+    assert prompts == [ai.build_transcript_analysis_prompt(
+        transcript, clip_signals="- [00:30 - 00:35] score=2.0: hint", standard=True)]
     assert "Where the speech is" not in prompts[0]
     assert [segment.start_time for segment in result.most_relevant_segments] == ["03:00", "00:30"]
     assert [segment.virality.total_score for segment in result.most_relevant_segments] == [80, 70]

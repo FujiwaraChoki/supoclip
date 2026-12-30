@@ -17,6 +17,37 @@ Tests: `backend/tests/unit/test_gaming_layout.py`.
 
 Read in one place, `gaming_layout.gaming_layout_mode()`. Anything else in the variable counts as `off`.
 
+The switch decides for `vertical` clips. A clip made as `vertical_split` is measured either way, see below.
+
+## Split screen (`vertical_split`)
+
+The split used to stack two faces, one from each half of the frame, without asking whether two people were there. On a
+stream that gave the camera over a random piece of game, two pieces of game, or no split at all (faces under 0.5 % of
+the frame were not read, and three scene cuts ended the attempt). `media/split_camera.py` measures the clip first, in
+`create_optimized_clip`, for every clip that is not Fleece's:
+
+| Verdict | When | Clip |
+| --- | --- | --- |
+| `camera` | a camera with borders of its own; without borders, a keyed-out head there for 70 % of the clip over a HUD | this module's layout, kind `gaming` |
+| `game` | half the picture moves and no two places keep showing a face | plain `vertical`, nothing is split |
+| `people` | everything else, a second person beside the camera (over a moving game only with a camera of their own), any error | the split of two faces, as before |
+
+`camera` and `game` clips store their plan in `.source_map.json` and the studio replays it. A split of two people stores
+none and is detected again, as before.
+
+## The camera and the HUD come and go on their own
+
+For a measured camera (not a keyed-out head), and not for Fleece's clips, which keep the rules further down:
+
+- The camera's panel stays while its border is on screen or the streamer's face is in it. A menu or a cutscene without a
+  HUD no longer takes the camera away; the HUD's cut-outs are hidden for that time (`hidden` in the report).
+- The HUD is measured over the samples that show it, so one that is there for half of the clip is cut out whole.
+- A strip of game between the camera and the edge of the frame is not part of the camera (`without_game_strip`).
+- A camera that reaches into the middle crop is kept out of the game panel (`crop_clear_of_camera`): the crop slides
+  further, or takes the rows above or below it (at least 55 % of the height). The middle of the screen stays in it.
+- The camera panel holds the head wherever it goes in the clip, and is up to 860 px high where it has to be.
+- A still scene (not a page or a menu, `still_scene`) fills the game panel instead of a strip on blur.
+
 ## Integration
 
 - `reframing.describe_vertical_layout`: one marked block after the portrait-source early return calls

@@ -142,7 +142,8 @@ def test_review_system_prompt_asks_for_evidence_and_keeps_the_language_rule():
     prompt = hook_titles.build_title_review_system_prompt()
     assert "first write the evidence" in prompt
     assert "exact spoken language and script" in prompt
-    assert list(ReviewedTitle.model_fields) == ["clip", "evidence", "verdict", "title"]
+    assert list(ReviewedTitle.model_fields) == [
+        "clip", "evidence", "payoff", "gives_away", "misheard", "verdict", "title"]
     assert not any(field.is_required() is False for field in ReviewedTitle.model_fields.values())
 
 
@@ -150,8 +151,11 @@ def _sanitize(raw, source_text=None):
     return ai.sanitize_hook_title(raw, source_text=source_text)
 
 
-def _decision(clip: int, verdict: str, title: str = "") -> ReviewedTitle:
-    return ReviewedTitle(clip=clip, evidence="checked", verdict=verdict, title=title)
+def _decision(
+    clip: int, verdict: str, title: str = "", *, payoff: str = "", gives_away: bool = False, misheard: tuple[str, ...] = (),
+) -> ReviewedTitle:
+    return ReviewedTitle(clip=clip, evidence="checked", payoff=payoff, gives_away=gives_away,
+                         misheard=list(misheard), verdict=verdict, title=title)
 
 
 def test_review_keeps_rewrites_and_withholds():
@@ -188,6 +192,50 @@ def test_a_rewrite_is_held_to_the_same_checks():
     ])
     clips = [_sparse("Bridge out on the left side"), cyrillic, _talk("Back to the harbor")]
     assert hook_titles.apply_title_review(clips, review, _sanitize) == [None, None, None]
+
+
+def test_a_title_the_review_calls_accurate_against_its_own_evidence_is_withheld():
+    review = TitleReview(titles=[
+        # Tells the last line in other words, twenty seconds early.
+        _decision(1, "accurate", payoff="three more on the same street", gives_away=True),
+        # The first line states it: nothing is given away.
+        _decision(2, "accurate", payoff="find a buyer for the boat", gives_away=True),
+        _decision(3, "accurate", misheard=("harper",)),
+        # The word it names is not in the title.
+        _decision(4, "accurate", misheard=("harper",)),
+    ])
+    clips = [_talk("A whole street of buyers"), _talk("We need a buyer tonight"), _talk("Back to the harper"), _talk("Back to the harbor")]
+    assert hook_titles.apply_title_review(clips, review, _sanitize) == [
+        None, "We need a buyer tonight", None, "Back to the harbor",
+    ]
+
+
+def test_a_rewrite_neither_prints_a_later_line_nor_keeps_a_misheard_word():
+    review = TitleReview(titles=[
+        _decision(1, "rewritten", "Three more on the same street"),
+        _decision(2, "rewritten", "Driving to the harper tonight", misheard=("harper",)),
+        _decision(3, "rewritten", "Driving to the harbor tonight", misheard=("harper tonight",)),
+        # Shares four everyday words with a later line without being that line.
+        _decision(4, "rewritten", "What happens if the first buyer says he wants us arrested"),
+    ])
+    clips = [_talk("x y"), _talk("x y"), _talk("x y"), _talk("x y")]
+    titles = hook_titles.apply_title_review(clips, review, _sanitize)
+    assert titles[:3] == [None, None, "Driving to the harbor tonight"]
+    assert titles[3]
+
+
+def test_a_title_word_the_video_spells_differently_is_noted_for_the_review():
+    lines = [{"text": text} for text in (
+        "Now we fight Malrek again.", "I hate Malrek so much.", "Is that Malrek over there?", "Come on, Malrik!",
+        "You mark the map and then we leave.",
+    )]
+    names = hook_titles.SourceNames(lines)
+    (note,) = names.doubts("Malrik gets me every time")
+    assert '"Malrik"; the whole video says that 1 time(s) and "Malrek" 3 times' in note
+    assert names.doubts("Malrek gets me every time") == ()
+    assert names.doubts("Mark the map and leave") == ()  # ordinary words, however rare
+    clip = TitledClip("Malrik again", _talk("").lines, 30.0, (note,))
+    assert f"NOTE: {note}" in hook_titles.build_title_review_prompt([clip])
 
 
 _TRANSCRIPT = "\n".join([

@@ -25,8 +25,10 @@ from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.providers.openrouter import OpenRouterProvider
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 
+from . import stream_moments
 from .config import Config, get_config
 from .clip_duration import clip_duration
+from .hook_titles import clip_lines
 from .runtime_settings import apply_settings_to_process_env
 from .spoken_passages import Passage, SpeechMap, build_speech_map
 from .word_spacing import split_words
@@ -75,6 +77,8 @@ SECONDS_PER_FINAL_CLIP = 5 * 60
 TRANSIENT_MODEL_STATUS_CODES = {408, 429, 500, 502, 503, 504, 529}
 HOOK_TITLE_MAX_CHARS = 64
 HOOK_TITLE_MAX_WORDS = 10
+# What the title review reads about the whole video. Long sources have one summary per window.
+ABOUT_MAX_CHARS = 1200
 # The transcript formatter does not wrap minutes into hours, so sources of 100+
 # minutes produce labels such as "100:05".
 TRANSCRIPT_SPAN_RE = re.compile(
@@ -85,7 +89,7 @@ TRANSCRIPT_LINE_PATTERN = re.compile(
     r"^\[(\d{1,3}:\d{2}(?::\d{2})?)\s*-\s*(\d{1,3}:\d{2}(?::\d{2})?)\]\s*(.*)$"
 )
 SIGNAL_LINE_PATTERN = re.compile(r"^- \[(?P<start>\d{1,3}:\d{2}(?::\d{2})?)\s*-")
-SPEAKER_PREFIX_PATTERN = re.compile(r"^Speaker [^:]+:\s*")
+SPEAKER_PREFIX_PATTERN = re.compile(r"^(Speaker [^:]+):\s*")
 
 
 def _normalize_transcript_text(value: str) -> str:
@@ -98,14 +102,16 @@ def _parse_transcript_lines(transcript: str) -> List[Dict[str, Any]]:
         match = TRANSCRIPT_LINE_PATTERN.match(raw_line.strip())
         if not match:
             continue
-        line_text = SPEAKER_PREFIX_PATTERN.sub("", match.group(3).strip())
+        spoken = match.group(3).strip()
+        speaker = SPEAKER_PREFIX_PATTERN.match(spoken)
         lines.append(
             {
                 "start_time": match.group(1),
                 "end_time": match.group(2),
                 "start_seconds": _parse_transcript_timestamp_seconds(match.group(1)),
                 "end_seconds": _parse_transcript_timestamp_seconds(match.group(2)),
-                "text": line_text,
+                "text": SPEAKER_PREFIX_PATTERN.sub("", spoken),
+                "speaker": speaker.group(1) if speaker else None,
             }
         )
     return lines
@@ -346,6 +352,10 @@ class CompactTranscriptAnalysis(BaseModel):
     key_topics: List[str] = Field(description="Main topics")
 
 
+class StandardTranscriptAnalysis(CompactTranscriptAnalysis, stream_moments.SourceKind):
+    """Pass-1 output of the standard engine: it also says whether the source is a stream, before picking."""
+
+
 class TranscriptAnalysis(BaseModel):
     """Selected segments, summary, and key topics."""
 
@@ -387,13 +397,26 @@ SCORING & SHORT SOURCES:
 - Score virality (20-25 strong, 15-19 good, 10-14 moderate, 0-9 weak) and relevance_score by standalone clip quality; cite only facts present in the span. Quality over quantity (usually 2-5 clips).
 - On an already-short source, follow its requested target count and feasible duration range even if it starts/ends mid-exchange."""
 
-def build_transcript_system_prompt(clip_length: str = "auto") -> str:
+def _standard_selection() -> bool:
+    """Whether the job at hand makes standard clips: moments and titles follow the rules for streams.
+
+    Clips with Fleece's graphics keep their own selection. The same question decides which cached
+    analysis a task may use (``TaskService``) and which title review it gets (``_title_reviewer``).
+    """
+    from .edit_fx.env import story_enabled
+
+    return not story_enabled()
+
+
+def build_transcript_system_prompt(clip_length: str = "auto", *, standard: bool = False) -> str:
+    """The first pass' rules. ``standard`` adds how the standard engine treats streams and titles."""
     bounds = clip_duration(clip_length)
-    return transcript_analysis_system_prompt.format(
+    prompt = transcript_analysis_system_prompt.format(
         minimum=bounds.minimum, maximum=bounds.maximum,
         ideal_minimum=bounds.ideal_minimum, ideal_maximum=bounds.ideal_maximum,
         title_language_rule=TITLE_LANGUAGE_RULE,
     )
+    return prompt + stream_moments.selection_rules if standard else prompt
 
 
 # Lazy-loaded agent to avoid import-time failures when API keys aren't set
@@ -573,7 +596,10 @@ def get_transcript_agent(clip_length: str = "auto") -> Agent[None, CompactTransc
     model_name = getattr(runtime_config, "fast_llm", None) or runtime_config.llm
     fast_reasoning = getattr(runtime_config, "openrouter_fast_reasoning", "none")
     provider, _ = _split_llm_name(model_name)
+    standard = _standard_selection()
+    output = StandardTranscriptAnalysis if standard else CompactTranscriptAnalysis
     signature = (
+        standard,
         clip_length,
         model_name,
         fast_reasoning,
@@ -596,11 +622,11 @@ def get_transcript_agent(clip_length: str = "auto") -> Agent[None, CompactTransc
                 runtime_config, model_name, reasoning_effort=fast_reasoning
             ),
             output_type=(
-                NativeOutput(CompactTranscriptAnalysis, strict=True)
+                NativeOutput(output, strict=True)
                 if _uses_native_output(model_name)
-                else CompactTranscriptAnalysis
+                else output
             ),
-            system_prompt=build_transcript_system_prompt(clip_length),
+            system_prompt=build_transcript_system_prompt(clip_length, standard=standard),
             # Some local Ollama/OpenAI-compatible endpoints can return formatted
             # prose before settling on schema-valid JSON. Keep retries limited
             # while still allowing enough repair attempts for local models.
@@ -660,17 +686,22 @@ Rules:
 - Scores are comparative: spread them out so better clips clearly score higher. The best candidate should usually land between 80 and 95; weak, contextless, or filler candidates belong below 50.
 - Return valid JSON only, with a "ranking" list ordered from best to worst."""
 
-_rerank_agent: Optional[Agent[None, CandidateRanking]] = None
-_rerank_agent_signature: Optional[tuple[str | None, ...]] = None
+_rerank_agent: Optional[Agent] = None
+_rerank_agent_signature: Optional[tuple[Any, ...]] = None
 
 
-def get_rerank_agent() -> Agent[None, CandidateRanking]:
-    """Get or create the candidate rerank agent (lazy initialization)."""
+def get_rerank_agent(stream: bool = False) -> Agent:
+    """Get or create the candidate rerank agent (lazy initialization).
+
+    ``stream`` returns the one that compares moments of gameplay and live streams (``stream_moments``).
+    """
     global _rerank_agent, _rerank_agent_signature
     runtime_config = get_config()
     model_name = getattr(runtime_config, "rerank_llm", None) or runtime_config.llm
     provider, _ = _split_llm_name(model_name)
+    output = stream_moments.MomentRanking if stream else CandidateRanking
     signature = (
+        stream,
         model_name,
         runtime_config.openai_api_key,
         runtime_config.openrouter_api_key,
@@ -686,10 +717,10 @@ def get_rerank_agent() -> Agent[None, CandidateRanking]:
         if config_error:
             raise RuntimeError(config_error)
 
-        _rerank_agent = Agent[None, CandidateRanking](
+        _rerank_agent = Agent(
             model=_build_transcript_model(runtime_config, model_name),
-            output_type=NativeOutput(CandidateRanking, strict=True) if _uses_native_output(model_name) else CandidateRanking,
-            system_prompt=candidate_rerank_system_prompt,
+            output_type=NativeOutput(output, strict=True) if _uses_native_output(model_name) else output,
+            system_prompt=candidate_rerank_system_prompt + (stream_moments.comparison_rules if stream else ""),
             output_retries=2,
         )
         _rerank_agent_signature = signature
@@ -968,11 +999,14 @@ def build_candidate_rerank_prompt(
     *,
     instructions: str | None = None,
     speech_map: SpeechMap | None = None,
+    transcript_lines: List[Dict[str, Any]] | None = None,
 ) -> str:
     """Describe every candidate in full so the reranker can compare them.
 
     ``instructions`` (the creator's steering text) follows the candidates.
     ``speech_map`` marks the candidates whose words fill too little of the clip to carry it.
+    ``transcript_lines`` shows each candidate line by line, with who speaks and when, and how much
+    each voice talks in the whole video (streams).
     """
     blocks = []
     for candidate_id, segment in enumerate(candidates):
@@ -987,10 +1021,12 @@ def build_candidate_rerank_prompt(
             f"time: {segment.start_time} - {segment.end_time} ({duration}s)\n"
             f"hook_title: {segment.hook_title or '(none)'}\n"
             f"{speech_note}"
-            f"text: {segment.text}"
+            + (f"text: {segment.text}" if transcript_lines is None else "lines:\n" + stream_moments.candidate_lines(
+                clip_lines(transcript_lines, start_seconds, end_seconds, speakers=True)))
         )
     prompt = (
         f"Rank these {len(candidates)} clip candidates from the same video, best first.\n\n"
+        + (stream_moments.voices_note(transcript_lines) if transcript_lines is not None else "")
         + "\n\n".join(blocks)
         + _performance_history_section(performance_context)
     )
@@ -1010,6 +1046,8 @@ def build_transcript_analysis_prompt(
     short_speech_bounds: tuple[int, int] | None = None,
     sustained_speech: List[Passage] | None = None,
     second_look_target: int | None = None,
+    second_look_note: str | None = None,
+    standard: bool = False,
 ) -> str:
     """Build the grounded task prompt for transcript analysis.
 
@@ -1020,7 +1058,8 @@ def build_transcript_analysis_prompt(
     ``sustained_speech`` lists where people talk continuously in a source that is only partly
     speech; the line-level signals are then limited to those passages.
     ``second_look_target`` marks ``transcript`` as holding only such passages, to pick up to that
-    many clips from.
+    many clips from; ``second_look_note`` says what else it holds.
+    ``standard`` asks for the standard engine's extra key (``StandardTranscriptAnalysis``).
     """
     bounds = clip_duration(clip_length)
     minimum = bounds.minimum
@@ -1034,7 +1073,7 @@ def build_transcript_analysis_prompt(
         )
     if second_look_target is not None:
         segment_target = "1" if second_look_target <= 1 else f"1-{second_look_target}"
-        window_note = (
+        window_note = second_look_note or (
             "\nThis transcript holds only the passages of the video where people talk continuously. "
             "Everything between them is left out, and a blank line marks each place where something "
             "is missing. Pick the best clips that exist inside one passage; never select across a blank line.\n"
@@ -1116,7 +1155,7 @@ Critical accuracy requirements:
 JSON-only output requirements:
 - Return one valid JSON object and nothing else.
 - No Markdown, headings, bullets, code fences, or explanatory text outside JSON.
-- Top-level keys: "most_relevant_segments", "summary", "key_topics".
+- Top-level keys: {'"source_kind", ' if standard else ''}"most_relevant_segments", "summary", "key_topics".
 - Segment keys: "start_time", "end_time", "text", "relevance_score", "reasoning", "virality", "hook_title".
 - Optional segment keys "hook_start_time"/"hook_end_time": null unless a later 2-5 second line stands alone and the real opening is already a complete setup. The clip is not replayed from that line by default.
 - "hook_title" is a 3-9 word plain-text headline for the clip, in the transcript's language, grounded in the segment (no hashtags, emojis, or quotes).
@@ -1363,6 +1402,8 @@ async def review_hook_titles(
     transcript_lines: List[Dict[str, Any]],
     *,
     instructions: str | None = None,
+    about: str | None = None,
+    stream: bool = False,
 ) -> List[TranscriptSegment]:
     """Hold each selected clip's hook title against the lines of that clip.
 
@@ -1370,10 +1411,15 @@ async def review_hook_titles(
     first withholds a title that nothing in a sparsely spoken clip backs; one review call then
     keeps, rewrites or withholds the rest (``hook_titles``, ``fleece_titles``). When the call fails the titles
     stand as they are. Only ``hook_title`` changes; a clip is never dropped here.
+
+    A standard clip's title is also held against the rest of the video: ``about`` (what the video is
+    about) and how it spells its names. ``stream`` shows who says each line.
     """
     from . import hook_titles
 
     reviewer = _title_reviewer()
+    standard = reviewer is hook_titles
+    names = hook_titles.SourceNames(transcript_lines) if standard else None
     clips: Dict[int, Any] = {}
     for index, segment in enumerate(segments):
         if not segment.hook_title:
@@ -1385,8 +1431,9 @@ async def review_hook_titles(
             continue
         clip = hook_titles.TitledClip(
             segment.hook_title,
-            hook_titles.clip_lines(transcript_lines, start_seconds, end_seconds),
+            hook_titles.clip_lines(transcript_lines, start_seconds, end_seconds, speakers=standard and stream),
             float(end_seconds - start_seconds),
+            names.doubts(segment.hook_title) if names else (),
         )
         if not clip.lines:
             continue
@@ -1403,7 +1450,9 @@ async def review_hook_titles(
     try:
         result = await _run_transcript_analysis(
             get_hook_title_agent(),
-            reviewer.build_title_review_prompt(list(clips.values()), instructions),
+            reviewer.build_title_review_prompt(
+                list(clips.values()), instructions, **({"about": about} if standard and about else {})
+            ),
             timeout_seconds=hook_titles.REVIEW_TIMEOUT_SECONDS,
         )
         titles = reviewer.apply_title_review(list(clips.values()), result.output, sanitize_hook_title)
@@ -2011,6 +2060,91 @@ async def rerank_candidates(
     return reranked
 
 
+def _without_same_cuts(segments: List[TranscriptSegment]) -> List[TranscriptSegment]:
+    """Best-first candidates without the cuts that two overlapping windows both made."""
+    kept: List[tuple[TranscriptSegment, tuple[int, int]]] = []
+    for segment in sorted(segments, key=_segment_rank_key, reverse=True):
+        start, end = _segment_bounds_seconds(segment)
+        if not any(
+            min(end, other_end) - max(start, other_start)
+            >= stream_moments.SAME_CUT_RATIO * (max(end, other_end) - min(start, other_start))
+            for _, (other_start, other_end) in kept
+        ):
+            kept.append((segment, (start, end)))
+    return [segment for segment, _ in kept]
+
+
+async def choose_stream_moments(
+    candidates: List[TranscriptSegment],
+    transcript_lines: List[Dict[str, Any]],
+    performance_context: str | None = None,
+    *,
+    instructions: str | None = None,
+    speech_map: SpeechMap | None = None,
+) -> Optional[List[TranscriptSegment]]:
+    """The candidates of a gameplay video or live stream that hold a complete moment, best first.
+
+    One call compares them and names each one's kind and payoff; ``stream_moments`` checks that
+    evidence. Of overlapping cuts the better ranked stays. Without a single proven moment the best
+    ranked few are returned. None when the comparison failed, so the caller chooses as for any source.
+    """
+    if len(candidates) < 2:
+        return candidates
+    try:
+        result = await _run_transcript_analysis(
+            get_rerank_agent(stream=True),
+            build_candidate_rerank_prompt(
+                candidates, performance_context, instructions=instructions, speech_map=speech_map,
+                transcript_lines=transcript_lines,
+            ),
+            timeout_seconds=RERANK_TIMEOUT_SECONDS,
+        )
+        moments = [
+            moment for moment in result.output.ranking if 0 <= moment.candidate_id < len(candidates)
+        ]
+        unproven: List[TranscriptSegment] = []
+        ranked = apply_candidate_ranking(
+            candidates,
+            CandidateRanking(ranking=[
+                RankedCandidate(
+                    candidate_id=moment.candidate_id, score=moment.score,
+                    stands_alone=stream_moments.makes_a_clip(
+                        moment, candidates[moment.candidate_id].text, instructions=instructions
+                    ),
+                )
+                for moment in moments
+            ]),
+            unproven,
+        )
+    except Exception as error:
+        # Do not log the error text: provider bodies may contain transcript data.
+        logger.warning("Stream moment comparison failed (%s)", type(error).__name__)
+        return None
+    left_out = {id(segment) for segment in unproven}
+    judged = {moment.candidate_id for moment in moments}
+    proven = [segment for segment in ranked if id(segment) not in left_out]
+    # A candidate the comparison skipped is neither proven nor refuted: it stays behind proven ones.
+    any_proven = any(id(candidates[index]) not in left_out for index in judged)
+    chosen: List[TranscriptSegment] = []
+    taken: List[tuple[int, int]] = []
+    for segment in proven if any_proven else ranked:
+        bounds = _segment_bounds_seconds(segment)
+        if (
+            any(_overlap_ratio(bounds, other) > CANDIDATE_DEDUPE_OVERLAP_RATIO for other in taken)
+            or _covered_ratio(bounds, taken) > CANDIDATE_DEDUPE_COVERED_RATIO
+        ):
+            continue
+        chosen.append(segment)
+        taken.append(bounds)
+    if not any_proven:
+        chosen = chosen[: stream_moments.UNPROVEN_CLIPS]
+    logger.info(
+        "Compared %d stream moments: %d without a payoff of their own, %d kept",
+        len(candidates), len(unproven), len(chosen),
+    )
+    return chosen
+
+
 async def _analyze_transcript_windows(
     agent: Agent,
     windows: List[Dict[str, Any]],
@@ -2020,6 +2154,7 @@ async def _analyze_transcript_windows(
     *,
     instructions: Optional[str] = None,
     sustained_speech: Optional[List[Passage]] = None,
+    standard: bool = False,
 ) -> List[TranscriptAnalysis]:
     """Analyse windows with bounded concurrency, tolerating some failures.
 
@@ -2044,6 +2179,7 @@ async def _analyze_transcript_windows(
                 clip_length=clip_length,
                 **({"instructions": instructions} if instructions else {}),
                 **({"sustained_speech": sustained_speech} if sustained_speech is not None else {}),
+                standard=standard,
             )
             result = await _run_transcript_analysis(agent, prompt)
             return result.output
@@ -2324,11 +2460,14 @@ async def _second_look_at_sustained_speech(
     clip_length: str,
     *,
     instructions: Optional[str] = None,
+    note: Optional[str] = None,
+    standard: bool = False,
 ) -> List[TranscriptSegment | CompactTranscriptSegment]:
     """Ask once more for clips, showing only the sustained speech no chosen clip uses.
 
     The first pass read the whole transcript of a source that is only partly speech and came
     back with too few clips that speech carries. Returns the raw picks; nothing on failure.
+    ``note`` describes other ``passages`` than those (a stream's whole transcript).
     """
     unused = _unused_sustained_transcript(
         transcript, passages, taken, clip_duration(clip_length).minimum
@@ -2340,6 +2479,8 @@ async def _second_look_at_sustained_speech(
         performance_context=performance_context,
         clip_length=clip_length,
         second_look_target=wanted,
+        second_look_note=note,
+        standard=standard,
         **({"instructions": instructions} if instructions else {}),
     )
     try:
@@ -2426,7 +2567,13 @@ async def get_most_relevant_parts_by_transcript(
     one gets a second look at them when the first pass leaves the clip budget unfilled by
     clips that speech carries, and all its candidates are compared in one call. In every
     source, clips carried by standalone speech come before the others.
+
+    When the first pass calls the source gameplay or a live stream, that last rule does not hold:
+    the longest talking there is often a game character. Its candidates are always compared, on the
+    evidence of their own payoff (``choose_stream_moments``), and may be fewer than the clip budget.
+    Clips with Fleece's graphics are chosen without this (``_standard_selection``).
     """
+    standard = _standard_selection()
     steering = {"instructions": instructions} if instructions else {}
     logger.info(
         f"Starting AI analysis of transcript ({len(transcript)} chars)"
@@ -2461,6 +2608,7 @@ async def get_most_relevant_parts_by_transcript(
                 performance_context=performance_context,
                 clip_length=clip_length,
                 short_speech_bounds=short_speech_bounds,
+                standard=standard,
                 **steering,
                 **speech_view,
             )
@@ -2469,7 +2617,7 @@ async def get_most_relevant_parts_by_transcript(
         else:
             logger.info("Analysing transcript in %d overlapping windows", len(windows))
             analyses = await _analyze_transcript_windows(
-                agent, windows, clip_signals, performance_context, clip_length, **steering, **speech_view
+                agent, windows, clip_signals, performance_context, clip_length, standard=standard, **steering, **speech_view
             )
 
         candidates: List[TranscriptSegment] = []
@@ -2508,9 +2656,13 @@ async def get_most_relevant_parts_by_transcript(
         )
         limit = max_final_clips_for_duration(source_seconds, get_config().max_clips)
 
+        # An already-short source is used as it is; there is nothing to choose between.
+        stream = standard and short_speech_bounds is None and stream_moments.is_stream(analyses)
         # Best-first by virality (primary) then relevance (secondary), without
         # near-duplicates; then compare across windows in one rerank call.
-        candidates = dedupe_overlapping_segments(candidates, speech_map=speech_map)
+        candidates = (
+            _without_same_cuts(candidates) if stream else dedupe_overlapping_segments(candidates, speech_map=speech_map)
+        )
         first_pass_count = len(candidates)
         compare = len(windows) > 1
         if sustained_speech is not None and len(windows) == 1:
@@ -2520,40 +2672,54 @@ async def get_most_relevant_parts_by_transcript(
             carried = [
                 _segment_bounds_seconds(segment)
                 for segment in candidates
-                if _carried_by_speech(segment, speech_map)
+                if stream or _carried_by_speech(segment, speech_map)
             ]
+            # A stream's moments are as likely between the passages as in them.
+            whole = {"note": stream_moments.second_look_note, "standard": True} if stream else {"standard": standard}
+            passages = [Passage(0, source_seconds + 1)] if stream else sustained_speech
             if len(carried) < limit:
                 second_look = _validate_segments(
                     await _second_look_at_sustained_speech(
-                        agent, transcript, sustained_speech, carried, limit - len(carried),
-                        performance_context, clip_length, **steering,
+                        agent, transcript, passages, carried, limit - len(carried),
+                        performance_context, clip_length, **steering, **whole,
                     ),
                     transcript_lines, transcript_spans, clip_length,
                 )
                 if second_look:
-                    logger.info("Second look found %d clips in sustained speech", len(second_look))
-                    candidates = dedupe_overlapping_segments(
-                        candidates + second_look, speech_map=speech_map
+                    logger.info("Second look found %d more clips", len(second_look))
+                    candidates = (
+                        _without_same_cuts(candidates + second_look) if stream
+                        else dedupe_overlapping_segments(candidates + second_look, speech_map=speech_map)
                     )
         fragments: List[TranscriptSegment] = []
-        if compare:
+        moments = await choose_stream_moments(
+            candidates, transcript_lines, performance_context, **steering,
+            **({"speech_map": speech_map} if sustained_speech is not None else {}),
+        ) if stream else None
+        if stream and moments is None:
+            candidates = dedupe_overlapping_segments(candidates, speech_map=speech_map)
+        if compare and moments is None:
             candidates = await rerank_candidates(
                 candidates, performance_context, **steering,
                 # An ordinary spoken source is compared exactly as before.
                 **({"speech_map": speech_map, "fragments": fragments} if sustained_speech is not None else {}),
             )
-        candidates = _strongest_first(candidates, speech_map, fragments, first_pass_count)
+        candidates = (
+            _strongest_first(candidates, speech_map, fragments, first_pass_count) if moments is None else moments
+        )
         # Retain already-ranked alternatives until picture suitability checks
         # finish. No extra model call is needed when a slate is rejected.
         validated_segments = candidates[: min(24, limit * 2) if include_reserve else limit]
-        validated_segments = await review_hook_titles(validated_segments, transcript_lines, **steering)
+        summary = " ".join(analysis.summary.strip() for analysis in analyses if analysis.summary)
+        key_topics = _merge_key_topics(analyses)
+        validated_segments = await review_hook_titles(
+            validated_segments, transcript_lines, **steering,
+            about=f"{summary[:ABOUT_MAX_CHARS]} Topics: {', '.join(key_topics)}" if standard else None,
+            stream=stream,
+        )
 
         final_analysis = TranscriptAnalysis(
-            most_relevant_segments=validated_segments,
-            summary=" ".join(
-                analysis.summary.strip() for analysis in analyses if analysis.summary
-            ),
-            key_topics=_merge_key_topics(analyses),
+            most_relevant_segments=validated_segments, summary=summary, key_topics=key_topics,
         )
 
         logger.info(f"Selected {len(validated_segments)} segments for processing")
