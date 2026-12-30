@@ -29,7 +29,7 @@ async def _edit(method: str, path: str, body: dict[str, Any]) -> str:
 
 @read_tool("Check a Video Link")
 async def supoclip_check_source(
-    url: Annotated[str, Field(description="A YouTube, Twitch or Kick link.", min_length=4)],
+    url: Annotated[str, Field(description="A YouTube, Twitch or Kick link, or the ``upload://`` path of an uploaded video.", min_length=4)],
 ) -> str:
     """Read a video's title and length and whether the plan takes it whole. Nothing is charged or made.
 

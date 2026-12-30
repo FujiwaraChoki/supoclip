@@ -37,8 +37,10 @@ from ..editor_state import (
 from ..stream_transfer import run_stream_download
 from ..utils.async_helpers import run_in_thread
 from ..media_storage import MediaStorage, STORAGE_ERRORS, media_work
+from ..media.upload_section import section_for_edit
 from ..source_range import media_duration, needs_task_timings, range_transcript, transcript_on_media
 from ..stream_source import download_stream_sections
+from ..youtube_source import local_ranges_for
 
 
 async def cap_export_for_plan(task_id: str, path: Path) -> None:
@@ -1042,10 +1044,17 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
             cache = await service.cache_repo.get_cache(
                 db, service._build_cache_key(source_url, source_type, mode, download_quality)
             )
-            cached_source = (
-                await run_in_thread(storage.local_path, cache["video_path"]) if cache and cache.get("video_path") else None
-            )
             source_settings = await service._load_task_source_settings(task_id)
+            # A clip of a picked part of an upload reads just its footage, never the whole file.
+            upload_section = (
+                await section_for_edit(source_url, ranges, source_settings)
+                if source_type not in {"youtube", "twitch", "kick"} else None
+            )
+            downloaded_source = upload_section
+            cached_source = (
+                await run_in_thread(storage.local_path, cache["video_path"])
+                if upload_section is None and cache and cache.get("video_path") else None
+            )
             logo = clip_placement(task.get("logo"), clip.get("logo"))
             caption_path = await run_in_thread(storage.local_path, clip["file_path"], metadata_only=True)
             caption_settings = load_clip_caption_settings(caption_path) or {}
@@ -1059,9 +1068,13 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
                 # A picked part's task stores (and was charged) the part; downloads need the VOD's length.
                 task = {**task, "source_duration_seconds": media_duration(task, source_settings)}
             await db.close()
-            source, downloaded_source, local_ranges = await _editor_source(
-                service, storage, task_id, task, cached_source, ranges, download_quality
-            )
+            if upload_section is not None:
+                source = await service.video_service.prepare_source(upload_section)
+                local_ranges = await run_in_thread(local_ranges_for, source, ranges, strict=True)
+            else:
+                source, downloaded_source, local_ranges = await _editor_source(
+                    service, storage, task_id, task, cached_source, ranges, download_quality
+                )
             directory.mkdir(parents=True, exist_ok=True)
             # A rebuilt session must not pick up this machine's earlier media.
             for name in EDITOR_MEDIA_NAMES:
