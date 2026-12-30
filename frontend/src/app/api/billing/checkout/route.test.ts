@@ -1010,6 +1010,7 @@ describe("destination tax request contract", () => {
     } as never);
     vi.mocked(prisma.user.findUnique).mockResolvedValue({
       stripe_customer_id: "cus_owned",
+      stripe_account_id: "acct_destination",
       subscription_status: "inactive",
     } as never);
     const stripe = {

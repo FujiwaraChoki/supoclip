@@ -199,6 +199,7 @@ PostgreSQL 15. Schema in `init.sql`. Mixed naming conventions:
 | `src/api/routes/fx.py` | `/fx/assets` manifest + content-addressed files |
 | `src/caption_templates.py` | Caption template system |
 | `src/config.py` | Environment variable configuration |
+| `frontend/src/server/stripe-checkout-account.ts` | Which Stripe account a checkout opens in; moves old customers without a live subscription (`docs/stripe-account-migration-rehearsal.md`) |
 | `src/social/` | Social publishing providers (YouTube, TikTok, Instagram): OAuth, upload, metrics |
 | `src/services/social_service.py` | Account connections, publish/schedule, metrics refresh, AI performance context |
 | `src/repositories/social_repository.py` | `social_accounts`, `social_posts`, `social_post_metrics` SQL |

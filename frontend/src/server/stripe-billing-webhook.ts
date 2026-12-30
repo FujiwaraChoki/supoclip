@@ -6,13 +6,16 @@ import {
 } from "@/server/stripe-migration-store";
 import {
   assertStripeEventMode,
+  checkoutStripeAccountId,
   configuredStripeClient,
   sourceStripeAccountId,
+  stripeAccountContext,
   stripeAccountsEnabled,
   stripeWebhookSecret,
   verifiedStripeClient,
 } from "@/lib/stripe-accounts";
 import { createAccountWebhookHandler } from "@/server/stripe-account-webhook";
+import { leftStripeAccount, undoRetiredCheckout } from "@/server/stripe-checkout-account";
 import { createPrismaWebhookInbox } from "@/server/stripe-webhook-inbox";
 import { NextResponse } from "next/server";
 import { restoreAffiliateProIfApproved } from "@/server/affiliates";
@@ -205,8 +208,15 @@ async function handleCheckoutCompleted(session: Stripe.Checkout.Session, analyti
 
   if (userId) {
     if (stripeAccountsEnabled()) {
-      if (!(await bindAccountCheckout(userId, customerId, subscriptionId)))
+      if (!(await bindAccountCheckout(userId, customerId, subscriptionId))) {
+        const user = await prisma.user.findUnique({
+          where: { id: userId },
+          select: { stripe_account_id: true, stripe_migration: { select: { id: true } } },
+        });
+        if (user && !user.stripe_migration && leftStripeAccount(user.stripe_account_id))
+          await undoRetiredCheckout(stripe, session, subscription);
         return;
+      }
     } else
       await prisma.user.update({
         where: { id: userId },
@@ -252,6 +262,8 @@ const PAID_OR_PENDING_STATUSES = new Set(["active", "trialing", "past_due"]);
  */
 async function handleCheckoutExpired(session: Stripe.Checkout.Session) {
   if (session.mode !== "subscription" || isTeamCheckoutSession(session)) return;
+  // Its recovery link would reopen Checkout on an account that no longer sells.
+  if (stripeAccountsEnabled() && stripeAccountContext()?.accountId !== checkoutStripeAccountId()) return;
   const userId = session.metadata?.userId;
   const recoveryUrl = session.after_expiration?.recovery?.url;
   if (!userId || !recoveryUrl) return;
