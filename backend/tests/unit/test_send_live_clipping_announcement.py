@@ -146,3 +146,7 @@ def test_a_rejected_address_is_recorded_as_failed_and_not_retried(env):
 def test_subjects_cover_every_variant_and_examples_are_marked():
     assert len(sender.SUBJECTS) == 3
     assert sender.EXAMPLE_PREFIX.strip() == "[Example]"
+
+
+def test_the_campaign_start_is_a_timezone_aware_datetime_for_asyncpg():
+    assert sender.CAMPAIGN_START.tzinfo is not None
