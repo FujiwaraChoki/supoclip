@@ -15,7 +15,7 @@ import {
   verifiedStripeClient,
 } from "@/lib/stripe-accounts";
 import { createAccountWebhookHandler } from "@/server/stripe-account-webhook";
-import { leftStripeAccount, undoRetiredCheckout } from "@/server/stripe-checkout-account";
+import { reportRetiredCheckout } from "@/server/stripe-checkout-account";
 import { createPrismaWebhookInbox } from "@/server/stripe-webhook-inbox";
 import { NextResponse } from "next/server";
 import { restoreAffiliateProIfApproved } from "@/server/affiliates";
@@ -213,8 +213,8 @@ async function handleCheckoutCompleted(session: Stripe.Checkout.Session, analyti
           where: { id: userId },
           select: { stripe_account_id: true, stripe_migration: { select: { id: true } } },
         });
-        if (user && !user.stripe_migration && leftStripeAccount(user.stripe_account_id))
-          await undoRetiredCheckout(stripe, session, subscription);
+        if (user && !user.stripe_migration)
+          await reportRetiredCheckout(userId, user.stripe_account_id, session.id);
         return;
       }
     } else

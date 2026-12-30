@@ -231,7 +231,7 @@ async function findHouseOffer(slug: string): Promise<CreatorOffer | null> {
 }
 
 /** Gives Pro to a creator who isn't already paying; never touches a paid Stripe or App Store plan. */
-export async function grantAffiliatePro(prisma: PrismaClient, userId: string) {
+export async function grantAffiliatePro(prisma: Pick<PrismaClient, "user">, userId: string) {
   await prisma.user.updateMany({
     where: {
       id: userId,
@@ -248,7 +248,7 @@ export async function grantAffiliatePro(prisma: PrismaClient, userId: string) {
  * When a paid Stripe or App Store plan ends, an approved creator falls back to
  * their free Pro instead of Free. Returns whether it was restored.
  */
-export async function restoreAffiliateProIfApproved(prisma: PrismaClient, userId: string) {
+export async function restoreAffiliateProIfApproved(prisma: Pick<PrismaClient, "user" | "affiliate">, userId: string) {
   const affiliate = await prisma.affiliate.findUnique({ where: { user_id: userId }, select: { status: true } });
   if (affiliate?.status !== "approved") return false;
   await grantAffiliatePro(prisma, userId);

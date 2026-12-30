@@ -483,9 +483,7 @@ describe("/api/billing/checkout", () => {
       return {
         checkout: { sessions: { create: vi.fn() } },
         subscriptions: {
-          list: vi.fn().mockImplementation(async ({ status }: { status: string }) => ({
-            data: byStatus[status] ?? [],
-          })),
+          list: vi.fn().mockResolvedValue({ data: Object.values(byStatus).flat() }),
           retrieve: vi.fn().mockResolvedValue({
             items: { data: [{ id: "si_1", price: { id: "price_pro" } }] },
           }),
@@ -526,8 +524,8 @@ describe("/api/billing/checkout", () => {
 
     it("asks for payment before changing plans when a failed subscription exists beside an active one", async () => {
       const stripe = stripeListing({
-        past_due: [{ id: "sub_due", status: "past_due" }],
         active: [{ id: "sub_live", status: "active" }],
+        past_due: [{ id: "sub_due", status: "past_due" }],
       });
       vi.mocked(getStripeClient).mockReturnValue(stripe as never);
 
@@ -557,21 +555,15 @@ describe("/api/billing/checkout", () => {
       );
     });
 
-    it("checks out when every blocking status is empty", async () => {
-      const stripe = stripeListing({});
+    it("checks out when every subscription has ended", async () => {
+      const stripe = stripeListing({ canceled: [{ id: "sub_ended", status: "canceled" }] });
       stripe.checkout.sessions.create.mockResolvedValue({ url: "https://checkout.example/new" });
       vi.mocked(getStripeClient).mockReturnValue(stripe as never);
 
       const response = await checkout();
 
       expect(response.status).toBe(200);
-      expect(stripe.subscriptions.list.mock.calls.map((call) => call[0].status)).toEqual([
-        "past_due",
-        "unpaid",
-        "incomplete",
-        "active",
-        "trialing",
-      ]);
+      expect(stripe.subscriptions.list).toHaveBeenCalledWith({ customer: "cus_123", status: "all", limit: 100 });
       expect(stripe.checkout.sessions.create).toHaveBeenCalled();
     });
   });

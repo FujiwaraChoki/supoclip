@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { BillingAccountHoldError, BillingAccountUnavailableError } from "@/lib/stripe-accounts";
+import { BillingAccountHoldError } from "@/lib/stripe-accounts";
 import { getPrismaClient } from "@/server/prisma";
 import { canManageBilling } from "@/server/teams";
 import { teamErrorResponse } from "./responses";
@@ -22,9 +22,6 @@ export function billingErrorResponse(
       { error: error.message, code: "billing_transfer_pending" },
       { status: 409 },
     );
-  }
-  if (error instanceof BillingAccountUnavailableError) {
-    return NextResponse.json({ error: error.message }, { status: 503 });
   }
   return teamErrorResponse(error, fallback, options);
 }

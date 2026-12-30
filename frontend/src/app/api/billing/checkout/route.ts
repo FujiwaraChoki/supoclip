@@ -7,7 +7,7 @@ import {
   checkoutCustomerId,
   createCheckoutCustomer,
   findBlockingSubscription,
-  userCustomerRow,
+  retryableBilling,
 } from "@/server/stripe-checkout-account";
 import { stripePriceEnvPrefix } from "@/lib/stripe-accounts";
 import { NextResponse } from "next/server";
@@ -171,17 +171,7 @@ export async function POST(request: Request) {
       return planChange;
     }
 
-    if (!customerId) {
-      customerId = await createCheckoutCustomer(
-        stripe,
-        {
-          email: session.user.email,
-          name: session.user.name || undefined,
-          metadata: { userId, app: "supoclip" },
-        },
-        userCustomerRow(prisma, userId),
-      );
-    } else {
+    if (customerId) {
       // The DB plan can already say Free while Stripe is still retrying. A second
       // Checkout subscription on this customer would bill them twice if the old one recovers.
       const existing = await findBlockingSubscription(stripe, customerId);
@@ -238,6 +228,13 @@ export async function POST(request: Request) {
         if (offer?.affiliateUserId === session.user.id) offer = null;
       }
     }
+
+    // After the code check: this can move someone off the source account.
+    customerId ??= await createCheckoutCustomer(prisma, stripe, userId, {
+      email: session.user.email,
+      name: session.user.name || undefined,
+      metadata: { userId, app: "supoclip" },
+    });
 
     // Tilly analytics attributes revenue to the visitor through this cookie.
     const tillyVisitorId = request.headers
@@ -316,7 +313,9 @@ async function createPlanChangeSession(
     interval: BillingInterval;
   }
 ) {
-  const subscription = await stripe.subscriptions.retrieve(subscriptionId, { expand: ["discounts.source.coupon"] });
+  const subscription = await retryableBilling(
+    stripe.subscriptions.retrieve(subscriptionId, { expand: ["discounts.source.coupon"] }),
+  );
   const item = subscription.items.data[0];
   if (!item) {
     return NextResponse.json({ error: "Subscription has no items" }, { status: 500 });

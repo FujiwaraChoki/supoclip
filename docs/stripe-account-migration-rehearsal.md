@@ -9,17 +9,21 @@ Request-scoped SDKs verify their account identity before use. Authenticated port
 
 ### Checkout for people with an old customer
 
-Having a customer in the source account does not keep a user or team there. When they start a checkout and have no migration row, `server/stripe-checkout-account.ts` asks the source account for a subscription in one of `CHECKOUT_BLOCKING_STATUSES`:
+Having a customer in the source account does not keep a user there. When a user without a migration row starts a checkout, `server/stripe-checkout-account.ts` reads their subscriptions on the source account:
 
-- **There is one** (also `past_due`, or set to cancel at the period end): they stay on the source for the plan change, portal, cancellation and payment recovery.
-- **There is none:** the checkout opens in the checkout account. Open source sessions are expired, the subscriptions are read again, a customer is created with an idempotency key, and only then is the stored customer replaced, if the row still names the old one. Two clicks end up with the same customer.
-- **The source can't be read:** 503 "Billing account is temporarily unavailable". Nothing is changed and no account is guessed.
+- **One is in `CHECKOUT_BLOCKING_STATUSES`** (also `past_due`, or set to cancel at the period end): they stay on the source for the plan change, portal, cancellation and payment recovery.
+- **None is:** the checkout opens in the checkout account. A creator code is checked first. Then open source sessions are expired, the subscriptions are read again, a customer is created, and the stored customer is replaced if the row still names what was read. If the row still granted a plan from the ended subscription, that plan ends in the same transaction, which also gives an approved creator their free Pro back.
+- **The source can't be read, before or during the checkout:** 503 "Billing account is temporarily unavailable". The user's customer, plan and account stay as they were. Source sessions that were already expired stay closed.
 
-Users with a migration row, and holds, are routed by the ledger as before. Opening the portal never moves anyone.
+All subscriptions are listed and their statuses compared in the app. One query per status can miss a subscription that changes status between two of them.
 
-After the move the row no longer names the source customer. Late source events (deletions, invoices, refunds, disputes) find no user and change nothing; creator commission is still reversed, because it is found by charge. The source customer keeps the app's user or team ID in its metadata, so it can be found in Stripe. The portal shows only the new account's invoices, and a later email change no longer updates the old customer.
+Users with a migration row, and holds, are routed by the ledger as before. Opening the portal never moves anyone. Teams keep their stored account: team billing has only ever sold on the checkout account.
 
-A recovery link of an expired source session reopens Checkout there for up to 30 days. The app no longer emails such links. If one is paid after the customer moved, the webhook refunds that first payment and ends the subscription, because the app can't use it. If one is paid by someone who has not moved, it becomes their subscription on the source, as before. The source key needs write access to refunds for this.
+Two checkouts started at the same moment charge the same stored customer (a second new customer can stay behind unused), but both sessions can be paid. That was so before, and is not solved here.
+
+After the move the row no longer names the source customer. Late source events (deletions, invoices, refunds, disputes) find no user and change nothing; creator commission is still reversed, because it is found by charge. The source customer keeps the app's user ID in its metadata, so it can be found in Stripe. The portal shows only the new account's invoices, and a later email change no longer updates the old customer.
+
+A recovery link of an expired source session reopens Checkout there for up to 30 days. The app no longer emails such links. If one is paid after the user moved, the webhook changes nothing, in Stripe or in the app, and reports a `RetiredCheckoutPaidError` once to error tracking, with the session ID. Someone has to settle it in Stripe: refund and cancel it, or agree something else with the customer. It keeps renewing until then. If one is paid by someone who has not moved, it becomes their subscription on the source, as before.
 
 The database stores account ownership and a revisioned migration ledger. Entitlement updates check expected ownership transactionally. Activation requires a paid invoice, the original source paid-through time, and fresh proof that the source cannot renew. Current-account events use the existing billing policy. Old source events cannot overwrite a migrated subscription. Cancellation intent is durable across API outages; the replacement must be stopped and read back before a staging hold is released. Failed payment/SCA exposes only the authenticated staged subscription’s current unpaid Stripe-hosted invoice, where the customer can complete authentication or pay. It does not activate the import or open another Checkout. Paid invoices wait for reconciliation; mismatched references fail closed. Verified full refunds/disputes/fraud warnings on the operation’s exact invoice-linked subscription hold the operation and stop a staged replacement for review. Partial refunds, unrelated charges and old subscription charges cannot cancel the current subscription. Top-ups keep independent revocation. Migration-owned events bypass ordinary notifications.
 

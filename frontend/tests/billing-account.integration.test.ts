@@ -11,7 +11,7 @@ import {
 import { createPrismaWebhookInbox } from "../src/server/stripe-webhook-inbox";
 import { createAccountWebhookHandler } from "../src/server/stripe-account-webhook";
 import { withUserBillingAccount } from "../src/server/stripe-account-routing";
-import { createCheckoutCustomer, userCustomerRow } from "../src/server/stripe-checkout-account";
+import { createCheckoutCustomer } from "../src/server/stripe-checkout-account";
 import {
   runWithStripeAccount,
   stripeAccountContext,
@@ -686,21 +686,28 @@ describe("replacing an old customer at checkout, in the real database", () => {
   const deps = { db, client: async (id: string) => client(id) };
   const move = () =>
     withUserBillingAccount("old_user", "checkout", () =>
-      createCheckoutCustomer(client(destination), params, userCustomerRow(db, "old_user")), deps);
+      createCheckoutCustomer(db, client(destination), "old_user", params), deps);
 
   beforeEach(async () => {
     process.env.STRIPE_CHECKOUT_ACCOUNT_ID = destination;
     await db.user.create({ data: { id: "old_user", name: "Synthetic", email: "old@example.invalid", stripe_customer_id: "cus_old", stripe_subscription_id: "sub_ended", subscription_provider: "stripe", subscription_status: "active", plan: "pro" } });
     vi.spyOn(client(source).subscriptions, "list").mockResolvedValue({ data: [] } as never);
     vi.spyOn(client(source).checkout.sessions, "list").mockResolvedValue({ data: [] } as never);
-    vi.spyOn(client(destination).customers, "create").mockResolvedValue({ id: "cus_new" } as never);
+    let created = 0;
+    vi.spyOn(client(destination).customers, "create").mockImplementation(async () => ({ id: created++ ? `cus_unused_${created}` : "cus_new" }) as never);
   });
   afterEach(() => { delete process.env.STRIPE_CHECKOUT_ACCOUNT_ID; });
 
-  test("two clicks store one customer, and the old account's events no longer reach the user", async () => {
-    expect(await Promise.all([move(), move()])).toEqual(["cus_new", "cus_new"]);
+  test("ending the plan and restoring a creator's free Pro commit together", async () => {
+    await db.affiliate.create({ data: { user_id: "old_user", platform: "youtube", profile_url: "https://example.invalid", audience_size: "1k", status: "approved", terms_accepted_at: new Date() } });
+    expect(await move()).toBe("cus_new");
+    expect(await db.user.findUniqueOrThrow({ where: { id: "old_user" } })).toMatchObject({ plan: "pro", subscription_status: "active", subscription_provider: "affiliate", stripe_customer_id: "cus_new", legacy_hd: false });
+  });
+  test("two requests end up with one stored customer, and the old account's events no longer reach the user", async () => {
+    const [first, second] = await Promise.all([move(), move()]);
+    expect(second).toBe(first);
     const moved = await db.user.findUniqueOrThrow({ where: { id: "old_user" } });
-    expect(moved).toMatchObject({ stripe_customer_id: "cus_new", stripe_account_id: destination, stripe_subscription_id: null, plan: "free", subscription_status: "canceled" });
+    expect(moved).toMatchObject({ stripe_customer_id: first, stripe_account_id: destination, stripe_subscription_id: null, plan: "free", subscription_status: "canceled" });
     const late = { ...subscription(source, "sub_ended", "price_source", paidThrough), customer: "cus_old", status: "canceled" };
     await runWithStripeAccount({ accountId: source, client: client(source) }, () =>
       dispatchBillingEvent({ id: "evt_late", type: "customer.subscription.deleted", data: { object: late } } as Stripe.Event));

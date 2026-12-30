@@ -60,7 +60,6 @@ export async function POST(
         interval,
         requestedSeats: seats,
       }),
-      "checkout",
     );
     return NextResponse.json(result);
   } catch (error) {

@@ -10,12 +10,15 @@ const mocks = vi.hoisted(() => ({
   client: vi.fn(),
   session: vi.fn(),
   backend: vi.fn(),
+  captureException: vi.fn(),
 }));
 
 vi.mock("next/headers", () => ({ headers: vi.fn(async () => new Headers()) }));
 vi.mock("@/lib/monetization", () => ({ monetizationEnabled: true }));
 vi.mock("@/lib/auth", () => ({ auth: { api: { getSession: mocks.session } } }));
-vi.mock("@/server/session", () => ({ getServerSession: mocks.session }));
+vi.mock("@/server/posthog", () => ({
+  getPostHogServer: () => ({ captureExceptionImmediate: mocks.captureException }),
+}));
 vi.mock("@/lib/prisma", () => ({ default: mocks.db }));
 vi.mock("@/server/backend-api", () => ({ fetchBackend: mocks.backend }));
 vi.mock("@/server/tilly", () => ({ trackTillySubscriptionStarted: vi.fn() }));
@@ -30,7 +33,6 @@ vi.mock("@/lib/stripe-accounts", async (original) => ({
 
 import { POST as checkoutRoute } from "@/app/api/billing/checkout/route";
 import { POST as portalRoute } from "@/app/api/billing/portal/route";
-import { POST as teamCheckoutRoute } from "@/app/api/teams/[teamId]/billing/checkout/route";
 import { dispatchBillingEvent } from "@/server/stripe-billing-webhook";
 
 const OLD = "acct_old";
@@ -43,6 +45,7 @@ function matches(row: Row, where: Row): boolean {
     const value = row[key] ?? null;
     if (want && typeof want === "object") {
       if ("not" in want) return value !== want.not;
+      if ("notIn" in want) return !(want.notIn as unknown[]).includes(value);
       if ("in" in want) return (want.in as unknown[]).includes(value);
       if ("is" in want) return value === want.is;
       throw new Error(`Unsupported filter on ${key}`);
@@ -75,30 +78,50 @@ function table(rows: Row[]) {
   };
 }
 
+function page(rows: Row[], limit: unknown, after?: unknown) {
+  const start = after ? rows.findIndex((row) => row.id === after) + 1 : 0;
+  const end = start + Number(limit);
+  return { data: rows.slice(start, end), has_more: rows.length > end };
+}
+
 /** One Stripe account. It refuses customers and prices of the other one, as Stripe does. */
 function account(id: string) {
   const subscriptions: Row[] = [];
   const sessions: Row[] = [];
   const customers: string[] = [];
-  const byKey = new Map<string, string>();
+  const replies = new Map<string, () => { id: string }>();
+  const outage = { customers: 0 };
   const own = (customer: unknown) => {
     if (!String(customer).startsWith(`cus_${id}`)) throw new Error(`No such customer: ${customer}`);
   };
   const client = {
     customers: {
       create: vi.fn(async (_params: unknown, options?: { idempotencyKey?: string }) => {
-        const key = options?.idempotencyKey ?? `none-${customers.length}`;
-        if (!byKey.has(key)) {
-          byKey.set(key, `cus_${id}_created_${customers.length + 1}`);
-          customers.push(byKey.get(key)!);
+        const key = options?.idempotencyKey;
+        // Like Stripe: a reused key gets the first reply again, also when that was a failure.
+        const replayed = key && replies.get(key);
+        if (replayed) return replayed();
+        let reply = () => ({ id: "" });
+        if (outage.customers-- > 0) {
+          reply = () => {
+            throw new Error("Stripe is down");
+          };
+        } else {
+          const created = `cus_${id}_created_${customers.length + 1}`;
+          customers.push(created);
+          reply = () => ({ id: created });
         }
-        return { id: byKey.get(key)! };
+        if (key) replies.set(key, reply);
+        return reply();
       }),
     },
     subscriptions: {
-      list: vi.fn(async ({ customer, status }: Row) => {
+      list: vi.fn(async ({ customer, status, limit, starting_after }: Row) => {
         own(customer);
-        return { data: subscriptions.filter((sub) => sub.customer === customer && sub.status === status) };
+        const found = subscriptions.filter(
+          (sub) => sub.customer === customer && (status === "all" || sub.status === status),
+        );
+        return page(found, limit, starting_after);
       }),
       retrieve: vi.fn(async (subId: string) => subscriptions.find((sub) => sub.id === subId)),
       cancel: vi.fn(async (subId: string) =>
@@ -107,9 +130,9 @@ function account(id: string) {
     },
     checkout: {
       sessions: {
-        list: vi.fn(async ({ customer, status }: Row) => {
+        list: vi.fn(async ({ customer, status, limit }: Row) => {
           own(customer);
-          return { data: sessions.filter((s) => s.customer === customer && s.status === status) };
+          return page(sessions.filter((s) => s.customer === customer && s.status === status), limit);
         }),
         expire: vi.fn(async (sessionId: string) =>
           Object.assign(sessions.find((s) => s.id === sessionId)!, { status: "expired" }),
@@ -120,7 +143,9 @@ function account(id: string) {
           for (const item of params.line_items) {
             if (!item.price.startsWith(`price_${id}`)) throw new Error(`No such price: ${item.price}`);
           }
-          return { id: "cs_created", url: `https://checkout.example/${id}` };
+          const created = { id: `cs_${id}_created_${sessions.length + 1}`, customer: params.customer, status: "open" };
+          sessions.push(created);
+          return { id: created.id, url: `https://checkout.example/${id}` };
         }),
       },
     },
@@ -132,18 +157,14 @@ function account(id: string) {
         }),
       },
     },
+    promotionCodes: { list: vi.fn(async () => ({ data: [] })) },
     prices: { retrieve: vi.fn(async () => ({ currency_options: {} })) },
     coupons: { retrieve: vi.fn(async () => ({ valid: false })) },
-    invoicePayments: {
-      list: vi.fn(async () => ({
-        data: [{ payment: { type: "payment_intent", payment_intent: "pi_late" } }],
-        has_more: false,
-      })),
-    },
+    invoicePayments: { list: vi.fn(async () => ({ data: [], has_more: false })) },
     refunds: { create: vi.fn(async () => ({ id: "re_1" })) },
     charges: {
       retrieve: vi.fn(async () => ({
-        id: "ch_1", customer: `cus_${id}_1`, refunded: true, metadata: {}, payment_intent: "pi_late",
+        id: "ch_1", customer: `cus_${id}_1`, refunded: true, metadata: {}, invoice: "in_1",
       })),
     },
     invoices: {
@@ -162,7 +183,7 @@ function account(id: string) {
       },
     },
   };
-  return { id, client, subscriptions, sessions, customers };
+  return { id, client, subscriptions, sessions, customers, outage };
 }
 
 function subscription(owner: string, status: string, extra: Row = {}): Row {
@@ -175,7 +196,7 @@ function subscription(owner: string, status: string, extra: Row = {}): Row {
 }
 
 let user: Row;
-let team: Row;
+let affiliate: { findUnique: ReturnType<typeof vi.fn> };
 let migration: Row | null;
 let old: ReturnType<typeof account>;
 let current: ReturnType<typeof account>;
@@ -189,11 +210,10 @@ beforeEach(() => {
     STRIPE_CHECKOUT_ACCOUNT_ID: NEW,
     STRIPE_PRO_PRICE_ID: `price_${OLD}_pro`,
     STRIPE_SCALE_PRICE_ID: `price_${OLD}_scale`,
-    STRIPE_TEAM_PRICE_ID: `price_${OLD}_team`,
     STRIPE_DESTINATION_PRO_PRICE_ID: `price_${NEW}_pro`,
     STRIPE_DESTINATION_SCALE_PRICE_ID: `price_${NEW}_scale`,
-    STRIPE_DESTINATION_TEAM_PRICE_ID: `price_${NEW}_team`,
     STRIPE_DESTINATION_CUSTOMER_PORTAL_CONFIGURATION_ID: "bpc_new",
+    STRIPE_DESTINATION_CREATOR_COUPON_ID: "creator-new",
     STRIPE_DESTINATION_REQUIRED_TAX_REGISTRATION_IDS: "taxreg_oss",
   })) vi.stubEnv(name, value);
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -206,22 +226,25 @@ beforeEach(() => {
     subscription_provider: null, stripe_customer_id: `cus_${OLD}_1`, stripe_account_id: null,
     stripe_subscription_id: null, stripe_migration: null,
   };
-  team = {
-    id: "team-1", name: "Crew", owner_id: "user-1", plan: "free", subscription_status: "inactive",
-    subscription_provider: null, seat_limit: 3, stripe_customer_id: `cus_${OLD}_1`, stripe_account_id: null,
-    stripe_subscription_id: null,
-  };
+  affiliate = { findUnique: vi.fn(async () => null) };
   for (const key of Object.keys(mocks.db)) delete mocks.db[key];
   Object.assign(mocks.db, {
     user: table([user]),
-    team: table([team]),
-    teamMember: { findUnique: async () => ({ role: "owner" }), count: async () => 1 },
-    teamInvitation: { count: async () => 0 },
+    team: table([]),
     userAcquisition: { findUnique: async () => null },
-    affiliate: { findUnique: async () => null },
+    affiliate,
     stripeAccountMigration: { findUnique: async () => migration },
     stripeWebhookEvent: { create: async () => ({}) },
-    $transaction: async (run: (tx: unknown) => unknown) => run(mocks.db),
+    $transaction: async (run: (tx: unknown) => unknown) => {
+      const before = { ...user };
+      try {
+        return await run(mocks.db);
+      } catch (error) {
+        for (const key of Object.keys(user)) delete user[key];
+        Object.assign(user, before);
+        throw error;
+      }
+    },
     $queryRawUnsafe: async () => [],
     // Both callers lock a user: by id in bindAccountCheckout, by customer in guardedBillingUpdate.
     $queryRaw: async (_sql: unknown, value: string) =>
@@ -240,7 +263,6 @@ afterEach(() => {
 const post = (body: unknown = { plan: "pro" }) =>
   new Request("http://localhost/api/billing/checkout", { method: "POST", body: JSON.stringify(body) });
 const checkout = (plan = "pro") => checkoutRoute(post({ plan }));
-const teamCheckout = () => teamCheckoutRoute(post({}), { params: Promise.resolve({ teamId: "team-1" }) });
 const deliver = (accountId: string, type: string, object: Row) =>
   runWithStripeAccount(
     { accountId, client: (accountId === OLD ? old : current).client as unknown as Stripe },
@@ -278,11 +300,81 @@ describe("which account a checkout opens in", () => {
     old.subscriptions.push(subscription(OLD, "canceled"));
     Object.assign(user, {
       plan: "pro", subscription_status: "active", subscription_provider: "stripe", stripe_subscription_id: `sub_${OLD}_1`,
+      legacy_hd: true,
     });
 
     await expectNewCheckout(await checkout());
 
-    expect(user).toMatchObject({ plan: "free", subscription_status: "canceled", stripe_subscription_id: null });
+    expect(user).toMatchObject({
+      plan: "free", subscription_status: "canceled", stripe_subscription_id: null,
+      // A cancelled subscription ends grandfathered 1080p, as its webhook would have done.
+      legacy_hd: false,
+    });
+  });
+
+  it("leaves grandfathered 1080p alone when the move ends no plan", async () => {
+    Object.assign(user, { subscription_status: "canceled", legacy_hd: true });
+
+    await expectNewCheckout(await checkout());
+
+    expect(user.legacy_hd).toBe(true);
+  });
+
+  it("gives an approved creator their free Pro in the same write that ends the paid plan", async () => {
+    Object.assign(user, {
+      plan: "scale", subscription_status: "active", subscription_provider: "stripe", stripe_subscription_id: `sub_${OLD}_1`,
+    });
+    const before = { ...user };
+    affiliate.findUnique.mockResolvedValue({ status: "approved" });
+    // The signup-link lookup is mocked away, so the first affiliate read is the creator check.
+    affiliate.findUnique.mockRejectedValueOnce(new Error("Database connection lost"));
+
+    await expect(checkout()).rejects.toThrow("Database connection lost");
+    expect(user).toEqual(before);
+
+    await expectNewCheckout(await checkout());
+    expect(user).toMatchObject({ plan: "pro", subscription_status: "active", subscription_provider: "affiliate" });
+  });
+
+  it("finds a subscription whose status changes while Stripe is read", async () => {
+    const running = subscription(OLD, "active");
+    old.subscriptions.push(running);
+    const list = old.client.subscriptions.list.getMockImplementation()!;
+    old.client.subscriptions.list.mockImplementation((params) => {
+      const reply = list(params);
+      // Before any other query of the same moment is answered.
+      running.status = "past_due";
+      return reply;
+    });
+
+    const response = await checkout();
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toMatchObject({ code: "existing_subscription_needs_payment" });
+    expect(user.stripe_customer_id).toBe(`cus_${OLD}_1`);
+  });
+
+  it("finds a running subscription behind a page of ended ones", async () => {
+    for (let index = 0; index < 100; index++) {
+      old.subscriptions.push(subscription(OLD, "canceled", { id: `sub_ended_${index}` }));
+    }
+    old.subscriptions.push(subscription(OLD, "past_due"));
+
+    expect((await checkout()).status).toBe(409);
+    expect(current.customers).toEqual([]);
+  });
+
+  it("checks a creator code before it moves anyone", async () => {
+    old.sessions.push({ id: "cs_open", customer: `cus_${OLD}_1`, status: "open" });
+    const before = { ...user };
+
+    const response = await checkoutRoute(post({ plan: "pro", code: "nobody" }));
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({ code: "invalid_creator_code" });
+    expect(user).toEqual(before);
+    expect(current.customers).toEqual([]);
+    expect(old.client.checkout.sessions.expire).not.toHaveBeenCalled();
   });
 
   it("leaves an App Store plan alone when it replaces the old customer", async () => {
@@ -410,8 +502,31 @@ describe("when something fails", () => {
     expect(user.stripe_customer_id).toBe(`cus_${OLD}_1`);
   });
 
-  it("keeps the old customer when the new one can't be created", async () => {
-    current.client.customers.create.mockRejectedValueOnce(new Error("Stripe is down"));
+  it("returns the recoverable error when the old account fails after the account was picked", async () => {
+    old.subscriptions.push(subscription(OLD, "active"));
+    const users = mocks.db.user as ReturnType<typeof table>;
+    const find = users.findUnique;
+    // The route's own read of the user comes right after routing.
+    users.findUnique = async (args) => {
+      old.client.subscriptions.list.mockRejectedValue(new Error("Stripe is down"));
+      return find(args);
+    };
+
+    const response = await checkout("scale");
+
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toEqual({ error: "Billing account is temporarily unavailable" });
+  });
+
+  it("returns the recoverable error when the subscription to change can't be read", async () => {
+    old.subscriptions.push(subscription(OLD, "active"));
+    old.client.subscriptions.retrieve.mockRejectedValue(new Error("Stripe is down"));
+
+    expect((await checkout("scale")).status).toBe(503);
+  });
+
+  it("keeps the old customer when the new one can't be created, and works on the next click", async () => {
+    current.outage.customers = 1;
 
     await expect(checkout()).rejects.toThrow("Stripe is down");
     expect(user).toMatchObject({ stripe_customer_id: `cus_${OLD}_1`, stripe_account_id: null });
@@ -428,15 +543,18 @@ describe("when something fails", () => {
     expect(current.customers).toEqual([`cus_${NEW}_created_1`]);
   });
 
-  it.each([`cus_${OLD}_1`, null])("creates one customer for two clicks at once (from %s)", async (customer) => {
+  // Not prevented, here or before: both requests still get a session that can be paid.
+  it.each([`cus_${OLD}_1`, null])("charges the stored customer in both of two requests (from %s)", async (customer) => {
     user.stripe_customer_id = customer;
 
     const responses = await Promise.all([checkout(), checkout()]);
 
     expect(responses.map((response) => response.status)).toEqual([200, 200]);
-    expect(current.customers).toHaveLength(1);
-    const used = current.client.checkout.sessions.create.mock.calls.map(([params]) => params.customer);
-    expect(used).toEqual([user.stripe_customer_id, user.stripe_customer_id]);
+    expect(new Set(current.sessions.map((session) => session.id)).size).toBe(2);
+    expect(current.sessions.map((session) => session.customer)).toEqual([
+      user.stripe_customer_id,
+      user.stripe_customer_id,
+    ]);
   });
 });
 
@@ -457,6 +575,16 @@ describe("checkouts left open on the old account", () => {
     await expectNewCheckout(await checkout());
 
     expect(old.client.checkout.sessions.expire).toHaveBeenCalledWith("cs_open");
+  });
+
+  it("expires every one of them, also past the first page", async () => {
+    for (let index = 0; index < 101; index++) {
+      old.sessions.push({ id: `cs_open_${index}`, customer: `cus_${OLD}_1`, status: "open" });
+    }
+
+    await expectNewCheckout(await checkout());
+
+    expect(old.sessions.filter((session) => session.status === "open")).toEqual([]);
   });
 
   it("does not move someone whose old checkout is paid in that moment", async () => {
@@ -494,7 +622,6 @@ describe("late events from the old account after the move", () => {
       stripe_customer_id: `cus_${NEW}_1`, stripe_account_id: NEW, stripe_subscription_id: `sub_${NEW}_1`,
     });
     current.subscriptions.push(subscription(NEW, "active"));
-    team.stripe_customer_id = null;
   });
 
   it.each([
@@ -518,44 +645,43 @@ describe("late events from the old account after the move", () => {
     subscription: `sub_${OLD}_1`, invoice: "in_late", metadata: { userId: "user-1" },
   };
 
-  it("refunds and ends a subscription bought through an old recovery link", async () => {
+  function expectNothingChanged(before: Row) {
+    expect(user).toEqual(before);
+    for (const { client } of [old, current]) {
+      expect(client.subscriptions.cancel).not.toHaveBeenCalled();
+      expect(client.refunds.create).not.toHaveBeenCalled();
+      expect(client.checkout.sessions.expire).not.toHaveBeenCalled();
+    }
+  }
+
+  it.each([`cus_${OLD}_1`, `cus_${OLD}_other`])(
+    "a checkout paid through an old link changes nothing and is reported once (customer %s)",
+    async (customer) => {
+      old.subscriptions.push(subscription(OLD, "active", { customer }));
+      old.sessions.push({ ...paid, customer });
+      const before = { ...user };
+
+      await deliver(OLD, "checkout.session.completed", { ...paid, customer });
+
+      expectNothingChanged(before);
+      expect(mocks.captureException).toHaveBeenCalledOnce();
+      expect(mocks.captureException).toHaveBeenCalledWith(
+        expect.objectContaining({ name: "RetiredCheckoutPaidError" }),
+        "user-1",
+        expect.objectContaining({ stripe_checkout_session_id: "cs_late" }),
+      );
+    },
+  );
+
+  it("does not fail the webhook when the report can't be sent, so Stripe never repeats it", async () => {
     old.subscriptions.push(subscription(OLD, "active"));
     old.sessions.push(paid);
     const before = { ...user };
+    mocks.captureException.mockRejectedValue(new Error("Error tracking is down"));
 
-    await deliver(OLD, "checkout.session.completed", paid);
+    await expect(deliver(OLD, "checkout.session.completed", paid)).resolves.toBeUndefined();
 
-    expect(old.client.refunds.create).toHaveBeenCalledWith(
-      { payment_intent: "pi_late" },
-      { idempotencyKey: "retired-checkout-refund:pi_late" },
-    );
-    expect(old.client.subscriptions.cancel).toHaveBeenCalledOnce();
-    expect(user).toEqual(before);
-
-    // Delivered again, it is already over.
-    await deliver(OLD, "checkout.session.completed", paid);
-    expect(old.client.refunds.create).toHaveBeenCalledOnce();
-  });
-
-  it("keeps the subscription running when the refund fails, so Stripe's retry repeats both", async () => {
-    old.subscriptions.push(subscription(OLD, "active"));
-    old.sessions.push(paid);
-    old.client.refunds.create.mockRejectedValueOnce(new Error("Stripe is down"));
-
-    await expect(deliver(OLD, "checkout.session.completed", paid)).rejects.toThrow("Stripe is down");
-    expect(old.client.subscriptions.cancel).not.toHaveBeenCalled();
-
-    await deliver(OLD, "checkout.session.completed", paid);
-    expect(old.client.subscriptions.cancel).toHaveBeenCalledOnce();
-  });
-
-  it("never refunds an older subscription that has renewed since", async () => {
-    old.subscriptions.push(subscription(OLD, "active", { latest_invoice: "in_renewal" }));
-    old.sessions.push(paid);
-
-    await deliver(OLD, "checkout.session.completed", paid);
-    expect(old.client.refunds.create).not.toHaveBeenCalled();
-    expect(old.client.subscriptions.cancel).not.toHaveBeenCalled();
+    expectNothingChanged(before);
   });
 
   it("leaves people with a transfer to the migration ledger", async () => {
@@ -565,74 +691,6 @@ describe("late events from the old account after the move", () => {
 
     await deliver(OLD, "checkout.session.completed", paid);
 
-    expect(old.client.refunds.create).not.toHaveBeenCalled();
-  });
-});
-
-describe("teams", () => {
-  it.each([null, "canceled"])("moves a team whose old subscription is %s", async (status) => {
-    if (status) old.subscriptions.push(subscription(OLD, status));
-    old.sessions.push({ id: "cs_open", customer: `cus_${OLD}_1`, status: "open" });
-
-    await expectNewCheckout(await teamCheckout());
-
-    expect(old.client.checkout.sessions.expire).toHaveBeenCalledWith("cs_open");
-    expect(current.client.checkout.sessions.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        customer: `cus_${NEW}_created_1`,
-        line_items: [{ price: `price_${NEW}_team`, quantity: 1 }],
-        automatic_tax: { enabled: true },
-      }),
-    );
-    expect(team).toMatchObject({ stripe_customer_id: `cus_${NEW}_created_1`, stripe_account_id: NEW });
-  });
-
-  it.each([
-    ["active", "already_subscribed"],
-    ["past_due", "existing_subscription_needs_payment"],
-  ])("keeps a team with an %s subscription on the old account", async (status, code) => {
-    old.subscriptions.push(subscription(OLD, status));
-
-    const response = await teamCheckout();
-
-    expect(response.status).toBe(409);
-    await expect(response.json()).resolves.toMatchObject({ code });
-    expect(team.stripe_customer_id).toBe(`cus_${OLD}_1`);
-    expect(current.client.customers.create).not.toHaveBeenCalled();
-  });
-
-  it("returns the recoverable error when the old account can't be read", async () => {
-    old.client.subscriptions.list.mockRejectedValue(new Error("Stripe is down"));
-
-    const response = await teamCheckout();
-
-    expect(response.status).toBe(503);
-    await expect(response.json()).resolves.toEqual({ error: "Billing account is temporarily unavailable" });
-    expect(team.stripe_customer_id).toBe(`cus_${OLD}_1`);
-  });
-
-  it("creates one customer for two clicks at once", async () => {
-    const responses = await Promise.all([teamCheckout(), teamCheckout()]);
-
-    expect(responses.map((response) => response.status)).toEqual([200, 200]);
-    expect(current.customers).toEqual([team.stripe_customer_id]);
-  });
-
-  it("refunds a late payment on the old account instead of taking it over", async () => {
-    Object.assign(team, {
-      plan: "team", subscription_status: "active", subscription_provider: "stripe",
-      stripe_customer_id: `cus_${NEW}_1`, stripe_account_id: NEW, stripe_subscription_id: `sub_${NEW}_1`,
-    });
-    old.subscriptions.push(subscription(OLD, "active", { metadata: { teamId: "team-1" } }));
-    const before = { ...team };
-
-    await deliver(OLD, "checkout.session.completed", {
-      id: "cs_late", mode: "subscription", payment_status: "paid", customer: `cus_${OLD}_1`,
-      subscription: `sub_${OLD}_1`, invoice: "in_late", metadata: { teamId: "team-1", plan: "team" },
-    });
-
-    expect(team).toEqual(before);
-    expect(old.client.refunds.create).toHaveBeenCalledOnce();
-    expect(old.client.subscriptions.cancel).toHaveBeenCalledOnce();
+    expect(mocks.captureException).not.toHaveBeenCalled();
   });
 });

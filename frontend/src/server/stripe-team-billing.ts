@@ -3,25 +3,14 @@ import type { BillingInterval } from "@/lib/billing-plans";
 import { getTeamBillingConfig, MAX_TEAM_SEATS } from "@/lib/billing-plans";
 import {
   accountPortalConfiguration,
-  BillingAccountUnavailableError,
   checkoutStripeAccountId,
   runWithStripeAccount,
-  type StripeAccountContext,
   sourceStripeAccountId,
   stripeAccountContext,
   stripeAccountsEnabled,
   verifiedStripeClient,
 } from "@/lib/stripe-accounts";
 import { destinationCheckoutTax } from "@/lib/stripe-billing-safety";
-import {
-  checkoutCustomerId,
-  createCheckoutCustomer,
-  ENDED_SUBSCRIPTION,
-  findBlockingSubscription,
-  leftStripeAccount,
-  resolveCheckoutAccount,
-  undoRetiredCheckout,
-} from "@/server/stripe-checkout-account";
 import {
   CHECKOUT_BLOCKING_STATUSES,
   EXISTING_SUBSCRIPTION_NEEDS_PAYMENT,
@@ -87,36 +76,31 @@ export function isTeamStripeSubscription(subscription: Stripe.Subscription): boo
   );
 }
 
-/** Run a team billing operation inside the right Stripe account context; only checkout can change it. */
+/** Run a team billing operation inside the right Stripe account context. */
 export async function withTeamBillingAccount<T>(
   teamId: string,
   callback: () => Promise<T>,
-  action: "checkout" | "manage" = "manage",
 ): Promise<T> {
   if (!stripeAccountsEnabled()) return callback();
   const prisma = getPrismaClient();
   const team = await prisma.team.findUniqueOrThrow({
     where: { id: teamId },
-    select: { stripe_account_id: true, stripe_customer_id: true, stripe_subscription_id: true },
+    select: { stripe_account_id: true, stripe_customer_id: true },
   });
-  const storedAccountId =
+  const accountId =
     team.stripe_account_id ||
     (team.stripe_customer_id
       ? sourceStripeAccountId()
       : checkoutStripeAccountId());
-  let context: StripeAccountContext;
-  try {
-    const route =
-      action === "checkout"
-        ? await resolveCheckoutAccount(team, storedAccountId, verifiedStripeClient)
-        : { accountId: storedAccountId, customerId: team.stripe_customer_id || undefined };
-    context = { ...route, client: await verifiedStripeClient(route.accountId) };
-  } catch (error) {
-    if (action !== "checkout") throw error;
-    console.error("Could not pick the Stripe account for a team checkout", error);
-    throw new BillingAccountUnavailableError();
-  }
-  return runWithStripeAccount(context, callback);
+  const client = await verifiedStripeClient(accountId);
+  return runWithStripeAccount(
+    {
+      accountId,
+      client,
+      customerId: team.stripe_customer_id || undefined,
+    },
+    callback,
+  );
 }
 
 export async function findTeamForStripeCustomer(
@@ -230,11 +214,6 @@ export async function handleTeamCheckoutCompleted(
 
   const stripe = getServerStripeClient();
   const subscription = await stripe.subscriptions.retrieve(subscriptionId);
-
-  if (team && leftStripeAccount(team.stripe_account_id)) {
-    await undoRetiredCheckout(stripe, session, subscription);
-    return true;
-  }
 
   if (team) {
     await getPrismaClient().team.update({
@@ -399,64 +378,49 @@ export async function createTeamCheckoutSession({
   const checkoutTax = await destinationCheckoutTax();
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3107";
 
-  let customerId = checkoutCustomerId(team);
+  let customerId = team.stripe_customer_id;
   if (!customerId) {
-    customerId = await createCheckoutCustomer(
-      stripe,
-      {
-        email: ownerEmail,
-        name: `${team.name} (${ownerName || ownerEmail})`,
-        metadata: {
-          app: "supoclip",
-          teamId: team.id,
-          ownerId: team.owner_id,
-        },
+    const customer = await stripe.customers.create({
+      email: ownerEmail,
+      name: `${team.name} (${ownerName || ownerEmail})`,
+      metadata: {
+        app: "supoclip",
+        teamId: team.id,
+        ownerId: team.owner_id,
       },
-      {
-        claim: (retired, data) =>
-          prisma.team.updateMany({
-            where: {
-              id: team.id,
-              stripe_customer_id: retired?.customerId ?? null,
-              ...(retired ? { stripe_subscription_id: retired.subscriptionId } : {}),
-            },
-            // Stripe just said a replaced customer's subscription is over.
-            data: {
-              ...(retired
-                ? {
-                    ...ENDED_SUBSCRIPTION,
-                    stripe_subscription_id: null,
-                    seat_limit: config.includedSeats,
-                    pending_plan: null,
-                    pending_plan_invoice_id: null,
-                  }
-                : {}),
-              ...data,
-            },
-          }),
-        reload: () =>
-          prisma.team.findUnique({
-            where: { id: team.id },
-            select: { stripe_customer_id: true, stripe_account_id: true },
-          }),
+    });
+    customerId = customer.id;
+    await prisma.team.update({
+      where: { id: team.id },
+      data: {
+        stripe_customer_id: customerId,
+        ...(stripeAccountContext()?.accountId
+          ? { stripe_account_id: stripeAccountContext()?.accountId }
+          : {}),
       },
-    );
+    });
   } else {
     // Prevent duplicate subscriptions on the same team customer.
-    const existing = await findBlockingSubscription(stripe, customerId);
-    if (existing) {
-      if (subscriptionNeedsPayment(existing.status)) {
+    for (const status of CHECKOUT_BLOCKING_STATUSES) {
+      const existing = await stripe.subscriptions.list({
+        customer: customerId,
+        status,
+        limit: 1,
+      });
+      if (existing.data[0]) {
+        if (subscriptionNeedsPayment(existing.data[0].status)) {
+          throw new TeamError(
+            EXISTING_SUBSCRIPTION_NEEDS_PAYMENT_MESSAGE,
+            409,
+            EXISTING_SUBSCRIPTION_NEEDS_PAYMENT,
+          );
+        }
         throw new TeamError(
-          EXISTING_SUBSCRIPTION_NEEDS_PAYMENT_MESSAGE,
+          "This team already has an active subscription. Use Manage Seats or Manage Billing instead.",
           409,
-          EXISTING_SUBSCRIPTION_NEEDS_PAYMENT,
+          "already_subscribed",
         );
       }
-      throw new TeamError(
-        "This team already has an active subscription. Use Manage Seats or Manage Billing instead.",
-        409,
-        "already_subscribed",
-      );
     }
   }
 
