@@ -278,3 +278,12 @@ def test_a_small_live_inset_survives_a_stationary_game_character(monkeypatch):
     assert split_camera._decide([profile], seen)[0] == "camera"
     profile.hud.clear()
     assert split_camera._decide([profile], seen)[0] == "people"
+
+
+def test_round_camera_can_leave_while_hud_stays(monkeypatch):
+    monkeypatch.setattr(gl, "layout_valid_samples", lambda *_: np.ones(18, dtype=bool))
+    face = [(18, 28, 24, 32)]
+    seen = [face] * 6 + [[]] * 7 + [face] * 5
+    camera, hud = gl.camera_samples(None, np.zeros((2, 2)), Rect(0, 0, 70, 70), seen, framed=False)
+    assert hud.all()
+    assert camera.tolist() == [True] * 6 + [False] * 7 + [True] * 5

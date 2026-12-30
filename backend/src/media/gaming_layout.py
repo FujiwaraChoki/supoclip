@@ -1257,11 +1257,13 @@ def camera_samples(
 
     The two come and go on their own: a menu or a cutscene takes the HUD away while the streamer stays where they
     are. The camera is there while its border is, or a face of the streamer's size is in it (beside a dark menu the
-    border fades). A camera without a measurable border goes with the HUD, as before, or with the face.
+    border fades). A circular camera has no straight border: only the face establishes its presence.
     """
     hud_there = layout_valid_samples(evidence, hud_mask, None)
     border = layout_check_masks(evidence, np.zeros_like(hud_mask), facecam) if framed else []
     there = evidence.edges[:, border[0]].mean(axis=1) >= VALID_SAMPLE_SCORE if border else hud_there.copy()
+    if not framed:
+        there = np.zeros_like(hud_there, dtype=bool)
     if len(seen) == len(there):
         there |= np.array([bool(boxes) for boxes in seen], bool)
     if len(there) >= 5:
