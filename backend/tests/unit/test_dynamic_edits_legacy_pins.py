@@ -480,6 +480,7 @@ def optimized(source_video, tmp_path, monkeypatch, norm):
         lambda *_a, **_k: (state["band"], "avoid" if state["band"] else "none"),
     )
     monkeypatch.setattr("src.media.reframing.caption_probe_plan", record("caption_probe_plan", VF_PLAN))
+    monkeypatch.setattr("src.media.split_camera.plan_split", lambda *_args, **_kwargs: ("people", None))   # no camera: as before
     monkeypatch.setattr(
         "src.media.source_captions.detect_rendered_caption_band",
         record("detect_rendered_caption_band", (0.66, 0.78)),

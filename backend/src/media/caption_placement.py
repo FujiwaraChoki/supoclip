@@ -19,6 +19,10 @@ a small share of the face.
 ``heads_in_composed_picture`` looks at the picture the layout actually composes (crop, pan, zoom, stack), so the
 rule needs no knowledge of the layout that made it. ``place_title`` is pure.
 
+``keep_clear`` is the last word on a classic clip (one without Fleece's graphics): it holds the place found above
+against every moment of the title's time, also a short one, and against text the source burned in and the platforms'
+own controls. A title with no clear place leaves before the face comes, or is not shown at all.
+
 A place the layout chose (a stacked seam, a camera panel's edge) is a home like the top: it is left only when the
 title would cover a face there. A position the user chose (a studio offset) never comes through here.
 """
@@ -32,6 +36,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, List, Optional, Sequence, Tuple
 
+import cv2
 import numpy as np
 
 logger = logging.getLogger(__name__)
@@ -71,6 +76,17 @@ SMALLER = 0.8
 TOP_MIN = 0.11              # the platforms' own controls are above and below these heights
 BOTTOM_MAX = 0.80
 STEP = 0.01
+
+# ``keep_clear``
+CLOSE_FPS = 8.0             # a head that moves is looked at this often
+EYES_CLEAR = 0.10           # share of a pair of eyes a title may touch
+MIN_READ_SECONDS = 1.5      # a title that has to leave early is shown this long, or not at all
+LEAVE_BEFORE = 0.125        # ... and is gone this long before the face is under it
+HUD_COST = 0.10             # over the largest covered share of an element of a game's display
+MARGIN_COST = 1.0           # per frame height below ``BOTTOM_MAX``, for a layout that may go there
+# Where a camera panel's face is taken to be when the detector saw none in it: (x, y, w, h) of the panel.
+PANEL_HEAD = (0.25, 0.05, 0.50, 0.80)
+CLOSE_UP = 0.5              # a head found only in the reduced picture is at least this tall
 
 PROBE_FPS = 4.0
 PROBE_READ_FPS = 8.0        # frames composed for it: enough that a cut stays within an eighth of a second
@@ -113,6 +129,14 @@ def covers(card: Head, head: Head) -> bool:
             or _feature_share(card, head, EYES) > FEATURE_SHARE
             or _feature_share(card, head, LOWER_FACE) > FEATURE_SHARE
             or _on_face(card, head) > ON_FACE)
+
+
+def _on_features(card: Head, head: Head) -> bool:
+    """Stricter than ``covers``, for ``keep_clear``: the eyes hardly touched, and nose and mouth measured where they are,
+    in the middle of the face. A short title on the mouth of a face as wide as the frame hides little of its width."""
+    x, y, w, h = head
+    return (_feature_share(card, (x + 0.1 * w, y, 0.8 * w, h), EYES) > EYES_CLEAR
+            or _on_face(card, (x + 0.3 * w, y, 0.4 * w, h)) > ON_FACE)
 
 
 def _with_hair(head: Head) -> Head:
@@ -296,6 +320,129 @@ def _least_covered(
     return TitlePlacement(whole[1], "clear", ends[0], whole[2])
 
 
+@dataclass(frozen=True)
+class TitleClearance:
+    """What a classic clip's title keeps off besides faces and our own captions. Passing one asks for ``keep_clear``."""
+    hud: Tuple[Head, ...] = ()      # elements of a game's display, frame fractions
+
+
+def keep_clear(
+    samples: Sequence[HeadSample],
+    placed: TitlePlacement,
+    *,
+    block_width: float,
+    block_height: float,
+    start: float,
+    taken: Sequence[Tuple[float, float]] = (),
+    shared: Sequence[Tuple[float, float]] = (),
+    text: Sequence[Tuple[float, float]] = (),
+    hud: Sequence[Head] = (),
+    seams: Sequence[float] = (),
+    smaller: Sequence[float] = (),
+    bottom: float = BOTTOM_MAX,
+) -> Optional[TitlePlacement]:
+    """``placed`` when it is clear for as long as it shows, else the nearest place that is; None when there is none.
+
+    ``place_title`` lets a face be covered for up to a quarter of the time, and keeps the title at home when nowhere is
+    better. Here a face under the title in two samples counts, wherever it came from. In order: a place that is clear
+    until the end (a size smaller if need be), the place that stays clear longest, no title.
+
+    ``taken`` are the rows of our captions and ``text`` the source's own, which a title never covers. ``shared`` are
+    caption rows that wait while the title has them: only ``placed`` may be on those. ``bottom`` is how low the
+    title may end; below ``BOTTOM_MAX`` it is among the platforms' controls and goes there only for a clear place.
+    """
+    people = _people([sample for sample in samples if sample[0] < placed.end], start, placed.end)
+
+    def card(top: float, scale: float) -> Head:
+        w = min(1.0, block_width * scale)
+        return ((1.0 - w) / 2, top, w, block_height * scale)
+
+    def clear_until(at: Head) -> float:
+        hits = [t for t, heads in people
+                if any(covers(at, head) or _on_features(at, head) for head in heads)]
+        return placed.end if len(hits) < 2 else hits[0] - LEAVE_BEFORE      # one sample is as likely a detector slip
+
+    def on_rows(at: Head, rows: Sequence[Tuple[float, float]], gap: float) -> bool:
+        return any(at[1] < low + gap - 1e-6 and at[1] + at[3] > high - gap + 1e-6 for high, low in rows)
+
+    def hides_hud(at: Head) -> float:
+        return max((_covered_share(at, box) for box in hud), default=0.0)
+
+    there = card(placed.top, placed.scale)
+    # Its home may be a row of the game's display: the layout knows, and pastes what it can once the title has gone.
+    if (clear_until(there) >= placed.end and not on_rows(there, [*taken, *text], 0.0)
+            and there[1] + there[3] <= BOTTOM_MAX + 1e-6 and (placed.slot == "top" or not hides_hud(there))):
+        return placed
+
+    def cost(at: Head, scale: float, until: float) -> float:
+        shown = [heads for t, heads in people if t < until]
+        return (sum(_cost(at, heads) for heads in shown) / max(1, len(shown))
+                + HUD_COST * hides_hud(at)
+                + SEAM_COST * any(at[1] < seam < at[1] + at[3] for seam in seams)
+                + AWAY_COST * abs(at[1] - placed.top) + (SMALLER_COST if scale < 1.0 else 0.0)
+                + MARGIN_COST * max(0.0, at[1] + at[3] - BOTTOM_MAX))
+
+    options = []
+    for scale in (1.0, *smaller):
+        height = block_height * scale
+        tops = [TOP_MIN + step * STEP for step in range(int((bottom - height - TOP_MIN) / STEP + 1e-6) + 1)]
+        for top in (placed.top, *tops):
+            at = card(top, scale)
+            if at[1] + at[3] > bottom + 1e-6 or on_rows(at, [*taken, *shared, *text], GAP):
+                continue
+            until = clear_until(at)
+            options.append((until, cost(at, scale, until), top, scale))
+    if not options:
+        return None
+    longest = max(until for until, *_ in options)
+    if longest < placed.end and longest - start < MIN_READ_SECONDS:
+        return None
+    # Among places that last (nearly) as long, the one that hides least and is nearest.
+    until, _, top, scale = min((o for o in options if o[0] >= longest - (0.0 if longest >= placed.end else 0.25)
+                                and (o[0] >= placed.end or o[0] - start >= MIN_READ_SECONDS)),
+                               key=lambda o: o[1:])
+    home = placed.slot == "top" and top == placed.top and scale == 1.0
+    return TitlePlacement(top, "top" if home else "clear", until, scale)
+
+
+def with_camera_panels(
+    samples: Optional[Sequence[HeadSample]],
+    panels: Sequence[Tuple[float, float, Head]],
+    end: float,
+) -> List[HeadSample]:
+    """``samples`` with a head in every camera panel, also where the detector saw none.
+
+    A streamer's camera is small, dark and half turned away: the detector misses the face there, now and then or all
+    the time, and a title on it looks as bad. ``panels`` are (start, end, box as frame fractions) from the layout. A
+    panel without a head in one sample gets the one found there nearest in time, or ``PANEL_HEAD``.
+    """
+    looked = list(samples or [(index / PROBE_FPS, []) for index in range(max(1, int(round(end * PROBE_FPS))))])
+    for shown_from, shown_to, box in panels:
+        def inside(head: Head) -> bool:
+            x, y = head[0] + head[2] / 2, head[1] + head[3] / 2
+            return (head[3] >= MIN_HEAD and box[0] <= x <= box[0] + box[2] and box[1] <= y <= box[1] + box[3])
+
+        found = [(t, head) for t, heads in looked if shown_from <= t < shown_to for head in heads if inside(head)]
+        assumed = (box[0] + PANEL_HEAD[0] * box[2], box[1] + PANEL_HEAD[1] * box[3],
+                   PANEL_HEAD[2] * box[2], PANEL_HEAD[3] * box[3])
+        for index, (t, heads) in enumerate(looked):
+            if shown_from <= t < shown_to and not any(inside(head) for head in heads):
+                nearest = min(found, key=lambda item: abs(item[0] - t))[1] if found else assumed
+                looked[index] = (t, [*heads, nearest])
+    return looked
+
+
+def _close_up(picture: np.ndarray, detect: Callable[[np.ndarray], Sequence[Sequence[float]]]) -> List[Sequence[float]]:
+    """Faces too large for the detector (they reach past the frame): found in the picture at half its size."""
+    height, width = picture.shape[:2]
+    small = cv2.resize(picture, (width // 2, height // 2), interpolation=cv2.INTER_AREA)
+    left, top = width // 4, height // 4
+    padded = np.zeros_like(picture)
+    padded[top:top + small.shape[0], left:left + small.shape[1]] = small
+    return [((face[0] - left) * 2, (face[1] - top) * 2, face[2] * 2, face[3] * 2)
+            for face in detect(padded) if face[3] * 2 >= CLOSE_UP * height]
+
+
 def title_above_row(
     samples: Sequence[HeadSample],
     *,
@@ -362,13 +509,16 @@ def heads_in_composed_picture(
     keep_ranges: Optional[List[Tuple[float, float]]] = None,
     output_offsets: Optional[List[float]] = None,
     size: Tuple[int, int] = PROBE_SIZE,
+    fps: float = PROBE_FPS,
+    close_ups: bool = False,
     detect: Optional[Callable[[np.ndarray], Sequence[Sequence[float]]]] = None,
 ) -> List[HeadSample]:
-    """The heads in the first ``end`` seconds of the picture ``video_filter`` composes, ``PROBE_FPS`` times a second.
+    """The heads in the first ``end`` seconds of the picture ``video_filter`` composes, ``fps`` times a second.
 
     Runs the layout's own graph on that stretch only (the slicing arguments are the render's), so crops, pans,
     zooms and stacked panels are all accounted for. ``detect`` returns (x, y, w, h, ...) boxes in a BGR frame's
-    pixels; YuNet by default. [] when no detector is available. Raises when ffmpeg fails.
+    pixels; YuNet by default. ``close_ups`` looks again, at half the size, where it saw nobody. [] when no detector
+    is available. Raises when ffmpeg fails.
     """
     from .ffmpeg import build_analysis_range_args, resolve_ffmpeg_threads
 
@@ -381,8 +531,8 @@ def heads_in_composed_picture(
         detect = detector.detect
     width, height = size
     seconds = max(0.5, float(end))
-    frames = max(1, int(round(seconds * PROBE_FPS)))
-    tail = f"fps={PROBE_FPS:g},scale={width}:{height}:flags=bilinear,format=bgr24"
+    frames = max(1, int(round(seconds * fps)))
+    tail = f"fps={fps:g},scale={width}:{height}:flags=bilinear,format=bgr24"
     threads = ["-threads", str(resolve_ffmpeg_threads())]
     if keep_ranges and len(keep_ranges) >= 2:
         in_args, range_filter = build_analysis_range_args(video_path, keep_ranges, "", output_offsets)
@@ -407,7 +557,7 @@ def heads_in_composed_picture(
     for index, picture in enumerate(pictures):
         heads = [
             (float(face[0]) / width, float(face[1]) / height, float(face[2]) / width, float(face[3]) / height)
-            for face in detect(picture)
+            for face in (detect(picture) or (_close_up(picture, detect) if close_ups else ()))
         ]
-        samples.append((index / PROBE_FPS, heads))
+        samples.append((index / fps, heads))
     return samples

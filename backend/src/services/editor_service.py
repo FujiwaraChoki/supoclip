@@ -497,6 +497,10 @@ def bake_editor_layout(
     from ..config import get_config
     from ..media.speaker_framing import build_clip_speaker_turns
 
+    if output_format == "vertical_split" and stored:
+        # A split of two people stores no plan. One with a plan was made as a vertical clip: a streamer's camera
+        # above the game, or gameplay with nothing to split (``media.split_camera``).
+        output_format = "vertical"
     if output_format == "vertical_fit":
         # Blurred full-frame fit, the same filter generation used.
         layout = {"kind": "fit", "landscape_recommended": False, "output_format": "vertical_fit"}
