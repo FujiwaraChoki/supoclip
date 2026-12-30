@@ -176,6 +176,7 @@ PostgreSQL 15. Schema in `init.sql`. Mixed naming conventions:
 | `src/local_volume.py` | Id of the disk behind `TEMP_DIR`; tags rows that name a local path |
 | `src/media_replication_ledger.py`, `src/sync_db.py` | Pending two-bucket replication in PostgreSQL, usable from boto threads |
 | `src/ai.py` | Pydantic AI agents, system prompt, segment validation |
+| `src/stream_moments.py` | Gameplay and live streams in highlights: which candidates are complete moments (not for clips with Fleece's graphics) |
 | `src/video_utils.py` | Clip render composition, FX render ladder (`create_optimized_clip`), subtitles |
 | `src/media/sentence_bounds.py`, `src/media/edge_listen.py` | Highlights' sentence edges; the second listen at each cut (in-process word corrections) |
 | `src/segment_edges.py` | A segment's stored reviewed edges (`edge_seconds`): when they can be trusted, and the record of their move onto the source's timeline |

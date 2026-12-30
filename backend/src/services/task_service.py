@@ -82,6 +82,7 @@ from ..edit_fx.settings import task_edit_style
 logger = logging.getLogger(__name__)
 
 FLEECE_SELECTION = "fleece-1"    # part of the cache key: bump it when moments or titles are chosen differently for Fleece
+STANDARD_SELECTION = "standard-1"    # the same for every other clip; transcripts and media stay cached
 PROCESSING_CACHE_VERSION = "20260319_grounded_segments_v1"
 # What one rendered output is called in progress messages ("Creating part 2/5...").
 OUTPUT_NOUNS = {"series": "part", "recap": "recap", "trailer": "trailer"}
@@ -228,14 +229,17 @@ class TaskService(ClipEditingMixin):
 
     @staticmethod
     def _build_analysis_cache_key(cache_key: str, clip_length: str = "auto") -> str:
-        """Row holding the analysis for a preset. Auto keeps the source row.
+        """Row holding the analysis for a preset and version of the selection.
 
-        The source and transcript do not depend on the preset, so other presets
-        store only their analysis under a derived key and share the rest.
+        The source and transcript depend on neither, so the analysis is stored under a
+        derived key and shares the rest. Clips with Fleece's graphics have a source row
+        of their own, which holds their analysis for Auto.
         """
-        if validate_clip_length(clip_length) == "auto":
+        payload = cache_key if validate_clip_length(clip_length) == "auto" else f"{cache_key}|length:{clip_length}"
+        if not story_enabled():
+            payload += f"|{STANDARD_SELECTION}"
+        if payload == cache_key:
             return cache_key
-        payload = f"{cache_key}|length:{clip_length}"
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     @staticmethod
@@ -256,6 +260,8 @@ class TaskService(ClipEditingMixin):
         payload = f"{cache_key}|wf:{spec.fingerprint()}|llm:{config.llm}|{config.rerank_llm}"
         if spec.workflow == "topic":
             payload += f"|cap:{int(config.workflow_topic_max_clips)}"
+        if spec.workflow == "highlights" and not story_enabled():
+            payload += f"|{STANDARD_SELECTION}"
         if spec.workflow != "highlights":
             lengths = cleanup_key(normalize_clip_cleanup_settings(**(cleanup_settings or {})))
             if lengths is not None:

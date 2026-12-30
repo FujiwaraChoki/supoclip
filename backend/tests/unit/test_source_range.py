@@ -680,7 +680,11 @@ async def test_worker_reads_the_part_from_the_task_and_keeps_whole_video_keys(st
     if stored is None:
         assert "source_range" not in kwargs
         assert kwargs["cached_analysis_json"] == "{}"
-        assert write["analysis_json"] == "{}"
+        # The transcript keeps its row; the analysis has one of its own per version of the selection.
+        analysis = service.cache_repo.upsert_cache.await_args_list[1].kwargs
+        assert write["cache_key"] == source_key and write["analysis_json"] is None
+        assert analysis["cache_key"] == TaskService._build_analysis_cache_key(source_key)
+        assert analysis["analysis_json"] == "{}"
     else:
         assert kwargs["source_range"] == stored
         # A part's analysis is on the source timeline already: never read or stored.

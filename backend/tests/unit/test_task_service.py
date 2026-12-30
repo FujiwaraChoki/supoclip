@@ -971,12 +971,20 @@ async def test_preset_task_reuses_cached_transcript_with_its_own_analysis():
 
 
 @pytest.mark.asyncio
-async def test_auto_task_keeps_its_analysis_on_the_source_row():
+async def test_auto_task_reuses_the_transcript_but_not_an_analysis_from_an_earlier_selection():
     service = build_task_service()
+    media_key = TaskService._build_cache_key("upload://source.mp4", "upload", "fast")
+    source_key = TaskService._build_transcript_cache_key(media_key, service.config, "fast")
+    rows = {source_key: {"transcript_text": "Shared transcript", "analysis_json": '{"old": true}'}}
+    service.cache_repo.get_cache = AsyncMock(side_effect=lambda _db, key: rows.get(key))
     await service.process_task(task_id="task-1", url="upload://source.mp4", source_type="upload")
-    service.cache_repo.get_cache.assert_awaited_once()
-    (write,) = service.cache_repo.upsert_cache.await_args_list
-    assert write.kwargs["analysis_json"] == "{}"
+    kwargs = service.video_service.process_video_complete.await_args.kwargs
+    assert kwargs["cached_transcript"] == "Shared transcript"
+    assert kwargs["cached_analysis_json"] is None
+    source_write, analysis_write = service.cache_repo.upsert_cache.await_args_list
+    assert source_write.kwargs["analysis_json"] is None
+    assert analysis_write.kwargs["cache_key"] == TaskService._build_analysis_cache_key(source_key)
+    assert analysis_write.kwargs["analysis_json"] == "{}"
 
 
 @pytest.mark.asyncio
