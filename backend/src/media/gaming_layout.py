@@ -9,12 +9,13 @@ the HUD elements the crop would lose cut out and placed back on the panel edges.
 Everything here is deterministic computer vision on ~90 small frames of the clip.
 ``choose_gaming_layout`` returns None whenever the evidence is weak; the caller then
 keeps the layout it would have used anyway. ``GAMING_LAYOUT=off`` (the default)
-never reaches the analysis.
+never reaches the analysis there. A clip whose owner asked for a split screen is
+measured whatever the switch says (``media/split_camera.py``).
 """
 
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 import logging
@@ -240,6 +241,19 @@ HUD_MIN_FIT_SCALE = 1.0
 HUD_MAX_SLIDE = 0.2            # of the panel's height: how far a cut-out moves up or down to clear action or captions
 HUD_MIN_GAP = 0.08             # of the canvas width, between two cut-outs: closer, they read as one slab across the picture
 CROP_SHIFT_MAX = 0.1
+# A camera away from the corners reaches into the middle crop, and a slide of CROP_SHIFT_MAX does not free it: half a
+# face stood at the edge of the game. Then the crop slides as far as the middle of the screen stays this far inside it
+# (of its width or height), or takes only the rows above or below the camera, at least this much of the height.
+CROP_CENTRE_MARGIN = 0.12
+CROP_MIN_ROWS = 0.55
+CAMERA_FRAME = 8               # proc pixels around the measured camera (trimmed by FACECAM_INSET) that are still its frame
+HUD_SEED_PERSISTENCE = 0.35    # beside a camera, a HUD on screen for this much of the clip is one, see evidence_with_hud
+HUD_ALWAYS = 0.95              # ... and for this much it is simply there
+# The camera panel holds the head wherever it goes in the clip: percentiles of its boxes, and room for the hair and chin.
+HEAD_REACH = (4, 96)
+HEAD_ROOM = (0.3, 0.12)        # of the face's height, above and below
+STRIP_MOST = 0.3               # of the camera's width or height: a strip of game beside it that is taken off
+CAMERA_FACE_SIZE = (0.55, 1.8) # a face this much of the camera's usual one, inside it, says that the camera is there
 CAPTION_BAND = 0.09
 CAPTION_CANDIDATES = (0.78, 0.76, 0.80, 0.74, 0.82, 0.72, 0.84, 0.70)
 # The renderer hangs the caption block from its row: one line sits just above it, a second line grows both ways.
@@ -332,6 +346,11 @@ class GamingProfile:
     # become black and white, or gamma alone would turn the dark into fog.
     lift: float = 1.0
     ground: Tuple[float, float] = (0.0, 1.0)
+    # Everywhere the head goes in the camera (source pixels), and the seconds in which the camera is on screen but the
+    # game's HUD is not (a menu, a cutscene): its cut-outs would paste patches of the menu. Not measured for Fleece.
+    face_reach: Optional[Box] = None
+    hud_gone: List[Tuple[float, float]] = field(default_factory=list)
+    hud_masks: List[np.ndarray] = field(default_factory=list, repr=False)
 
     def shown_seconds(self, duration: float) -> float:
         total = sum(b - a for a, b in self.active) if self.active else duration
@@ -347,6 +366,7 @@ class GamingProfile:
             "outside_face_rate": round(self.outside_face_rate, 3),
             "valid_fraction": round(self.valid_fraction, 3),
             "fallback_ranges": [[round(a, 3), round(b, 3)] for a, b in self.fallback_ranges],
+            **({"hud_gone": [[round(a, 3), round(b, 3)] for a, b in self.hud_gone]} if self.hud_gone else {}),
             "virtual_camera": self.virtual_camera,
             "focus": self.focus.as_list() if self.focus else None,
             "focus_fill": self.focus_fill,
@@ -961,6 +981,37 @@ def find_facecam_rect(
     return best[1] if best else None
 
 
+def without_game_strip(evidence: FrameEvidence, rect: Rect, face: Box) -> Rect:
+    """The camera without the strip of game between it and the edge of the frame.
+
+    The frame's edge counts as a border and the largest rectangle wins, so a camera a little way in from the edge was
+    measured out to it. Where the picture moves all the time up to a line, and is calm behind it, that line is the border.
+    """
+    h, w = evidence.shape
+    lines_v = cv2.dilate((evidence.persist_v >= LINE_PERSISTENCE).astype(np.uint8), np.ones((1, 3), np.uint8))
+    lines_h = cv2.dilate((evidence.persist_h >= LINE_PERSISTENCE).astype(np.uint8), np.ones((3, 1), np.uint8))
+    x0, y0, x1, y1 = rect.x, rect.y, rect.x2, rect.y2
+
+    def border(drawn: np.ndarray, moving: np.ndarray, head: float) -> int:
+        """How much to take off, for profiles that start at the frame's edge and a head that starts at ``head``."""
+        for at in range(3, int(min(head, STRIP_MOST * len(drawn)))):
+            if (drawn[at] >= FACECAM_CLEAN_COVERAGE and drawn[at + 1:at + 2].max(initial=0.0) <= drawn[at]
+                    and float(moving[:at - 1].mean()) >= PATIENT_OUTSIDE_CHANGE
+                    and float(moving[at + 2:at + 2 + max(4, at)].mean()) <= PATIENT_CALM_RATIO * float(moving[:at - 1].mean())):
+                return at
+        return 0
+
+    rows, cols = slice(y0, y1), slice(x0, x1)
+    across, change_x = lines_v[rows, cols].mean(axis=0), evidence.change[rows, cols].mean(axis=0)
+    down, change_y = lines_h[rows, cols].mean(axis=1), evidence.change[rows, cols].mean(axis=1)
+    fx, fy, fw, fh = face
+    left = border(across, change_x, fx - x0) if x0 <= 0 else 0
+    right = border(across[::-1], change_x[::-1], x1 - fx - fw) if x1 >= w - 1 else 0
+    top = border(down, change_y, fy - y0) if y0 <= 0 else 0
+    bottom = border(down[::-1], change_y[::-1], y1 - fy - fh) if y1 >= h - 1 else 0
+    return Rect(x0 + left, y0 + top, rect.w - left - right, rect.h - top - bottom)
+
+
 # ---------------------------------------------------------------------------
 # HUD
 # ---------------------------------------------------------------------------
@@ -1122,6 +1173,16 @@ def refine_fallback_ranges(
     return refined
 
 
+def refine_switches(path: Path, profile: "GamingProfile", duration: float, step: float, fixed: Sequence[float] = (),
+                    **slice_kw: Any) -> None:
+    """Both kinds of switch to the frame: the layout's own, and where the cut-outs of the HUD go and come back."""
+    profile.fallback_ranges = refine_fallback_ranges(path, profile, duration, step, fixed, **slice_kw)
+    if profile.hud_gone and profile.hud:
+        profile.hud_gone = refine_fallback_ranges(
+            path, replace(profile, fallback_ranges=profile.hud_gone, check_masks=profile.hud_masks), duration, step,
+            fixed, **slice_kw)
+
+
 def faint_samples_follow_clear_ones(scores: np.ndarray) -> np.ndarray:
     """Per sample: is the HUD on screen? ``scores`` is the share of its edges found in each sample.
 
@@ -1162,6 +1223,51 @@ def layout_valid_samples(
         padded = np.pad(valid.astype(np.uint8), 2, mode="edge")
         valid = np.array([np.median(padded[i:i + 5]) for i in range(count)]) > 0
     return valid
+
+
+def face_samples_inside(faces: Sequence[Sequence[Box]], camera: Rect, face: Box) -> List[List[Box]]:
+    """Per sample: the faces in the camera's rectangle that have the size of the streamer's."""
+    return [
+        [box for box in boxes
+         if camera.x <= box[0] + box[2] / 2 <= camera.x2 and camera.y <= box[1] + box[3] / 2 <= camera.y2
+         and CAMERA_FACE_SIZE[0] <= box[3] / max(face[3], 1.0) <= CAMERA_FACE_SIZE[1]]
+        for boxes in faces
+    ]
+
+
+def evidence_with_hud(evidence: FrameEvidence, facecam: Rect) -> FrameEvidence:
+    """The evidence with its persistence taken over the samples that show the HUD.
+
+    With a menu or a cutscene for a good part of the clip no element of the HUD reaches HUD_PERSISTENCE: only the
+    lines it happens to share with the menu do, and slivers of it were cut out. Unchanged while the HUD stays."""
+    drawn = evidence.persist >= HUD_SEED_PERSISTENCE
+    drawn[max(0, facecam.y - CAMERA_FRAME):facecam.y2 + CAMERA_FRAME, max(0, facecam.x - CAMERA_FRAME):facecam.x2 + CAMERA_FRAME] = False
+    if drawn.sum() < HUD_MIN_EDGE_PIXELS:
+        return evidence
+    shown = evidence.edges[:, drawn].mean(axis=1) >= VALID_SAMPLE_SCORE
+    if not HUD_SEED_PERSISTENCE <= shown.mean() <= HUD_ALWAYS or shown.sum() < FACE_TRACK_MIN_SAMPLES:
+        return evidence
+    return replace(evidence, persist=evidence.edges[shown].mean(axis=0, dtype=np.float32))
+
+
+def camera_samples(
+    evidence: FrameEvidence, hud_mask: np.ndarray, facecam: Rect, seen: Sequence[Sequence[Box]], framed: bool,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Per sample: is the camera on screen, and is the HUD?
+
+    The two come and go on their own: a menu or a cutscene takes the HUD away while the streamer stays where they
+    are. The camera is there while its border is, or a face of the streamer's size is in it (beside a dark menu the
+    border fades). A camera without a measurable border goes with the HUD, as before, or with the face.
+    """
+    hud_there = layout_valid_samples(evidence, hud_mask, None)
+    border = layout_check_masks(evidence, np.zeros_like(hud_mask), facecam) if framed else []
+    there = evidence.edges[:, border[0]].mean(axis=1) >= VALID_SAMPLE_SCORE if border else hud_there.copy()
+    if len(seen) == len(there):
+        there |= np.array([bool(boxes) for boxes in seen], bool)
+    if len(there) >= 5:
+        padded = np.pad(there.astype(np.uint8), 2, mode="edge")
+        there = np.array([np.median(padded[i:i + 5]) for i in range(len(there))]) > 0
+    return there, hud_there
 
 
 def fallback_ranges(valid: np.ndarray, times: Sequence[float], duration: float) -> List[Tuple[float, float]]:
@@ -1584,6 +1690,16 @@ def group_camera_rect(heads: Sequence[Box], w: int, h: int) -> Tuple[Rect, Box]:
     return Rect(x0, y0, max(2, x1 - x0), max(2, y1 - y0)), (fx0, fy0, fx1 - fx0, fy1 - fy0)
 
 
+def is_alive(evidence: FrameEvidence, box: Box) -> bool:
+    """A head moves and talks, so its own pixels change. A face in a channel logo or a drawn avatar never does,
+    however much the game moves behind it."""
+    x, y, bw, bh = box
+    patch = evidence.change[int(y + bh * 0.15):int(y + bh * 0.85) + 1, int(x + bw * 0.15):int(x + bw * 0.85) + 1]
+    if not patch.size or len(evidence.edges) < FACE_MOTION_MIN_SAMPLES:
+        return True
+    return float((patch >= FACE_PIXEL_CHANGE_RATE).mean()) >= MIN_FACE_MOTION
+
+
 def classify_gaming(
     evidence: FrameEvidence,
     faces: Sequence[Sequence[Box]],
@@ -1616,13 +1732,7 @@ def classify_gaming(
         return float((evidence.edges[:, border].mean(axis=1) >= VALID_SAMPLE_SCORE).mean()) >= FACECAM_SELDOM_BORDER
 
     def alive(box: Box) -> bool:
-        # A head moves and talks, so its own pixels change. A face in a channel logo or a drawn avatar never does,
-        # however much the game moves behind it.
-        x, y, bw, bh = box
-        patch = evidence.change[int(y + bh * 0.15):int(y + bh * 0.85) + 1, int(x + bw * 0.15):int(x + bw * 0.85) + 1]
-        if not patch.size or len(evidence.edges) < FACE_MOTION_MIN_SAMPLES:
-            return True
-        return float((patch >= FACE_PIXEL_CHANGE_RATE).mean()) >= MIN_FACE_MOTION
+        return is_alive(evidence, box)
 
     def keyed_streamer(box: Box) -> bool:
         # A streamer without a camera rectangle sits small, or at the edge of the picture, beside the game.
@@ -1680,6 +1790,9 @@ def classify_gaming(
                 facecam, face_box = rect, candidate.box
                 break
 
+    if facecam is not None and face_box is not None and not fx_env.fleece_job():
+        facecam = without_game_strip(evidence, facecam, face_box)
+
     round_camera = False
     if facecam is None:
         # No rectangle: the camera may be shown in a circle.
@@ -1695,7 +1808,8 @@ def classify_gaming(
             facecam, face_box, round_camera = rect, candidate.box, True
             break
 
-    regions, crosshair, hud_mask = find_hud_regions(evidence, facecam)
+    regions, crosshair, hud_mask = find_hud_regions(
+        evidence if facecam is None or fx_env.fleece_job() else evidence_with_hud(evidence, facecam), facecam)
     keyed = [t for t in candidates if keyed_streamer(t.box)]
     if facecam is None and keyed and regions and float(hud_mask.sum()) / float(w * h) >= MIN_HUD_EDGE_FRACTION:
         # No rectangle, but a head that stays put over a game that draws a HUD: a streamer with the background
@@ -1811,6 +1925,27 @@ def classify_gaming(
         ], dtype=np.uint8)
         padded = np.pad(seen, 3, mode="edge")
         valid &= np.array([np.median(padded[i:i + 7]) for i in range(len(seen))]) > 0
+    # Fleece's clips keep the rule above: there the HUD and the camera go together.
+    own_camera = facecam is not None and face_box is not None and not virtual and not fx_env.fleece_job()
+    check_masks = layout_check_masks(evidence, hud_mask, bordered)
+    hud_gone: List[Tuple[float, float]] = []
+    hud_masks: List[np.ndarray] = []
+    face_reach: Optional[Box] = None
+
+    def spans_without(there: np.ndarray) -> List[Tuple[float, float]]:
+        return (fallback_ranges_within(there, evidence.times, spans) if spans
+                else fallback_ranges(there, evidence.times, duration))
+
+    if own_camera:
+        inside = face_samples_inside(faces, facecam, face_box)
+        valid, hud_there = camera_samples(evidence, hud_mask, facecam, inside, framed=not round_camera)
+        hud_gone = spans_without(hud_there)
+        hud_masks = layout_check_masks(evidence, hud_mask, None)
+        check_masks = layout_check_masks(evidence, np.zeros_like(hud_mask), bordered) or check_masks
+        if heads := [box for boxes in inside for box in boxes]:
+            edges = np.array([(x, y, x + bw, y + bh) for x, y, bw, bh in heads])
+            low, high = np.percentile(edges, HEAD_REACH, axis=0)
+            face_reach = (low[0] * sx, low[1] * sy, (high[2] - low[0]) * sx, (high[3] - low[1]) * sy)
     valid_fraction = float(valid.mean()) if len(valid) else 0.0
 
     def to_source(r: Rect, inset: int = 0) -> Rect:
@@ -1827,9 +1962,8 @@ def classify_gaming(
         hud=[to_source(r) for r in regions], crosshair=crosshair,
         moving_fraction=moving_fraction, hud_edge_fraction=hud_edge_fraction,
         outside_face_rate=outside_rate, valid_fraction=valid_fraction,
-        fallback_ranges=(fallback_ranges_within(valid, evidence.times, spans) if spans
-                         else fallback_ranges(valid, evidence.times, duration)),
-        check_masks=layout_check_masks(evidence, hud_mask, bordered),
+        fallback_ranges=spans_without(valid), check_masks=check_masks,
+        face_reach=face_reach, hud_gone=hud_gone, hud_masks=hud_masks,
         virtual_camera=virtual, active=[(float(a), float(b)) for a, b in spans] if spans else [],
     )
     # A channel's own graphic over moving footage is a stream already: one HUD element beside it is enough.
@@ -1858,12 +1992,13 @@ def classify_gaming(
         profile.is_gaming = True
         profile.reason = "facecam_still"
         focus, profile.focus_fill = still_focus(evidence, facecam)
-        if fx_env.aim_enabled() and not profile.focus_fill and focus.w > 0.75 * w and still_scene(evidence, facecam):
+        if ((fx_env.aim_enabled() or not fx_env.fleece_job()) and not profile.focus_fill
+                and focus.w > 0.75 * w and still_scene(evidence, facecam)):
             # A room, a street: its middle fills the panel, like the game in motion would.
-            panel_h = CANVAS_H - facecam_crop(profile.facecam, profile.face)[1]
+            panel_h = CANVAS_H - facecam_crop(profile.facecam, profile.face, reach=profile.face_reach)[1]
             focus, profile.focus_fill = scene_focus(evidence, facecam, CANVAS_W / panel_h), True
         profile.focus = to_source(focus)
-        profile.hud = []
+        profile.hud, profile.hud_gone = [], []
     elif (splits and sum(b - a for a, b in splits) >= SPLIT_MIN_FRACTION * duration
           and outside_rate <= MAX_OUTSIDE_FACE_RATE):
         # Two pictures side by side with nobody on screen: a comparison. The halves are stacked while the
@@ -2076,11 +2211,9 @@ def analyze_camera_segments(
         profile = classify_gaming(
             measure_frames(part_frames, part_times), part_faces, width, height, total, track=track, spans=spans,
         )
-        if profile.is_gaming and profile.fallback_ranges and len(part_times) > 1:
+        if profile.is_gaming and (profile.fallback_ranges or profile.hud_gone) and len(part_times) > 1:
             edges = [t for span in spans for t in span]
-            profile.fallback_ranges = refine_fallback_ranges(
-                path, profile, duration, part_times[1] - part_times[0], fixed=edges, **slice_kw,
-            )
+            refine_switches(path, profile, duration, part_times[1] - part_times[0], fixed=edges, **slice_kw)
         profiles.append(profile)
     return profiles
 
@@ -2116,8 +2249,10 @@ def analyze_gaming_clip(
     clip_duration: Optional[float] = None,
     keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
     output_offsets: Optional[Sequence[float]] = None,
+    seen: Optional[Dict[str, Any]] = None,
 ) -> List[GamingProfile]:
-    """The clip's profile: one for the whole clip, or one per camera when several take turns."""
+    """The clip's profile: one for the whole clip, or one per camera when several take turns.
+    ``seen`` receives what was looked at: ``evidence``, ``frames`` and, where they were looked for, ``faces``."""
     slice_kw: Dict[str, Any] = {}
     if keep_ranges and len(keep_ranges) >= 2:
         slice_kw["keep_ranges"] = keep_ranges
@@ -2134,6 +2269,8 @@ def analyze_gaming_clip(
     if len(frames) < 2:
         return []
     evidence = measure_frames(frames, times)
+    if seen is not None:
+        seen.update(evidence=evidence, frames=frames)
     picture = portrait_picture(frames, width, height)
     if detect_faces is _DEFAULT_DETECT_FACES and _can_skip_face_detection(evidence, duration):
         if picture is not None:
@@ -2154,14 +2291,14 @@ def analyze_gaming_clip(
             )
         ]
     faces = detect_faces(frames)
+    if seen is not None:
+        seen["faces"] = faces
     whole = classify_gaming(evidence, faces, width, height, duration)
     if picture is not None:
         # Already composed for a vertical screen: nothing is cut out of it, whatever it was classified as.
         return [picture_profile(picture, whole, width, height)]
-    if whole.is_gaming and whole.fallback_ranges and len(times) > 1:
-        whole.fallback_ranges = refine_fallback_ranges(
-            path, whole, duration, times[1] - times[0], **slice_kw,
-        )
+    if whole.is_gaming and (whole.fallback_ranges or whole.hud_gone) and len(times) > 1:
+        refine_switches(path, whole, duration, times[1] - times[0], **slice_kw)
     if whole.split_ranges and len(times) > 1:
         indices = [i for i, t in enumerate(times) if any(a <= t < b for a, b in whole.split_ranges)]
         whole.split_panes = _split_panes(frames[indices[::max(1, len(indices) // 12)]], whole)
@@ -2194,14 +2331,24 @@ def analyze_gaming_clip(
 CALL_PANEL_MAX = 1340        # of whoever talks in a call: everybody else fills what is left, with no blurred gap
 
 
-def facecam_crop(facecam: Rect, face: Optional[Box], height: Optional[int] = None) -> Tuple[Rect, int]:
+def facecam_crop(
+    facecam: Rect, face: Optional[Box], height: Optional[int] = None, reach: Optional[Box] = None,
+) -> Tuple[Rect, int]:
     """The part of the camera shown in the top panel, and the panel height (``height``, if that is given).
 
     The whole camera at full width when its shape allows; a taller or wider
     camera is cropped around the face so the panel stays about a third of the frame.
+    With ``reach`` (everywhere the head goes) the crop holds all of it, and the panel is higher when it has to be.
     """
     natural = CANVAS_W * facecam.h / facecam.w
     panel_h = height or round_to_even(int(min(FACECAM_PANEL_MAX, max(FACECAM_PANEL_MIN, natural))))
+    head: Optional[Tuple[float, float]] = None
+    if reach is not None:
+        size = face[3] if face is not None else reach[3]
+        head = (max(facecam.y, reach[1] - HEAD_ROOM[0] * size), min(facecam.y2, reach[1] + reach[3] + HEAD_ROOM[1] * size))
+        if height is None:
+            needed = CANVAS_W * (head[1] - head[0]) / facecam.w
+            panel_h = max(panel_h, round_to_even(int(min(BOARD_CAMERA_MAX, natural, np.ceil(needed) + 1))))
     aspect = CANVAS_W / panel_h
     cw, ch = facecam.w, facecam.h
     if cw / ch > aspect:
@@ -2215,6 +2362,10 @@ def facecam_crop(facecam: Rect, face: Optional[Box], height: Optional[int] = Non
         fcx, fcy = facecam.x + facecam.w / 2, facecam.y + facecam.h * 0.42
     x = clamp_even(int(fcx - cw / 2), facecam.x, max(facecam.x, facecam.x2 - cw))
     y = clamp_even(int(fcy - ch * 0.42), facecam.y, max(facecam.y, facecam.y2 - ch))
+    if reach is not None and head is not None:
+        # The chin and the far side first, the hair and the near side last: where not all of it fits, those are kept.
+        x = clamp_even(int(min(max(x, reach[0] + reach[2] - cw), reach[0])), facecam.x, max(facecam.x, facecam.x2 - cw))
+        y = clamp_even(int(min(max(y, head[1] - ch), head[0])), facecam.y, max(facecam.y, facecam.y2 - ch))
     return Rect(x, y, cw, ch), panel_h
 
 
@@ -2234,6 +2385,30 @@ def gameplay_crop(width: int, height: int, panel_h: int, facecam: Optional[Rect]
     return Rect(clamp_even(x, 0, width - cw), 0, cw, round_to_even(height))
 
 
+def crop_clear_of_camera(crop: Rect, facecam: Rect, width: int, height: int, panel_h: int) -> Rect:
+    """``gameplay_crop``'s window when it still shows a piece of the camera, moved off it: further to the side, or to the
+    rows above or below the camera, whichever changes the picture least. The middle of the screen always stays in it.
+    A camera that leaves no such window keeps the crop as it was."""
+    pad = int(np.ceil(CAMERA_FRAME * width / PROC_WIDTH))
+    x0, x1, y0, y1 = facecam.x - pad, facecam.x2 + pad, facecam.y - pad, facecam.y2 + pad
+    if x1 <= crop.x or x0 >= crop.x2 or y1 <= crop.y or y0 >= crop.y2:
+        return crop
+    options: List[Tuple[float, Rect]] = []
+
+    def holds(start: float, size: float, middle: float) -> bool:
+        return start + CROP_CENTRE_MARGIN * size <= middle <= start + (1 - CROP_CENTRE_MARGIN) * size
+
+    for x in (round_to_even(x0 - crop.w - 1), round_to_even(x1 + 1)):
+        if 0 <= x <= width - crop.w and holds(x, crop.w, width / 2):
+            options.append((abs(x + crop.w / 2 - width / 2) / crop.w, Rect(x, 0, crop.w, crop.h)))
+    for top, bottom in ((0, y0), (round_to_even(y1 + 1), height)):
+        rows = round_to_even(bottom - top)
+        if rows >= CROP_MIN_ROWS * height and holds(top, rows, height / 2):
+            cw = clamp_even(int(round(rows * CANVAS_W / panel_h)), 2, width)
+            options.append((1 - rows / height, Rect(clamp_even((width - cw) // 2, 0, width - cw), top, cw, rows)))
+    return min(options, key=lambda option: option[0])[1] if options else crop
+
+
 def _overlap(a: Tuple[float, float, float, float], b: Tuple[float, float, float, float]) -> float:
     w = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])
     h = min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
@@ -2241,7 +2416,7 @@ def _overlap(a: Tuple[float, float, float, float], b: Tuple[float, float, float,
 
 
 def place_hud(
-    regions: Sequence[Rect], crop: Rect, width: int, panel_y: int, panel_h: int,
+    regions: Sequence[Rect], crop: Rect, width: int, panel_y: int, panel_h: int, height: Optional[int] = None,
 ) -> Tuple[List[Dict[str, Any]], List[Tuple[float, float, float, float]]]:
     """Where each HUD element goes on the canvas.
 
@@ -2253,19 +2428,26 @@ def place_hud(
     character) and never the caption row. One at the side of the action is made as narrow as the strip beside it;
     one that would have to become unreadable for that, or sits across the middle, moves up or down out of the
     way when that is a short move and is left out otherwise.
+
+    ``height`` is the screen's, for a crop that takes only some of its rows (``crop_clear_of_camera``): an element in
+    the rows left out is one the crop loses.
     """
     scale = panel_h / crop.h
+    top = crop.y if height else 0
+    height = height or crop.h
     occupied: List[Tuple[float, float, float, float]] = []
     pending: List[Dict[str, Any]] = []
     for r in regions:
         visible = max(0, min(r.x2, crop.x2) - max(r.x, crop.x)) / r.w
+        if crop.h < height:
+            visible *= max(0, min(r.y2, crop.y2) - max(r.y, crop.y)) / r.h
         centre = (r.x + r.w / 2) / width
         anchor = "left" if centre < 0.4 else "right" if centre > 0.6 else "center"
         if visible >= (HUD_VISIBLE_CENTERED if anchor == "center" else HUD_VISIBLE_IN_CROP):
             x0, x1 = max(r.x, crop.x), min(r.x2, crop.x2)
-            occupied.append(((x0 - crop.x) * scale, panel_y + r.y * scale, (x1 - x0) * scale, r.h * scale))
+            occupied.append(((x0 - crop.x) * scale, panel_y + (r.y - top) * scale, (x1 - x0) * scale, r.h * scale))
             continue
-        if HUD_SIDE_BAND[0] <= (r.y + r.h / 2) / crop.h <= HUD_SIDE_BAND[1]:
+        if HUD_SIDE_BAND[0] <= (r.y + r.h / 2) / height <= HUD_SIDE_BAND[1]:
             continue
         pending.append({"source": r, "anchor": anchor})
 
@@ -2314,7 +2496,7 @@ def place_hud(
                 ox = CANVAS_W / 2 + (r.x + r.w / 2 - width / 2) * kk - ow / 2
             ox = int(min(max(0, ox), CANVAS_W - ow))
             # Same height on the panel as on the screen, so top elements stay on top and bars at the bottom.
-            oy = panel_y + (r.y + r.h / 2) * scale - oh / 2
+            oy = panel_y + (r.y + r.h / 2) * panel_h / height - oh / 2
             oy = int(min(max(panel_y, oy), panel_y + panel_h - oh))
             if item["anchor"] != "center" and _overlap((ox, oy, ow, oh), action) > 0:
                 # Beside the action: as wide as the strip between it and the frame edge, when that still reads.
@@ -2323,7 +2505,7 @@ def place_hud(
                     kk = narrow
                     ow, oh = round_to_even(int(r.w * kk)), round_to_even(int(r.h * kk))
                     ox = GUTTER_MARGIN if item["anchor"] == "left" else CANVAS_W - GUTTER_MARGIN - ow
-                    oy = int(min(max(panel_y, panel_y + (r.y + r.h / 2) * scale - oh / 2), panel_y + panel_h - oh))
+                    oy = int(min(max(panel_y, panel_y + (r.y + r.h / 2) * panel_h / height - oh / 2), panel_y + panel_h - oh))
             placed.append({**item, "x": ox, "y": oy, "w": ow, "h": oh, "scale": kk})
         return placed
 
@@ -2421,14 +2603,15 @@ def _compose(profile: GamingProfile, tag: str, out: str) -> Dict[str, Any]:
         elif profile.reason == "screen_with_camera" and profile.focus is not None and profile.focus_fill:
             # A chess board is as wide as it is high: the camera gets what is left, and no column of it is cut off.
             whole = CANVAS_H - CANVAS_W * profile.focus.h / profile.focus.w
-            if whole > facecam_crop(profile.facecam, profile.face)[1]:
+            if whole > facecam_crop(profile.facecam, profile.face, reach=profile.face_reach)[1]:
                 left = round_to_even(int(min(BOARD_CAMERA_MAX, whole)))
-        cam, cam_h = facecam_crop(profile.facecam, profile.face, left)
+        cam, cam_h = facecam_crop(profile.facecam, profile.face, left, profile.face_reach)
         panel_y, panel_h = cam_h, CANVAS_H - cam_h
     else:
         cam, cam_h = None, 0
         panel_y, panel_h = (CANVAS_H - GAMEPLAY_ONLY_HEIGHT) // 2, GAMEPLAY_ONLY_HEIGHT
     fitted: Optional[Tuple[int, int]] = None
+    screen: Optional[int] = None
     if profile.focus is not None:
         crop, fitted = still_crop(profile.focus, width, height, panel_h, fill=profile.focus_fill,
                                   avoid=profile.facecam)
@@ -2444,7 +2627,11 @@ def _compose(profile: GamingProfile, tag: str, out: str) -> Dict[str, Any]:
             # A logo is stepped off only when that frees it. One the shifted crop would still cut stays in
             # the centred picture, whole or as it was.
             crop = gameplay_crop(width, height, panel_h, None)
-    cutouts, occupied = place_hud(profile.hud, crop, width, panel_y, panel_h)
+        if cam is not None and not profile.virtual_camera and not fx_env.fleece_job():
+            clear = crop_clear_of_camera(crop, profile.facecam, width, height, panel_h)
+            screen = crop.h if clear.h < crop.h else None
+            crop = clear
+    cutouts, occupied = place_hud(profile.hud, crop, width, panel_y, panel_h, screen)
 
     inputs = [f"{tag}_game"] + ([f"{tag}_cam"] if cam else []) + [f"{tag}_h{i}" for i in range(len(cutouts))]
     sharpen = f",{UPSCALE_SHARPEN_FILTER}" if crop.w < CANVAS_W else ""
@@ -2476,7 +2663,10 @@ def _compose(profile: GamingProfile, tag: str, out: str) -> Dict[str, Any]:
         # A cut-out under the hook title is pasted once the title has gone.
         under_title = item["y"] < title_bottom and item["y"] + item["h"] > title_top
         item["from"] = STICKER_FROM_SECONDS if under_title else 0.0
-        wait = f":enable='gte(t,{item['from']:g})'" if item["from"] else ""
+        shown = [f"gte(t,{item['from']:g})"] if item["from"] else []
+        if profile.hud_gone:
+            shown.append(f"not({_between(profile.hud_gone)})")
+        wait = f":enable='{'*'.join(shown)}'" if shown else ""
         lines.append(f"[{tag}_h{i}]crop={r.w}:{r.h}:{r.x}:{r.y},scale={item['w']}:{item['h']}:flags=lanczos[{tag}_c{i}]")
         lines.append(f"[{tag}_p{i}][{tag}_c{i}]overlay={item['x']}:{item['y'] - panel_y}{wait}[{tag}_p{i + 1}]")
     panel = f"[{tag}_p{len(cutouts)}]"
@@ -2527,7 +2717,8 @@ def _compose(profile: GamingProfile, tag: str, out: str) -> Dict[str, Any]:
         "gameplay_panel": [0, panel_y, CANVAS_W, panel_h],
         "foreground_height": cam_h + (fitted[1] if fitted else panel_h),
         "hud": [{"source": item["source"].as_list(), "at": [item["x"], item["y"], item["w"], item["h"]],
-                 **({"from": item["from"]} if item["from"] else {})}
+                 **({"from": item["from"]} if item["from"] else {}),
+                 **({"hidden": [[round(a, 3), round(b, 3)] for a, b in profile.hud_gone]} if profile.hud_gone else {})}
                 for item in cutouts],
         "crosshair": profile.crosshair,
         **({} if profile.game else {"game": False}),

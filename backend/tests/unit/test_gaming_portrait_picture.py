@@ -181,6 +181,7 @@ def test_without_the_picture_rule_the_same_clip_is_composed_across_the_bars(monk
     frames, times = stream_clip()
     analysed(monkeypatch, frames, times)
     monkeypatch.setattr(gl, "portrait_picture", lambda *_args: None)
+    monkeypatch.setattr(gl, "crop_clear_of_camera", lambda crop, *_args: crop)       # came later, and hides part of it
     layout = gl.choose_gaming_layout(tmp_path / "clip.mp4", SRC_W, SRC_H, 16.0)
     assert layout is not None and "vstack" in layout["video_filter"]
     x, _, w, _ = layout["gaming"]["gameplay"]
