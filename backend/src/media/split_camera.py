@@ -13,6 +13,7 @@ A person asked for the split, so this does not wait for ``GAMING_LAYOUT``, which
 layout for. Fleece's clips never come here.
 """
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 import logging
@@ -83,14 +84,27 @@ def _sure(profile: gaming.GamingProfile) -> bool:
         and (profile.crosshair or len(profile.hud) >= gaming.HOST_HUD_REGIONS))
 
 
-def plan_split(path: Path, width: int, height: int) -> Tuple[str, Optional[Dict[str, Any]]]:
+def plan_split(
+    path: Path, width: int, height: int, *,
+    source: Optional[Path] = None, ranges: Sequence[Tuple[float, float]] = (),
+) -> Tuple[str, Optional[Dict[str, Any]]]:
     """``("camera", layout)``, ``("game", None)`` or ``("people", None)``. The layout is ``build_gaming_layout``'s."""
     if fx_env.fleece_job() or width / max(height, 1) <= MIN_ASPECT:
         return "people", None
     try:
         duration = ffprobe_duration(path)
         seen: Dict[str, Any] = {}
-        profiles = gaming.analyze_gaming_clip(path, width, height, duration, seen=seen)
+        # A second encode can erase the thin edges of a small webcam. Measure the original
+        # frames when they correspond one-to-one to this cut. Joined edits use their actual timeline.
+        sample, window = path, {}
+        if source is not None and len(ranges) == 1:
+            from .ffmpeg import ffprobe_video_size
+
+            start, end = ranges[0]
+            if abs(end - start - duration) < 0.25 and ffprobe_video_size(source) == (width, height):
+                sample = source
+                window = {"clip_start": start, "clip_duration": end - start}
+        profiles = gaming.analyze_gaming_clip(sample, width, height, duration, seen=seen, **window)
         verdict, cameras = _decide(profiles, seen)
         logger.info("Split screen: %s %s", verdict, [profile.summary() for profile in profiles])
         if verdict != "camera":
@@ -114,5 +128,33 @@ def _decide(profiles: List[gaming.GamingProfile], seen: Dict[str, Any]) -> Tuple
     if cameras:
         return ("people", []) if any(_second_person(p, evidence, faces) for p in cameras) else ("camera", cameras)
     h, w = evidence.shape
+    # A cutscene can hold a character still for long enough to look like a guest. In a
+    # requested split, a small, live inset with its own borders still belongs on top.
+    # Two insets belong to a pair of guests.
+    if len(profiles) == 1 and profiles[0].reason in {"people_on_screen", "static_picture"}:
+        p = profiles[0]
+        if p.facecam and p.face and p.hud and p.valid_fraction >= gaming.MIN_VALID_FRACTION:
+            tracks = gaming.fixed_face_tracks(faces, w, h)
+            for track in tracks:
+                _, _, fw, fh = track.box
+                if (track.presence < 0.85 or fw * fh >= PERSON_MIN_AREA * w * h
+                        or not gaming.is_alive(evidence, track.box)):
+                    continue
+                rect = gaming.find_facecam_rect(evidence, track.box)
+                if rect is None or rect.w * rect.h > 0.12 * w * h:
+                    continue
+                sx, sy = p.width / w, p.height / h
+                if not (rect.x <= p.face[0] / sx <= rect.x2 and rect.y <= p.face[1] / sy <= rect.y2):
+                    continue
+                if any(other is not track and other.presence >= SECOND_PERSON_PRESENCE
+                       and (second := gaming.find_facecam_rect(evidence, other.box)) is not None
+                       and (second.x2 <= rect.x or second.x >= rect.x2 or second.y2 <= rect.y or second.y >= rect.y2)
+                       for other in tracks):
+                    return "people", []
+                # Keep the measured camera when available. A virtual crop can include the chat
+                # below the inset, so use the actual border in that case.
+                camera = p.facecam if not p.virtual_camera else gaming.Rect(
+                    int(rect.x * sx), int(rect.y * sy), int(rect.w * sx), int(rect.h * sy))
+                return "camera", [replace(p, is_gaming=True, facecam=camera, virtual_camera=False)]
     moving = max(p.moving_fraction for p in profiles) >= gaming.MIN_MOVING_FRACTION
     return ("game" if moving and not _two_sides(faces, w, h) else "people"), []

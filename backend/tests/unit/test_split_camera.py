@@ -248,3 +248,33 @@ def test_the_studio_replays_the_camera_layout_of_a_split_clip(monkeypatch, tmp_p
     stored = json.loads(json.dumps(load_clip_vertical_layout(clean)))
     assert editor_service.bake_editor_layout(clean, "vertical_split", clean, [(0.0, 8.0)], True, stored)
     assert baked[0]["kind"] == "gaming" and baked[0]["vertical_plan"] == ("[0:v]null[vout]", "complex")
+
+
+def test_an_original_window_is_measured_before_a_second_encode(tmp_path, monkeypatch):
+    source, cut = tmp_path / "whole.mp4", tmp_path / "cut.mp4"
+    calls = []
+    monkeypatch.setattr(split_camera, "ffprobe_duration", lambda _: 6.0)
+    monkeypatch.setattr("src.media.ffmpeg.ffprobe_video_size", lambda _: (W, H))
+
+    def analyze(path, *args, seen, **kwargs):
+        calls.append((path, kwargs))
+        return []
+
+    monkeypatch.setattr(gl, "analyze_gaming_clip", analyze)
+    split_camera.plan_split(cut, W, H, source=source, ranges=[(90, 96)])
+    split_camera.plan_split(cut, W, H, source=source, ranges=[(10, 13), (90, 93)])
+    assert calls == [(source, {"clip_start": 90, "clip_duration": 6}), (cut, {})]
+
+
+def test_a_small_live_inset_survives_a_stationary_game_character(monkeypatch):
+    from types import SimpleNamespace
+
+    camera = Rect(4, 130, 120, 68)
+    profile = gl.GamingProfile(640, 360, False, "people_on_screen", facecam=camera,
+                               face=(44, 148, 21, 32), valid_fraction=1.0, hud=[Rect(10, 280, 70, 60)])
+    seen = {"evidence": SimpleNamespace(shape=(360, 640)), "faces": [[profile.face]] * 20}
+    monkeypatch.setattr(gl, "find_facecam_rect", lambda *_: camera)
+    monkeypatch.setattr(gl, "is_alive", lambda *_: True)
+    assert split_camera._decide([profile], seen)[0] == "camera"
+    profile.hud.clear()
+    assert split_camera._decide([profile], seen)[0] == "people"

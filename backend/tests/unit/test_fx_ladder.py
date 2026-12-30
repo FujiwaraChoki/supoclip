@@ -228,7 +228,7 @@ def test_failing_safe_falls_back_to_the_legacy_render_with_ken_burns(ladder):
 def test_a_splits_camera_layout_survives_every_level(ladder, monkeypatch):
     layout = {"kind": "gaming", "video_filter": "[0:v]null[vout]", "mode": "complex", "caption_y": 0.76, "hook_center_y": 0.34,
               "gaming": {"facecam": [0, 0, 300, 200]}}
-    monkeypatch.setattr("src.media.split_camera.plan_split", lambda *_args: ("camera", layout))
+    monkeypatch.setattr("src.media.split_camera.plan_split", lambda *_args, **_kwargs: ("camera", layout))
     ladder.state["chain_results"] = [result(False, error="p1: exit 1"), result(False, error="p1: exit 1")]
     out = ladder.run(fx_plan(), fmt="vertical_split")
     assert out["report"]["fx_level"] == "none"

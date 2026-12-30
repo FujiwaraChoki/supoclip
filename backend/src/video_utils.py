@@ -499,7 +499,9 @@ def create_optimized_clip(
                 # split. Both are plain vertical clips from here on; two people keep their own split.
                 from .media.split_camera import plan_split
 
-                verdict, split_layout = plan_split(active_input_path, src_w, src_h)
+                verdict, split_layout = plan_split(
+                    active_input_path, src_w, src_h, source=video_path, ranges=effective_keep_ranges,
+                )
                 if verdict != "people":
                     reframe_format = "vertical"
                 if split_layout is not None:
