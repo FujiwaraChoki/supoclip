@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-30
 
+- **New:** On Creator, you can now clip all of a long video you upload, not just one part of it. Add a file over your per-video limit and choose **Clip all**: SupoClip splits it into parts of about an hour and clips them one after another, as it already does for long links. You see how many minutes it uses before the upload starts. ([#864](https://github.com/FujiwaraChoki/supoclip/pull/864))
 - **Fixed:** Opening titles move out of the way when a face crosses the frame. If there’s no clear spot, the title ends early or stays hidden. ([#865](https://github.com/FujiwaraChoki/supoclip/pull/865))
 
 ## 2026-12-29

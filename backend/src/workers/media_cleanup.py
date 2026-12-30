@@ -63,6 +63,7 @@ async def reference_index(db, storage):
         WHERE state = 'completed' AND video_path IS NOT NULL
     """))
     sources |= {row.video_path for row in rows}
+    sources |= await _uploads_in_parts(db)
     rows = await db.execute(text("""
         SELECT storage_reference FROM media_upload_sessions
         WHERE state = 'completed' AND storage_reference IS NOT NULL
@@ -78,6 +79,18 @@ async def reference_index(db, storage):
         "sources": sources,
         "storage": storage_refs,
     }
+
+
+async def _uploads_in_parts(db) -> set[str]:
+    """Uploads whose whole-video session still has parts to add (``recording_parts.py``).
+
+    Every part is a task of its own that keeps the file, but the ones the cron hasn't made yet
+    don't exist: deleting the first part must not take the file from the others.
+    """
+    rows = await db.execute(text(
+        "SELECT recording_url FROM live_sessions WHERE status = 'active' AND platform = 'upload'"
+    ))
+    return {row.recording_url for row in rows}
 
 
 def _with_capped_companions(storage: MediaStorage, references: set[str]) -> set[str]:
@@ -128,6 +141,7 @@ async def referenced(db, reference: str, storage: MediaStorage, *, prefix=False,
             OR EXISTS(SELECT 1 FROM sources s JOIN tasks t ON t.source_id = s.id WHERE s.url = :url)
             OR EXISTS(SELECT 1 FROM social_posts WHERE status = 'publishing' AND source_file_path = :path)
             OR EXISTS(SELECT 1 FROM style_learning_clips WHERE reference = :path)
+            OR EXISTS(SELECT 1 FROM live_sessions WHERE status = 'active' AND recording_url = :url)
             OR EXISTS(
                 SELECT 1 FROM media_upload_sessions
                 WHERE state = 'completed' AND (video_path = :url OR storage_reference = ANY(CAST(:candidates AS text[])))
@@ -225,6 +239,10 @@ def local_orphan_candidates(storage: MediaStorage):
             elif path.is_dir() and path.name.startswith(("proxy-", "apify-", "rapidapi-", "oxy-", "videoscale-", "ytdl-", "learn-")):
                 if max((modified(p) for p in entries(path)), default=0) < cutoff:
                     yield str(path), True
+    # A picked part's audio and video section, left by a worker that was killed.
+    for directory in entries(root / "source-ranges"):
+        if directory.is_dir() and max([modified(directory), *(modified(p) for p in entries(directory))]) < cutoff:
+            yield str(directory), True
     editor = root / "editor"
     if editor.exists():
         for directory in entries(editor):
@@ -407,7 +425,7 @@ async def _upload_still_unreferenced(db, video_path: str | None) -> bool:
             SELECT 1 FROM sources s
             JOIN tasks t ON t.source_id = s.id
             WHERE s.url = :path
-        )
+        ) OR EXISTS (SELECT 1 FROM live_sessions WHERE status = 'active' AND recording_url = :path)
     """), {"path": video_path})
     return not bool(referenced.scalar())
 
@@ -448,6 +466,10 @@ async def _expire_finished_upload_sessions(db, storage) -> None:
               SELECT 1 FROM sources s
               JOIN tasks t ON t.source_id = s.id
               WHERE s.url = media_upload_sessions.video_path
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM live_sessions l
+              WHERE l.status = 'active' AND l.recording_url = media_upload_sessions.video_path
           )
     """))).all()
     # Release this read before waiting on a task create. The locked re-check
