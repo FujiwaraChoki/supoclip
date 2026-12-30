@@ -1,5 +1,6 @@
 """Exercise duration presets from AI selection to rendered source ranges."""
 
+import hashlib
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -93,8 +94,15 @@ def test_analysis_cache_is_separate_for_every_preset():
     source_key = TaskService._build_cache_key("upload://talk.mp4", "video_url", "fast")
     keys = [TaskService._build_analysis_cache_key(source_key, preset)
             for preset in ("auto", "short", "medium", "long")]
-    assert keys[0] == source_key
-    assert len(set(keys)) == 4
+    # The source row may still hold an analysis made by an earlier version of the selection.
+    assert len({source_key, *keys}) == 5
+
+
+def test_a_clip_with_graphics_keeps_its_cached_analysis(fleece_clip):
+    source_key = TaskService._build_cache_key("upload://talk.mp4", "video_url", "fast")
+    assert TaskService._build_analysis_cache_key(source_key) == source_key
+    assert TaskService._build_analysis_cache_key(source_key, "long") == hashlib.sha256(
+        f"{source_key}|length:long".encode()).hexdigest()
 
 
 @pytest.mark.asyncio
