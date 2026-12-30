@@ -54,7 +54,7 @@ These routes generally attach session context and then proxy or orchestrate back
 - `GET /api/tasks`
   - Fetch current user tasks
 - `GET /api/tasks/billing-summary`
-  - Fetch billing and usage summary
+  - Fetch billing and usage summary. `custom_plan` is true for a [custom plan](./custom-plans.md): `plan` is `scale` and `minute_limit` is the agreed allowance
 - `POST /api/tasks/create`
   - Create a task
 - `GET|POST|PATCH|DELETE /api/tasks/[...path]`

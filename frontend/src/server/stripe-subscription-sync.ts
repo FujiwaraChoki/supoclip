@@ -1,7 +1,8 @@
 import { guardedBillingUpdate } from "@/server/stripe-migration-store";
 import { withUserBillingAccount } from "@/server/stripe-account-routing";
 import { stripeAccountsEnabled } from "@/lib/stripe-accounts";
-import { getPlanIdForStripePrice, isGrandfatheredProPrice } from "@/server/billing-plans";
+import { isGrandfatheredProPrice } from "@/server/billing-plans";
+import { entitlementsForPrices, markCustomPlanRedeemed, type Entitlement } from "@/server/custom-plans";
 import { getPrismaClient } from "@/server/prisma";
 import { getServerStripeClient } from "@/server/stripe";
 import type { BillingPlanId } from "@/lib/billing-plans";
@@ -41,18 +42,34 @@ function asPaidPlan(plan: string | null | undefined): PaidPlan | null {
   return null;
 }
 
-function higherPlan(current: PaidPlan | null, next: PaidPlan | null): PaidPlan | null {
-  if (!next) return current;
-  if (!current || planRank(next) > planRank(current)) return next;
-  return current;
+/** Whether `next` is worth more than `current`. Any custom plan outranks standard Creator, whatever its minutes. */
+function outranks(next: Entitlement, current: Entitlement | null): boolean {
+  if (!current) return true;
+  const byPlan = planRank(next.plan) - planRank(current.plan);
+  if (byPlan !== 0) return byPlan > 0;
+  return next.minutes !== null && (current.minutes === null || next.minutes > current.minutes);
 }
 
-export function getPaidSubscriptionPlan(subscription: Stripe.Subscription): PaidPlan | null {
+function highest(entitlements: Array<Entitlement | undefined>): Entitlement | null {
+  let best: Entitlement | null = null;
+  for (const entitlement of entitlements) {
+    if (entitlement && outranks(entitlement, best)) best = entitlement;
+  }
+  return best;
+}
+
+/** What the account has now. */
+function currentEntitlement(user: { plan: string; custom_minute_limit?: number | null }): Entitlement | null {
+  const plan = asPaidPlan(user.plan);
+  return plan && { plan, minutes: plan === "scale" ? user.custom_minute_limit ?? null : null };
+}
+
+export async function getPaidSubscriptionPlan(subscription: Stripe.Subscription): Promise<PaidPlan | null> {
   if (!ENTITLED_SUBSCRIPTION_STATUSES.has(subscription.status)) {
     return null;
   }
 
-  return pricePlanOnSubscription(subscription);
+  return (await priceEntitlement(subscription))?.plan ?? null;
 }
 
 function priceIdOf(price: string | Stripe.Price | null | undefined): string | null {
@@ -60,20 +77,14 @@ function priceIdOf(price: string | Stripe.Price | null | undefined): string | nu
   return typeof price === "string" ? price : price.id;
 }
 
-function planFromPriceId(priceId: string | null | undefined): PaidPlan | null {
-  return asPaidPlan(getPlanIdForStripePrice(priceId));
-}
-
-/** Plan mapped from subscription item prices, ignoring subscription status. */
-function pricePlanOnSubscription(subscription: Stripe.Subscription): PaidPlan | null {
-  let plan: PaidPlan | null = null;
-  for (const item of subscription.items?.data ?? []) {
-    plan = higherPlan(plan, planFromPriceId(item.price?.id));
-  }
-  for (const item of subscription.pending_update?.subscription_items ?? []) {
-    plan = higherPlan(plan, planFromPriceId(item.price?.id));
-  }
-  return plan;
+/** What the subscription's item prices grant, ignoring subscription status. */
+async function priceEntitlement(subscription: Stripe.Subscription): Promise<Entitlement | null> {
+  const priceIds = [
+    ...(subscription.items?.data ?? []),
+    ...(subscription.pending_update?.subscription_items ?? []),
+  ].map((item) => item.price?.id);
+  const entitlements = await entitlementsForPrices(priceIds);
+  return highest(priceIds.map((id) => entitlements.get(id ?? "")));
 }
 
 function getSubscriptionPeriod(subscription: Stripe.Subscription): {
@@ -101,10 +112,10 @@ function customerIdOf(
 }
 
 type SubscriptionWriteOptions = {
-  /** Persist this plan instead of the price currently on the subscription. */
-  planOverride?: PaidPlan | "free";
-  /** Only update a row still on this plan, so a paid grant cannot be overwritten. */
-  onlyIfPlan?: string;
+  /** Persist this instead of what the subscription's price grants. */
+  entitlementOverride?: Entitlement | "free";
+  /** Only update a row still on this plan and allowance, so a paid grant cannot be overwritten. */
+  onlyIf?: { plan: string; custom_minute_limit?: number | null };
   /** Unpaid upgrades must not take over an App Store or affiliate entitlement. */
   restrictToStripeProvider?: boolean;
   statusOverride?: string;
@@ -118,7 +129,8 @@ export async function upsertSubscriptionState(
   subscription: Stripe.Subscription,
   options?: SubscriptionWriteOptions,
 ) {
-  if (stripeAccountsEnabled() && !pricePlanOnSubscription(subscription)) return;
+  const priced = await priceEntitlement(subscription);
+  if (stripeAccountsEnabled() && !priced) return;
   const customerId = customerIdOf(subscription.customer);
   if (!customerId) return;
 
@@ -129,11 +141,12 @@ export async function upsertSubscriptionState(
   const cancelAt =
     subscription.cancel_at ?? (subscription.cancel_at_period_end ? currentPeriodEnd : null);
 
-  const paidPlan =
-    options?.planOverride === "free"
+  const granted =
+    options?.entitlementOverride === "free"
       ? null
-      : options?.planOverride ?? getPaidSubscriptionPlan(subscription);
-  const plan = options?.planOverride ?? paidPlan ?? "free";
+      : options?.entitlementOverride ??
+        (ENTITLED_SUBSCRIPTION_STATUSES.has(subscription.status) ? priced : null);
+  const plan = granted?.plan ?? "free";
   // Subscribers still on the pre-2026-10 Pro price keep 1080p, even if they
   // were past due when the flag was backfilled.
   const onGrandfatheredPrice =
@@ -147,12 +160,13 @@ export async function upsertSubscriptionState(
       ? { OR: [{ subscription_provider: "stripe" }, { subscription_provider: null }] }
       : {};
 
-  await guardedBillingUpdate(customerId, subscription.id, {
+  const { count } = await guardedBillingUpdate(customerId, subscription.id, {
       stripe_customer_id: customerId,
-      ...(options?.onlyIfPlan ? { plan: options.onlyIfPlan } : {}),
+      ...options?.onlyIf,
       ...providerFilter,
     }, {
       plan,
+      custom_minute_limit: granted?.minutes ?? null,
       subscription_status: status,
       subscription_provider: "stripe",
       stripe_subscription_id: subscriptionId,
@@ -174,6 +188,7 @@ export async function upsertSubscriptionState(
           ? { legacy_hd: false }
           : {}),
     });
+  if (count > 0 && granted?.customPlanId) await markCustomPlanRedeemed(granted.customPlanId);
 }
 
 /**
@@ -231,6 +246,7 @@ export async function syncSubscriptionUpdate(subscription: Stripe.Subscription) 
     where: { stripe_customer_id: customerId },
     select: {
       plan: true,
+      custom_minute_limit: true,
       subscription_status: true,
       subscription_provider: true,
     },
@@ -246,14 +262,13 @@ export async function syncSubscriptionUpdate(subscription: Stripe.Subscription) 
   // Terminal checkout attempts have no collectible upgrade. Clear any pending
   // invoice without asking Stripe to resolve an expired invoice.
   if (user.plan === "free" && (subscription.status === "incomplete_expired" || subscription.status === "canceled")) {
-    await upsertSubscriptionState(subscription, { planOverride: "free", onlyIfPlan: "free" });
+    await upsertSubscriptionState(subscription, { entitlementOverride: "free", onlyIf: { plan: "free" } });
     return;
   }
-  const targetPlan = pricePlanOnSubscription(subscription);
-  const currentPlan = asPaidPlan(user.plan) ?? "free";
-  const isUpgrade = Boolean(targetPlan && planRank(targetPlan) > planRank(currentPlan));
+  const target = await priceEntitlement(subscription);
+  const current = currentEntitlement(user);
 
-  if (!isUpgrade) {
+  if (!target || !outranks(target, current)) {
     await upsertSubscriptionState(subscription);
     return;
   }
@@ -266,7 +281,7 @@ export async function syncSubscriptionUpdate(subscription: Stripe.Subscription) 
       invoiceSettlesUpgrade(invoice) &&
       !UPGRADE_BLOCKING_SUBSCRIPTION_STATUSES.has(subscription.status)
     ) {
-      await upsertSubscriptionState(subscription, { planOverride: targetPlan! });
+      await upsertSubscriptionState(subscription, { entitlementOverride: target });
     }
     return;
   }
@@ -276,18 +291,18 @@ export async function syncSubscriptionUpdate(subscription: Stripe.Subscription) 
   const blockedByInvoice = !invoiceSettlesUpgrade(invoice);
 
   if (!blockedBySubscription && !blockedByInvoice) {
-    await upsertSubscriptionState(subscription, { planOverride: targetPlan! });
+    await upsertSubscriptionState(subscription, { entitlementOverride: target });
     return;
   }
 
-  const keptPlan = currentPlan === "free" ? "free" : currentPlan;
+  const kept = current ?? "free";
   await upsertSubscriptionState(subscription, {
-    planOverride: keptPlan,
-    onlyIfPlan: user.plan,
+    entitlementOverride: kept,
+    onlyIf: { plan: user.plan, custom_minute_limit: user.custom_minute_limit },
     restrictToStripeProvider: true,
     preserveBillingPeriod: true,
-    statusOverride: statusWhileUpgradeUnpaid(subscription.status, user.subscription_status, keptPlan),
-    pendingPlan: targetPlan!,
+    statusOverride: statusWhileUpgradeUnpaid(subscription.status, user.subscription_status, current?.plan ?? "free"),
+    pendingPlan: target.plan,
     pendingPlanInvoiceId: invoiceIdOf(invoice) ?? invoiceIdOf(subscription.latest_invoice),
   });
 }
@@ -301,14 +316,13 @@ function priceIdFromInvoiceLine(line: Stripe.InvoiceLineItem): string | null {
   return priceIdOf(legacy);
 }
 
-/** Highest plan on a non-credit line. Proration credits (negative amounts) are the old price. */
-function highestPlanOnInvoice(invoice: Stripe.Invoice): PaidPlan | null {
-  let plan: PaidPlan | null = null;
-  for (const line of invoice.lines?.data ?? []) {
-    if (typeof line.amount === "number" && line.amount < 0) continue;
-    plan = higherPlan(plan, planFromPriceId(priceIdFromInvoiceLine(line)));
-  }
-  return plan;
+/** Highest entitlement on a non-credit line. Proration credits (negative amounts) are the old price. */
+async function highestOnInvoice(invoice: Stripe.Invoice): Promise<Entitlement | null> {
+  const priceIds = (invoice.lines?.data ?? [])
+    .filter((line) => !(typeof line.amount === "number" && line.amount < 0))
+    .map(priceIdFromInvoiceLine);
+  const entitlements = await entitlementsForPrices(priceIds);
+  return highest(priceIds.map((id) => entitlements.get(id ?? "")));
 }
 
 function invoiceSubscriptionId(invoice: Stripe.Invoice): string | null {
@@ -354,7 +368,8 @@ export async function applyPaidUpgradeInvoice(invoice: Stripe.Invoice) {
   });
   if (!user || user.subscription_provider === "apple") return;
 
-  const invoicePlan = highestPlanOnInvoice(invoice);
+  const paidFor = await highestOnInvoice(invoice);
+  const subscriptionId = invoiceSubscriptionId(invoice);
   const pendingPlan = asPaidPlan(user.pending_plan);
   // Only the invoice that subscription.updated stored may grant a pending tier
   // when the invoice lines themselves do not name that price. A different paid
@@ -362,6 +377,15 @@ export async function applyPaidUpgradeInvoice(invoice: Stripe.Invoice) {
   const pendingMatchesInvoice =
     pendingPlan !== null && user.pending_plan_invoice_id === invoice.id;
 
+  // A custom plan is on the same tier as Creator, so the tier rules below can't place it. The live
+  // subscription can, and a late payment can't bring back a custom plan the customer has since left.
+  const customPending = pendingMatchesInvoice && pendingPlan === user.plan;
+  if (subscriptionId && (paidFor?.customPlanId || customPending)) {
+    await syncSubscriptionUpdate(await getServerStripeClient().subscriptions.retrieve(subscriptionId));
+    return;
+  }
+
+  const invoicePlan = paidFor?.plan ?? null;
   let grant: PaidPlan | null = null;
   if (invoicePlan && planRank(invoicePlan) > planRank(user.plan)) {
     grant = invoicePlan;
@@ -376,7 +400,6 @@ export async function applyPaidUpgradeInvoice(invoice: Stripe.Invoice) {
     return;
   }
 
-  const subscriptionId = invoiceSubscriptionId(invoice);
   await guardedBillingUpdate(customerId, invoiceSubscriptionId(invoice) || "", {
       stripe_customer_id: customerId,
       plan: { in: plansStrictlyBelow(grant) },
@@ -387,6 +410,7 @@ export async function applyPaidUpgradeInvoice(invoice: Stripe.Invoice) {
       ],
     }, {
       plan: grant,
+      custom_minute_limit: null,
       pending_plan: null,
       pending_plan_invoice_id: null,
       subscription_provider: "stripe",
@@ -410,6 +434,7 @@ export async function noteUpgradePaymentFailed(invoice: Stripe.Invoice) {
     where: { stripe_customer_id: customerId },
     select: {
       plan: true,
+      custom_minute_limit: true,
       pending_plan: true,
       pending_plan_invoice_id: true,
       subscription_provider: true,
@@ -419,14 +444,17 @@ export async function noteUpgradePaymentFailed(invoice: Stripe.Invoice) {
     return;
   }
 
-  const invoicePlan = highestPlanOnInvoice(invoice);
+  const billedFor = await highestOnInvoice(invoice);
   const pendingPlan = asPaidPlan(user.pending_plan);
   const failedUpgrade =
-    (invoicePlan && planRank(invoicePlan) > planRank(user.plan) ? invoicePlan : null) ??
-    (user.pending_plan_invoice_id === invoice.id ? pendingPlan : null);
+    billedFor && outranks(billedFor, currentEntitlement(user))
+      ? billedFor.plan
+      : user.pending_plan_invoice_id === invoice.id && planRank(pendingPlan) > planRank(user.plan)
+        ? pendingPlan
+        : null;
 
-  // Already on this tier (or a higher one): a failed charge must not revoke it.
-  if (!failedUpgrade || planRank(failedUpgrade) <= planRank(user.plan)) return;
+  // Already on this plan (or a higher one): a failed charge must not revoke it.
+  if (!failedUpgrade) return;
 
   await guardedBillingUpdate(customerId, invoiceSubscriptionId(invoice) || "", {
       stripe_customer_id: customerId,

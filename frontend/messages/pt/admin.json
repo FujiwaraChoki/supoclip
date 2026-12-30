@@ -428,5 +428,20 @@
     "confirm": "Suspender conta",
     "failed": "Não foi possível alterar a suspensão",
     "emailFailed": "Conta suspensa, mas não foi possível enviar o e-mail."
+  },
+  "customPlan": {
+    "title": "Plano personalizado",
+    "price": "Preço por mês (USD)",
+    "minutes": "Minutos por mês",
+    "hint": "Os recursos do Creator com este preço e esta quantidade de minutos. Só esta conta pode usar o código, uma vez, em Configurações → Plano e cobrança.",
+    "create": "Criar código",
+    "terms": "US$ {price}/mês · {minutes, number} minutos",
+    "waiting": "Ainda não resgatado",
+    "redeemed": "Resgatado",
+    "copy": "Copiar código",
+    "copied": "Código copiado",
+    "revoke": "Revogar",
+    "confirm": "Revogar o código do plano personalizado de {name}?",
+    "error": "Não deu certo. Confira o preço, os minutos e se já existe um código e tente de novo."
   }
 }

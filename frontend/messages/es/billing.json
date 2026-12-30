@@ -156,5 +156,11 @@
   "gallery": {
     "regionLabel": "Clips de ejemplo creados con SupoClip",
     "viewAll": "Más ejemplos"
+  },
+  "customPlan": {
+    "prompt": "¿Tienes un código de plan personalizado?",
+    "placeholder": "Código del plan personalizado",
+    "apply": "Continuar",
+    "invalid": "Ese código no es válido para esta cuenta."
   }
 }

@@ -4,6 +4,11 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-30
+
+- **New:** If you need more minutes than Creator includes, we can agree on a custom plan: Creator with your own monthly price and minutes. You get a code for your account and enter it in **Settings → Plan & billing**. ([#863](https://github.com/FujiwaraChoki/supoclip/pull/863))
+- **New:** Admins can create custom plans in the Users panel of `/admin`. ([#863](https://github.com/FujiwaraChoki/supoclip/pull/863))
+
 ## 2026-12-29
 
 - **Improved:** When your account has Fleece, every new clip is made with it, also with a preset saved before you had it, and wherever you start it: on the website, in Chat, in the apps or through an AI app. The **Off** choice is gone; pick **Subtle**, **Bold** or **Max**. ([#860](https://github.com/FujiwaraChoki/supoclip/pull/860))

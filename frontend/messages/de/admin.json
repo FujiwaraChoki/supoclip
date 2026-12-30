@@ -428,5 +428,20 @@
     "confirm": "Konto sperren",
     "failed": "Die Sperre konnte nicht geändert werden",
     "emailFailed": "Gesperrt, aber die E-Mail konnte nicht gesendet werden."
+  },
+  "customPlan": {
+    "title": "Individueller Tarif",
+    "price": "Preis pro Monat (USD)",
+    "minutes": "Minuten pro Monat",
+    "hint": "Die Funktionen von Creator mit diesem Preis und Kontingent. Nur dieses Konto kann den Code einlösen, einmal, unter Einstellungen → Tarif & Abrechnung.",
+    "create": "Code erstellen",
+    "terms": "{price} $/Monat · {minutes, number} Minuten",
+    "waiting": "Noch nicht eingelöst",
+    "redeemed": "Eingelöst",
+    "copy": "Code kopieren",
+    "copied": "Code kopiert",
+    "revoke": "Widerrufen",
+    "confirm": "Code für den individuellen Tarif von {name} widerrufen?",
+    "error": "Das hat nicht geklappt. Prüfe Preis, Minuten und vorhandene Codes und versuche es noch einmal."
   }
 }

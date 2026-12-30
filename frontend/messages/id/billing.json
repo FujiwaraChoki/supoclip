@@ -156,5 +156,11 @@
   "gallery": {
     "regionLabel": "Contoh clip yang dibuat dengan SupoClip",
     "viewAll": "Contoh lainnya"
+  },
+  "customPlan": {
+    "prompt": "Punya kode paket khusus?",
+    "placeholder": "Kode paket khusus",
+    "apply": "Lanjutkan",
+    "invalid": "Kode itu tidak berlaku untuk akun ini."
   }
 }

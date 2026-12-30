@@ -21,9 +21,18 @@ import {
   subscriptionNeedsPayment,
 } from "@/lib/subscription-status";
 import type Stripe from "stripe";
+import type { CustomPlan } from "@/generated/prisma";
 import { HOSTED_APP_URL } from "@/lib/site";
 import { pixPaymentMethodOptions } from "@/server/pix-mandate";
 import { checkoutSale, planChangeSale } from "@/server/sale-coupon";
+import {
+  claimCustomPlanCheckout,
+  CUSTOM_PLAN_ID,
+  customPlanPortal,
+  customPlanPrice,
+  findOpenCustomPlan,
+  INVALID_CUSTOM_PLAN_CODE,
+} from "@/server/custom-plans";
 import { releaseFinishedSubscriptionSchedule } from "@/lib/stripe-subscription-schedule";
 
 // The Stripe account (Yves Computer Company LLC) also sells other products, so SupoClip's look is set per session
@@ -39,6 +48,10 @@ const CHECKOUT_BRANDING: Stripe.Checkout.SessionCreateParams.BrandingSettings = 
 };
 
 const APP_STORE_MANAGED_MESSAGE = "Your subscription is managed through the App Store";
+const CUSTOM_PLAN_DISCOUNT_MESSAGE =
+  "Your current subscription has a discount that doesn't apply to a custom plan. Contact support and we'll switch you.";
+const CUSTOM_PLAN_CHANGE_FAILED_MESSAGE =
+  "We couldn't move your subscription to the custom plan. Nothing was charged. Contact support and we'll switch you.";
 const PAID_SUBSCRIPTION_STATUSES = new Set(["active", "trialing"]);
 /** Stripe accepts 30 minutes to 24 hours. */
 const CHECKOUT_EXPIRES_AFTER_SECONDS = 60 * 60;
@@ -56,6 +69,7 @@ export async function POST(request: Request) {
   let requestedPlan = "pro";
   let interval: BillingInterval = "month";
   let enteredCode: string | null = null;
+  let customPlanCode: string | null = null;
   // Where checkout comes back to (the onboarding's preview project); Settings otherwise.
   let returnPath = "/settings";
   try {
@@ -71,6 +85,11 @@ export async function POST(request: Request) {
     }
     if (typeof body?.code === "string" && body.code.trim()) {
       enteredCode = body.code.trim();
+    }
+    if (typeof body?.custom_plan_code === "string" && body.custom_plan_code.trim()) {
+      customPlanCode = body.custom_plan_code;
+      requestedPlan = CUSTOM_PLAN_ID;
+      interval = "month";
     }
     returnPath = safeReturnPath(body?.return_to) ?? returnPath;
   } catch {
@@ -122,7 +141,17 @@ export async function POST(request: Request) {
       );
     }
 
-    const priceId = billingPlan.priceIds[interval];
+    const customPlan = customPlanCode ? await findOpenCustomPlan(userId, customPlanCode) : null;
+    if (customPlanCode && !customPlan) {
+      return NextResponse.json(
+        { error: "That code isn't valid for this account", code: INVALID_CUSTOM_PLAN_CODE },
+        { status: 400 },
+      );
+    }
+
+    const priceId = customPlan
+      ? await customPlanPrice(getStripeClient(), customPlan)
+      : billingPlan.priceIds[interval];
     if (!priceId) {
       const fallbackUrl =
         !stripeAccountsEnabled() && billingPlan.id === "pro" && interval === "month"
@@ -158,6 +187,7 @@ export async function POST(request: Request) {
         returnPath,
         plan: billingPlan.id,
         interval,
+        customPlan,
       });
       if (planChange.ok) trackCheckout("plan_change");
       return planChange;
@@ -203,6 +233,7 @@ export async function POST(request: Request) {
           returnPath,
           plan: billingPlan.id,
           interval,
+          customPlan,
         });
         if (planChange.ok) trackCheckout("plan_change");
         return planChange;
@@ -247,7 +278,14 @@ export async function POST(request: Request) {
     const paymentMethodOptions = await pixPaymentMethodOptions(stripe, priceId, interval);
     // A running sale beats a creator code on the intervals it covers (Checkout takes one
     // discount); the creator keeps the attribution.
-    const sale = await checkoutSale(stripe, interval);
+    const sale = customPlan ? null : await checkoutSale(stripe, interval);
+    // A custom plan costs what was agreed: no sale and no creator discount, but the creator who
+    // brought the customer still earns their commission.
+    const discounts = sale
+      ? [{ coupon: sale.couponId }]
+      : offer && !customPlan
+        ? [{ promotion_code: offer.promotionCodeId }]
+        : null;
 
     const checkoutSession = await stripe.checkout.sessions.create({
       mode: "subscription",
@@ -260,6 +298,7 @@ export async function POST(request: Request) {
         interval,
         ...(offer ? { creator_code: offer.code } : {}),
         ...(sale ? { sale: sale.id } : {}),
+        ...(customPlan ? { custom_plan_id: customPlan.id } : {}),
         ...(tillyVisitorId
           ? { tilly_visitor_id: decodeURIComponent(tillyVisitorId).slice(0, 100) }
           : {}),
@@ -271,16 +310,13 @@ export async function POST(request: Request) {
         : {}),
       branding_settings: CHECKOUT_BRANDING,
       ...(paymentMethodOptions ? { payment_method_options: paymentMethodOptions } : {}),
-      ...(sale
-        ? { discounts: [{ coupon: sale.couponId }] }
-        : offer
-          ? { discounts: [{ promotion_code: offer.promotionCodeId }] }
-          : {}),
+      ...(discounts ? { discounts } : {}),
       // An unfinished checkout (often a declined card) expires after an hour, and the
       // checkout.session.expired webhook emails its recovery link while the intent is fresh.
       expires_at: Math.floor(Date.now() / 1000) + CHECKOUT_EXPIRES_AFTER_SECONDS,
-      after_expiration: { recovery: { enabled: true } },
-      success_url: `${appUrl}${withQuery(returnPath, "billing", "success")}`,
+      // Not for a custom plan: a recovery link would outlive a revoked offer.
+      ...(customPlan ? {} : { after_expiration: { recovery: { enabled: true } } }),
+      success_url: `${appUrl}${withQuery(returnPath, "billing", customPlan ? "custom" : "success")}`,
       cancel_url: `${appUrl}${withQuery(returnPath, "billing", "cancelled")}`,
     });
 
@@ -288,6 +324,13 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { error: "Unable to create checkout session" },
         { status: 500 },
+      );
+    }
+
+    if (customPlan && !(await claimCustomPlanCheckout(stripe, customPlan, checkoutSession.id))) {
+      return NextResponse.json(
+        { error: "This code was just used or withdrawn. Refresh the page and try again." },
+        { status: 409 },
       );
     }
 
@@ -320,6 +363,7 @@ async function createPlanChangeSession(
     returnPath,
     plan,
     interval,
+    customPlan,
   }: {
     customerId: string;
     subscriptionId: string;
@@ -328,6 +372,7 @@ async function createPlanChangeSession(
     returnPath: string;
     plan: string;
     interval: BillingInterval;
+    customPlan: CustomPlan | null;
   }
 ) {
   const subscription = await stripe.subscriptions.retrieve(subscriptionId, { expand: ["discounts.source.coupon"] });
@@ -338,6 +383,11 @@ async function createPlanChangeSession(
   if (item.price.id === priceId) {
     return NextResponse.json({ error: "You're already on this plan" }, { status: 409 });
   }
+  // The portal keeps a subscription's discount across a plan change and can't drop it, which would
+  // take a percentage off the agreed price.
+  if (customPlan && (subscription.discounts ?? []).length > 0) {
+    return NextResponse.json({ error: CUSTOM_PLAN_DISCOUNT_MESSAGE }, { status: 409 });
+  }
 
   try {
     await releaseFinishedSubscriptionSchedule(stripe, subscription);
@@ -347,13 +397,13 @@ async function createPlanChangeSession(
   }
 
   // Pro subscribers moving to Creator during a sale get its coupon here, like a new checkout does.
-  const sale = await planChangeSale(stripe, subscription, plan, interval);
+  const sale = customPlan ? null : await planChangeSale(stripe, subscription, plan, interval);
 
   // Back to where the change started (an over-the-limit video on Home), Settings by default.
   const returnUrl = `${appUrl}${returnPath}`;
-  const confirmChange = (discounted: boolean) =>
+  const confirmChange = async (discounted: boolean) =>
     stripe.billingPortal.sessions.create({
-      ...accountPortalConfiguration(),
+      ...(customPlan ? await customPlanPortal(stripe, customPlan, priceId) : accountPortalConfiguration()),
       customer: customerId,
       return_url: returnUrl,
       flow_data: {
@@ -365,7 +415,7 @@ async function createPlanChangeSession(
         },
         after_completion: {
           type: "redirect",
-          redirect: { return_url: `${appUrl}${withQuery(returnPath, "billing", "upgraded")}` },
+          redirect: { return_url: `${appUrl}${withQuery(returnPath, "billing", customPlan ? "custom" : "upgraded")}` },
         },
       },
     });
@@ -382,6 +432,11 @@ async function createPlanChangeSession(
     }
     return NextResponse.json({ url: portalSession.url });
   } catch (error) {
+    if (customPlan) {
+      // The plain portal can't offer a custom plan, so opening it would strand them there.
+      console.error("Failed to create the custom plan portal session", error);
+      return NextResponse.json({ error: CUSTOM_PLAN_CHANGE_FAILED_MESSAGE }, { status: 502 });
+    }
     // Portal configs without plan switching enabled reject the flow; the plain
     // portal still lets the customer manage their subscription.
     console.error("Failed to create plan change portal session", error);

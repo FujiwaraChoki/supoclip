@@ -52,7 +52,7 @@
     "upgradeDescription": "${price}{period} · {minutes} pro Monat · {resolution} · Videos bis {length}",
     "choose": "{name} wählen",
     "actionFailed": "Die Abrechnung konnte nicht geöffnet werden",
-    "usageMinutesOf": "{used} / {limit} Min. genutzt",
+    "usageMinutesOf": "{used, number} / {limit, number} Min. genutzt",
     "usageMinutes": "{used} Min. genutzt",
     "minutesThisMonth": "{used} Minuten Video diesen Monat geschnitten",
     "leftRefresh": "Noch {left} Video · erneuert sich am {date}",
@@ -110,7 +110,8 @@
     "teamPriceMonthly": "${price}/Monat + ${extraPrice}/Zusatzplatz",
     "teamPriceYearly": "${price}/Jahr + ${extraPrice}/Zusatzplatz",
     "teamSummary": "Enthält {seats} Plätze und {hours} gemeinsame Stunden/Monat. Jeder Zusatzplatz fügt +{extraHours} Stunden hinzu.",
-    "createTeamCta": "Team einrichten"
+    "createTeamCta": "Team einrichten",
+    "custom": "Individuell"
   },
   "links": {
     "agentsTitle": "Agenten & API",
