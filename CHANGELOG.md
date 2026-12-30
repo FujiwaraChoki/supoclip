@@ -7,6 +7,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 ## 2026-12-30
 
 - **Fixed:** If you once opened a checkout or had a subscription that ended, subscribing again on the website now opens the current checkout, with the right prices and tax for your country. Running subscriptions don't change. ([#862](https://github.com/FujiwaraChoki/supoclip/pull/862))
+- **New:** On Creator, you can now clip all of a long video you upload, not just one part of it. Add a file over your per-video limit and choose **Clip all**: SupoClip splits it into parts of about an hour and clips them one after another, as it already does for long links. You see how many minutes it uses before the upload starts. ([#864](https://github.com/FujiwaraChoki/supoclip/pull/864))
 
 ## 2026-12-29
 

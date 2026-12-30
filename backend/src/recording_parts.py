@@ -1,6 +1,6 @@
 """Clip a whole long video in parts: a recording session (docs/whole-video-parts.md).
 
-A video longer than the plan's per-video limit can be clipped whole, as a row
+A video longer than the plan's per-video limit, linked or uploaded, can be clipped whole, as a row
 of parts. ``POST /tasks/`` with ``source.parts = "all"`` creates part 1 at once
 and a ``live_sessions`` row with ``kind = 'recording'``. The cron step that
 follows live streams (``live_sessions.advance_live_sessions``) creates the rest
@@ -26,7 +26,9 @@ KIND_LIVE = "live"
 KIND_RECORDING = "recording"
 # ``source.parts`` on ``POST /tasks/``.
 PARTS_ALL = "all"
-# Platforms a recording session can follow (the ``live_sessions.platform`` check).
+# ``live_sessions.platform`` of a session over an uploaded file.
+UPLOAD_PLATFORM = "upload"
+# Links a recording session can follow; uploads are the other source (the ``live_sessions.platform`` check).
 RECORDING_PLATFORMS = frozenset({"youtube", "twitch", "kick"})
 # Parts one cron step creates for one session. Every part runs a metadata
 # preflight, so a long video is spread over a few one-minute steps.
@@ -63,6 +65,9 @@ class RecordingPart:
 
     session_id: str
     part: PlannedPart
+    # An uploaded file's length, measured once when the session was made. Its bytes never change, and the
+    # machine running the cron may not be able to read them, so no part measures the file again.
+    upload_seconds: Optional[float] = None
 
 
 def plan_parts(duration: float, part_seconds: float, max_seconds: float, overlap: float) -> list[PlannedPart]:
@@ -73,7 +78,8 @@ def plan_parts(duration: float, part_seconds: float, max_seconds: float, overlap
     limit), overlap included. A short tail joins the part before it when that
     still fits, so a 3h05 video is never a 3h part and a 5-minute part.
     """
-    duration = float(duration)
+    # Whole milliseconds, like every part's end: a file's 28800.0213 s must not leave a sliver for one more part.
+    duration = round(float(duration), 3)
     if not math.isfinite(duration) or duration <= 0:
         return []
     max_seconds = float(max_seconds) if max_seconds and max_seconds > 0 else duration
