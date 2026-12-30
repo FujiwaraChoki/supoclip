@@ -52,6 +52,7 @@ from ..clip_source_map import (
     trim_source_ranges,
 )
 
+from ..media.render_check import scores_before
 from ..media_storage import MediaStorage
 from ..youtube_source import (
     SourceCoverageError,
@@ -1131,6 +1132,8 @@ class ClipEditingMixin:
                     "shareability_score": clip.get("shareability_score", 0),
                     "hook_type": clip.get("hook_type"),
                     "hook_title": clip.get("hook_title"),
+                    # Lowered for a poor render only: the new one is judged on its own.
+                    **await run_in_thread(self._scores_before_check, clip),
                     "broll": broll,
                     **workflow_fields,
                     **fx_keys,
@@ -2342,6 +2345,13 @@ class ClipEditingMixin:
             "edit_fx_warp": sidecar["applied_warp"],
             "fleece_plan": sidecar["fleece_plan"],
         }
+
+    @staticmethod
+    def _scores_before_check(clip: Dict[str, Any]) -> Dict[str, int]:
+        file_path = clip.get("file_path")
+        if not isinstance(file_path, str) or not file_path:
+            return {}
+        return scores_before(clip, MediaStorage().local_path(file_path, metadata_only=True))
 
     @staticmethod
     def _get_clip_broll(clip: Dict[str, Any]) -> list[dict]:
