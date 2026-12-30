@@ -68,14 +68,29 @@ export async function resolveCheckoutAccount(
   owner: BillingOwner,
   accountId: string,
   clientFor: (accountId: string) => Promise<Stripe>,
-): Promise<{ accountId: string; customerId?: string; retired?: RetiredStripeCustomer }> {
+): Promise<{
+  accountId: string;
+  customerId?: string;
+  retired?: RetiredStripeCustomer;
+  existingSubscriptionOnly?: boolean;
+}> {
   const customerId = owner.stripe_customer_id || undefined;
   const target = checkoutStripeAccountId();
   if (accountId === target || accountId !== sourceStripeAccountId()) return { accountId, customerId };
   if (!customerId) return { accountId: target };
   const client = await clientFor(accountId);
-  if (await findBlockingSubscription(client, customerId)) return { accountId, customerId };
+  if (await findBlockingSubscription(client, customerId)) {
+    return { accountId, customerId, existingSubscriptionOnly: true };
+  }
   return { accountId: target, retired: { customerId, subscriptionId: owner.stripe_subscription_id, client } };
+}
+
+/**
+ * Call before anything new is sold. If the source account was picked for a subscription that is
+ * gone by now, this checkout stops with the retryable error; the next click opens the right account.
+ */
+export function assertNewCheckoutAllowed(): void {
+  if (stripeAccountContext()?.existingSubscriptionOnly) throw new BillingAccountUnavailableError();
 }
 
 /** The customer this checkout may charge; null while the stored one belongs to the account being left. */
@@ -175,15 +190,34 @@ async function replaceRetiredCustomer(
 /**
  * A checkout on the old account was paid by a user who has already moved, through an old recovery
  * link. The app can't use that subscription and doesn't guess what to do with the money: it is
- * reported for someone to settle in Stripe. Never throws, so Stripe doesn't send the event again.
+ * recorded and reported for someone to settle in Stripe.
+ *
+ * Several events can describe one payment, so the session is claimed in `stripe_webhook_events`.
+ * That row is the record: it is written first and stays when the report can't be sent. If it can't
+ * be written this throws, and Stripe sends the event again. Find them all with
+ * `SELECT id, created_at FROM stripe_webhook_events WHERE type = 'retired_checkout_paid'`;
+ * the ID is `retired_checkout_paid:<account>:<checkout session>`.
  */
 export async function reportRetiredCheckout(
+  prisma: PrismaClient,
   userId: string,
   ownerAccountId: string | null | undefined,
   sessionId: string,
 ): Promise<void> {
   const accountId = stripeAccountContext()?.accountId;
   if (!accountId || !ownerAccountId || ownerAccountId === accountId || accountId === checkoutStripeAccountId()) return;
+  try {
+    await prisma.stripeWebhookEvent.create({
+      data: {
+        id: `retired_checkout_paid:${accountId}:${sessionId}`,
+        type: "retired_checkout_paid",
+        status: "processed",
+      },
+    });
+  } catch (error) {
+    if ((error as { code?: string }).code === "P2002") return;
+    throw error;
+  }
   const error = new Error("A checkout was paid on the previous Stripe account after its user moved; settle it by hand");
   error.name = "RetiredCheckoutPaidError";
   console.error(error.message, { sessionId });

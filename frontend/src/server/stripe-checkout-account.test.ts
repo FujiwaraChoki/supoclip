@@ -198,6 +198,7 @@ function subscription(owner: string, status: string, extra: Row = {}): Row {
 let user: Row;
 let affiliate: { findUnique: ReturnType<typeof vi.fn> };
 let migration: Row | null;
+let webhookRows: Row[];
 let old: ReturnType<typeof account>;
 let current: ReturnType<typeof account>;
 
@@ -221,6 +222,7 @@ beforeEach(() => {
   old = account(OLD);
   current = account(NEW);
   migration = null;
+  webhookRows = [];
   user = {
     id: "user-1", email: "buyer@example.com", plan: "free", subscription_status: "inactive",
     subscription_provider: null, stripe_customer_id: `cus_${OLD}_1`, stripe_account_id: null,
@@ -234,7 +236,13 @@ beforeEach(() => {
     userAcquisition: { findUnique: async () => null },
     affiliate,
     stripeAccountMigration: { findUnique: async () => migration },
-    stripeWebhookEvent: { create: async () => ({}) },
+    stripeWebhookEvent: {
+      create: async ({ data }: { data: Row }) => {
+        if (webhookRows.some((row) => row.id === data.id)) throw Object.assign(new Error("Unique"), { code: "P2002" });
+        webhookRows.push(data);
+        return data;
+      },
+    },
     $transaction: async (run: (tx: unknown) => unknown) => {
       const before = { ...user };
       try {
@@ -409,6 +417,57 @@ describe("which account a checkout opens in", () => {
     await expect(response.json()).resolves.toMatchObject({ code: "existing_subscription_needs_payment" });
     expect(current.client.customers.create).not.toHaveBeenCalled();
     expect(user.stripe_customer_id).toBe(`cus_${OLD}_1`);
+  });
+
+  // Runs between the pick of the account and the route's own work: the route reads the user first.
+  function afterRouting(change: () => void) {
+    const users = mocks.db.user as ReturnType<typeof table>;
+    const find = users.findUnique;
+    users.findUnique = async (args) => {
+      users.findUnique = find;
+      change();
+      return find(args);
+    };
+  }
+
+  it.each([
+    ["incomplete", "incomplete_expired", {}],
+    ["active", "canceled", {}],
+    // The row has lost its customer too, so the route would create one in the picked account.
+    ["incomplete", "incomplete_expired", { stripe_customer_id: null }],
+  ])("sells nothing on the old account when its %s subscription becomes %s meanwhile (%o)", async (from, to, row) => {
+    const ending = subscription(OLD, from);
+    old.subscriptions.push(ending);
+    afterRouting(() => {
+      ending.status = to;
+      Object.assign(user, row);
+    });
+
+    const response = await checkout();
+
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toEqual({ error: "Billing account is temporarily unavailable" });
+    expect(old.client.checkout.sessions.create).not.toHaveBeenCalled();
+    expect(old.client.customers.create).not.toHaveBeenCalled();
+
+    await expectNewCheckout(await checkout());
+  });
+
+  it("opens no checkout for a paid plan in the database whose subscription ends meanwhile", async () => {
+    const ending = subscription(OLD, "active");
+    old.subscriptions.push(ending);
+    Object.assign(user, {
+      plan: "pro", subscription_status: "active", subscription_provider: "stripe", stripe_subscription_id: ending.id,
+    });
+    afterRouting(() => {
+      ending.status = "canceled";
+    });
+
+    // The plan change only ever opens the portal, also for an ended subscription.
+    await expect((await checkout("scale")).json()).resolves.toEqual({ url: `https://portal.example/${OLD}` });
+    expect(old.client.checkout.sessions.create).not.toHaveBeenCalled();
+
+    await expectNewCheckout(await checkout("scale"));
   });
 
   it("opens the new account for a brand-new user without asking the old one", async () => {
@@ -682,6 +741,49 @@ describe("late events from the old account after the move", () => {
     await expect(deliver(OLD, "checkout.session.completed", paid)).resolves.toBeUndefined();
 
     expectNothingChanged(before);
+    // The payment can still be found in the database.
+    expect(webhookRows).toEqual([
+      { id: `retired_checkout_paid:${OLD}:cs_late`, type: "retired_checkout_paid", status: "processed" },
+    ]);
+  });
+
+  it("fails the webhook when the payment can't be recorded, so Stripe sends it again", async () => {
+    old.subscriptions.push(subscription(OLD, "active"));
+    old.sessions.push(paid);
+    const events = mocks.db.stripeWebhookEvent as { create: () => Promise<unknown> };
+    const create = events.create;
+    events.create = async () => {
+      throw new Error("Database connection lost");
+    };
+
+    await expect(deliver(OLD, "checkout.session.completed", paid)).rejects.toThrow("Database connection lost");
+    expect(mocks.captureException).not.toHaveBeenCalled();
+
+    events.create = create;
+    await deliver(OLD, "checkout.session.completed", paid);
+    expect(mocks.captureException).toHaveBeenCalledOnce();
+  });
+
+  it("reports a payment for a price the app doesn't know, and grants nothing", async () => {
+    old.subscriptions.push(subscription(OLD, "active", { items: { data: [{ id: "si_1", price: { id: "price_retired" } }] } }));
+    old.sessions.push(paid);
+    const before = { ...user };
+
+    await deliver(OLD, "checkout.session.completed", paid);
+
+    expectNothingChanged(before);
+    expect(mocks.captureException).toHaveBeenCalledOnce();
+    expect(webhookRows).toHaveLength(1);
+  });
+
+  it("does not report a session that isn't paid yet", async () => {
+    old.subscriptions.push(subscription(OLD, "active"));
+    old.sessions.push({ ...paid, payment_status: "unpaid" });
+
+    await deliver(OLD, "checkout.session.completed", { ...paid, payment_status: "unpaid" });
+
+    expect(mocks.captureException).not.toHaveBeenCalled();
+    expect(webhookRows).toEqual([]);
   });
 
   it("leaves people with a transfer to the migration ledger", async () => {
@@ -692,5 +794,41 @@ describe("late events from the old account after the move", () => {
     await deliver(OLD, "checkout.session.completed", paid);
 
     expect(mocks.captureException).not.toHaveBeenCalled();
+  });
+});
+
+describe("a checkout paid on the old account by someone who is still there", () => {
+  const paid = {
+    id: "cs_own", mode: "subscription", payment_status: "paid", customer: `cus_${OLD}_1`,
+    subscription: `sub_${OLD}_1`, metadata: { userId: "user-1" },
+  };
+
+  // Old rows never stored their account; that means the source account.
+  it.each([null, OLD])("becomes their plan and is not reported (stored account %s)", async (stored) => {
+    user.stripe_account_id = stored;
+    old.subscriptions.push(subscription(OLD, "active"));
+    old.sessions.push(paid);
+
+    await deliver(OLD, "checkout.session.completed", paid);
+
+    expect(user).toMatchObject({
+      plan: "pro", subscription_status: "active", stripe_customer_id: `cus_${OLD}_1`,
+      stripe_account_id: OLD, stripe_subscription_id: `sub_${OLD}_1`,
+    });
+    expect(mocks.captureException).not.toHaveBeenCalled();
+    expect(webhookRows).toEqual([]);
+  });
+
+  it.each([null, OLD])("binds and grants nothing for an unknown price (stored account %s)", async (stored) => {
+    user.stripe_account_id = stored;
+    old.subscriptions.push(subscription(OLD, "active", { items: { data: [{ id: "si_1", price: { id: "price_retired" } }] } }));
+    old.sessions.push(paid);
+    const before = { ...user };
+
+    await deliver(OLD, "checkout.session.completed", paid);
+
+    expect(user).toEqual(before);
+    expect(mocks.captureException).not.toHaveBeenCalled();
+    expect(webhookRows).toEqual([]);
   });
 });

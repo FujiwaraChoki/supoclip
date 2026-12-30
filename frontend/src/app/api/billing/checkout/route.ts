@@ -4,6 +4,7 @@ import { accountPortalConfiguration } from "@/lib/stripe-accounts";
 import { stripeAccountsEnabled } from "@/lib/stripe-accounts";
 import { billingAccountRoute } from "@/server/stripe-account-routing";
 import {
+  assertNewCheckoutAllowed,
   checkoutCustomerId,
   createCheckoutCustomer,
   findBlockingSubscription,
@@ -198,6 +199,9 @@ export async function POST(request: Request) {
         return planChange;
       }
     }
+
+    // Everything below sells a new subscription.
+    assertNewCheckoutAllowed();
 
     // A typed code must be valid; a code from the signup ?ref= link is applied when it matches one.
     let offer: CreatorOffer | null = null;

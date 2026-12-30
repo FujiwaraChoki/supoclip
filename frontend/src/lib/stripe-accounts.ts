@@ -18,6 +18,8 @@ export type StripeAccountContext = {
   customerId?: string;
   /** Checkout only: the stored customer belongs to the source account and is being replaced. */
   retired?: RetiredStripeCustomer;
+  /** Checkout only: the source account was picked for a running subscription, so nothing new is sold in it. */
+  existingSubscriptionOnly?: boolean;
 };
 const scope = new AsyncLocalStorage<StripeAccountContext>();
 const clients = new Map<

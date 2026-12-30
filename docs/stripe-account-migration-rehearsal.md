@@ -14,6 +14,7 @@ Having a customer in the source account does not keep a user there. When a user 
 - **One is in `CHECKOUT_BLOCKING_STATUSES`** (also `past_due`, or set to cancel at the period end): they stay on the source for the plan change, portal, cancellation and payment recovery.
 - **None is:** the checkout opens in the checkout account. A creator code is checked first. Then open source sessions are expired, the subscriptions are read again, a customer is created, and the stored customer is replaced if the row still names what was read. If the row still granted a plan from the ended subscription, that plan ends in the same transaction, which also gives an approved creator their free Pro back.
 - **The source can't be read, before or during the checkout:** 503 "Billing account is temporarily unavailable". The user's customer, plan and account stay as they were. Source sessions that were already expired stay closed.
+- **The subscription that kept them on the source ends during the checkout:** the same 503. No new session is created on the source; the next click opens the checkout account.
 
 All subscriptions are listed and their statuses compared in the app. One query per status can miss a subscription that changes status between two of them.
 
@@ -23,7 +24,16 @@ Two checkouts started at the same moment charge the same stored customer (a seco
 
 After the move the row no longer names the source customer. Late source events (deletions, invoices, refunds, disputes) find no user and change nothing; creator commission is still reversed, because it is found by charge. The source customer keeps the app's user ID in its metadata, so it can be found in Stripe. The portal shows only the new account's invoices, and a later email change no longer updates the old customer.
 
-A recovery link of an expired source session reopens Checkout there for up to 30 days. The app no longer emails such links. If one is paid after the user moved, the webhook changes nothing, in Stripe or in the app, and reports a `RetiredCheckoutPaidError` once to error tracking, with the session ID. Someone has to settle it in Stripe: refund and cancel it, or agree something else with the customer. It keeps renewing until then. If one is paid by someone who has not moved, it becomes their subscription on the source, as before.
+A recovery link of an expired source session reopens Checkout there for up to 30 days. The app no longer emails such links. If one is paid after the user moved, the webhook changes no subscription, customer or plan, also when the app doesn't know the price. It records the payment and reports a `RetiredCheckoutPaidError` to error tracking, once per session however many events Stripe sends. Someone has to settle it in Stripe: refund and cancel it, or agree something else with the customer. It keeps renewing until then. If one is paid by someone who has not moved, it becomes their subscription on the source, as before.
+
+The record is a row in `stripe_webhook_events`. It is written before the report and kept if the report fails, so this lists every such payment, also those error tracking never got:
+
+```sql
+SELECT id, created_at FROM stripe_webhook_events
+WHERE type = 'retired_checkout_paid' ORDER BY created_at DESC;
+```
+
+The ID is `retired_checkout_paid:<account>:<checkout session>`; the session in Stripe names the user in its metadata. The row says that it happened, not whether it was settled: check the subscription in Stripe. If the row can't be written, the webhook fails and Stripe sends the event again.
 
 The database stores account ownership and a revisioned migration ledger. Entitlement updates check expected ownership transactionally. Activation requires a paid invoice, the original source paid-through time, and fresh proof that the source cannot renew. Current-account events use the existing billing policy. Old source events cannot overwrite a migrated subscription. Cancellation intent is durable across API outages; the replacement must be stopped and read back before a staging hold is released. Failed payment/SCA exposes only the authenticated staged subscription’s current unpaid Stripe-hosted invoice, where the customer can complete authentication or pay. It does not activate the import or open another Checkout. Paid invoices wait for reconciliation; mismatched references fail closed. Verified full refunds/disputes/fraud warnings on the operation’s exact invoice-linked subscription hold the operation and stop a staged replacement for review. Partial refunds, unrelated charges and old subscription charges cannot cancel the current subscription. Top-ups keep independent revocation. Migration-owned events bypass ordinary notifications.
 

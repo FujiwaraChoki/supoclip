@@ -47,6 +47,7 @@ export async function withUserBillingAccount<T>(
   let recoverySubscriptionId: string | undefined;
   let customerId = user.stripe_customer_id || undefined;
   let retired: RetiredStripeCustomer | undefined;
+  let existingSubscriptionOnly: boolean | undefined;
   if (row) {
     const migration = migrationRecord(row);
     if (
@@ -93,11 +94,15 @@ export async function withUserBillingAccount<T>(
       }
     }
   } else if (action === "checkout") {
-    ({ accountId, customerId, retired } = await resolveCheckoutAccount(user, accountId, clientFor));
+    ({ accountId, customerId, retired, existingSubscriptionOnly } = await resolveCheckoutAccount(
+      user,
+      accountId,
+      clientFor,
+    ));
   }
   const client = await clientFor(accountId);
   return runWithStripeAccount(
-    { accountId, client, recoveryOnly, recoverySubscriptionId, customerId, retired },
+    { accountId, client, recoveryOnly, recoverySubscriptionId, customerId, retired, existingSubscriptionOnly },
     callback,
   );
 }

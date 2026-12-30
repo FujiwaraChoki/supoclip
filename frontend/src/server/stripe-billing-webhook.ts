@@ -185,7 +185,8 @@ async function handleCheckoutCompleted(session: Stripe.Checkout.Session, analyti
   }
   const stripe = getServerStripeClient();
   const subscription = await stripe.subscriptions.retrieve(subscriptionId);
-  if (stripeAccountsEnabled() && !getPaidSubscriptionPlan(subscription)) return;
+  // With several accounts, a price the app doesn't know never binds or grants anything.
+  const activates = !stripeAccountsEnabled() || getPaidSubscriptionPlan(subscription) !== null;
 
   let userId = session.metadata?.userId ?? null;
   if (!userId) {
@@ -208,13 +209,14 @@ async function handleCheckoutCompleted(session: Stripe.Checkout.Session, analyti
 
   if (userId) {
     if (stripeAccountsEnabled()) {
-      if (!(await bindAccountCheckout(userId, customerId, subscriptionId))) {
+      if (!activates || !(await bindAccountCheckout(userId, customerId, subscriptionId))) {
+        // Whatever was bought: a payment on the account this user has left needs someone to settle it.
         const user = await prisma.user.findUnique({
           where: { id: userId },
           select: { stripe_account_id: true, stripe_migration: { select: { id: true } } },
         });
         if (user && !user.stripe_migration)
-          await reportRetiredCheckout(userId, user.stripe_account_id, session.id);
+          await reportRetiredCheckout(prisma, userId, user.stripe_account_id, session.id);
         return;
       }
     } else
@@ -226,6 +228,7 @@ async function handleCheckoutCompleted(session: Stripe.Checkout.Session, analyti
         },
       });
   }
+  if (!activates) return;
 
   await upsertSubscriptionState(subscription);
 

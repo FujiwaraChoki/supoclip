@@ -18,6 +18,11 @@ import {
 } from "../src/lib/stripe-accounts";
 import { syncSubscriptionUpdate } from "../src/server/stripe-subscription-sync";
 
+const captureException = vi.hoisted(() => vi.fn());
+vi.mock("../src/server/posthog", () => ({
+  getPostHogServer: () => ({ captureExceptionImmediate: captureException }),
+}));
+
 const address = process.env.TEST_MIGRATION_DATABASE_URL;
 if (
   !address ||
@@ -720,5 +725,54 @@ describe("replacing an old customer at checkout, in the real database", () => {
     });
     await expect(move()).rejects.toThrow("being verified");
     expect((await db.user.findUniqueOrThrow({ where: { id: "old_user" } })).stripe_customer_id).toBe("cus_old");
+  });
+});
+
+describe("a checkout paid on the source account after its user moved, in the real database", () => {
+  const session = {
+    id: "cs_test_late", mode: "subscription", payment_status: "paid", customer: "cus_old",
+    subscription: "sub_late", metadata: { userId: "moved_user" },
+  };
+  // The signed handler with its real inbox, dispatching to the real billing code.
+  const paid = async (id: string, type: string) => {
+    dispatched.mockImplementation((event) => dispatchBillingEvent(event));
+    return deliver(source, id, type, session);
+  };
+  const incidents = () => db.stripeWebhookEvent.findMany({ where: { type: "retired_checkout_paid" } });
+
+  beforeEach(async () => {
+    process.env.STRIPE_CHECKOUT_ACCOUNT_ID = destination;
+    captureException.mockReset().mockResolvedValue(undefined);
+    await db.user.create({ data: { id: "moved_user", name: "Synthetic", email: "moved@example.invalid", stripe_account_id: destination, stripe_customer_id: "cus_new", plan: "free" } });
+    subscription(source, "sub_late", "price_source", paidThrough);
+    vi.spyOn(client(source).checkout.sessions, "retrieve").mockResolvedValue(session as never);
+  });
+  afterEach(() => {
+    delete process.env.STRIPE_CHECKOUT_ACCOUNT_ID;
+    dispatched.mockReset().mockResolvedValue(undefined);
+  });
+
+  test("two events of one payment make one incident", async () => {
+    const before = await db.user.findUniqueOrThrow({ where: { id: "moved_user" } });
+    expect((await paid("evt_async", "checkout.session.async_payment_succeeded")).status).toBe(200);
+    expect((await paid("evt_completed", "checkout.session.completed")).status).toBe(200);
+    expect(captureException).toHaveBeenCalledOnce();
+    expect(await incidents()).toMatchObject([{ id: `retired_checkout_paid:${source}:cs_test_late`, status: "processed" }]);
+    expect(await db.user.findUniqueOrThrow({ where: { id: "moved_user" } })).toEqual(before);
+  });
+  test("so do two that arrive at the same moment", async () => {
+    const responses = await Promise.all([
+      paid("evt_async", "checkout.session.async_payment_succeeded"),
+      paid("evt_completed", "checkout.session.completed"),
+    ]);
+    expect(responses.map((response) => response.status)).toEqual([200, 200]);
+    expect(captureException).toHaveBeenCalledOnce();
+    expect(await incidents()).toHaveLength(1);
+  });
+  test("a report that can't be sent leaves the incident in the table", async () => {
+    captureException.mockRejectedValue(new Error("Error tracking is down"));
+    expect((await paid("evt_async", "checkout.session.async_payment_succeeded")).status).toBe(200);
+    expect((await paid("evt_completed", "checkout.session.completed")).status).toBe(200);
+    expect(await incidents()).toHaveLength(1);
   });
 });
