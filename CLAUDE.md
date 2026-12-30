@@ -189,6 +189,7 @@ PostgreSQL 15. Schema in `init.sql`. Mixed naming conventions:
 | `src/workflows/` | Workflows (series, topic, recap, trailer): contracts, options/gate, units, outline, planners, solvers |
 | `src/services/ai_edit_service.py` | Studio AI editing: Sonnet 5.5 plans typed operations, applied and validated here |
 | `src/workers/ai_worker.py` | Light ARQ worker for AI edits (`supoclip_ai` queue, own container) |
+| `src/media/upload_section.py` | One part of a stored upload, read from the bucket by ranges, for workers without the file |
 | `src/live_source.py` | Live streams: live links, the recording a live part is cut from (in-progress VOD / YouTube DVR) |
 | `src/live_sessions.py` | Continuous live clipping: sessions, the `advance_live_sessions` cron step, part tasks |
 | `src/broll.py` | Pexels API B-roll integration |
@@ -211,8 +212,8 @@ PostgreSQL 15. Schema in `init.sql`. Mixed naming conventions:
 
 **Task lifecycle:**
 - `POST /tasks/` — Create task, enqueue to worker (returns task_id); optional `workflow`, `workflow_options`, `instructions`, `source.start_seconds`/`source.end_seconds` (clip one part of a video over the plan's per-video limit; `source_range.py`)
-- `POST /tasks/source-check` — Length of a pasted link vs. the plan's per-video limit, nothing charged (home form asks on paste); live/processing streams answer 422 `SOURCE_IS_LIVE`/`SOURCE_PROCESSING`; `parts_offer` when the whole video can be clipped in parts
-- `POST /tasks/` with `source.parts = "all"` — a video over the limit clipped whole in ~1 h parts (Creator, `whole_video_parts` flag; `recording_parts.py`, `docs/whole-video-parts.md`): part 1 at once, the live-session cron adds the rest
+- `POST /tasks/source-check` — Length of a pasted link vs. the plan's per-video limit, nothing charged (home form asks on paste); a file is asked about by `duration_seconds` before it is uploaded; live/processing streams answer 422 `SOURCE_IS_LIVE`/`SOURCE_PROCESSING`; `parts_offer` when the whole video can be clipped in parts
+- `POST /tasks/` with `source.parts = "all"` — a video or upload over the limit clipped whole in ~1 h parts (Creator, `whole_video_parts` flag; `recording_parts.py`, `docs/whole-video-parts.md`): part 1 at once, the live-session cron adds the rest
 - `GET /tasks/workflows` — What the user can make on this platform (workflows flag, env gate, limits)
 - `GET /feature-flags` — Feature flags evaluated for the caller and platform
 - `GET /tasks/` — List user tasks, newest first; `limit` (default 50) + `offset` page it, `total_count`/`next_offset` say what is left (`total` stays the page size)

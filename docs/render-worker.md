@@ -30,7 +30,9 @@ combine or a social publish.
   If you use environment keys, include `PEXELS_API_KEY` or `PIXABAY_API_KEY` there too.
   Keep the previous provider key available for saved projects.
 - **Free local disk** for scratch. Allow for the largest source video, its
-  1080p copy and the clips of the jobs that run at once.
+  1080p copy and the clips of the jobs that run at once. A part of a long MP4,
+  MOV, MKV or WebM upload needs only its own share of the file; other formats
+  are downloaded whole.
 
 ## Push dispatch (optional)
 
@@ -86,7 +88,9 @@ waiting job holds no worker slot. If the API restarts mid-copy, the scheduler's
 `copy_pending_uploads` job finishes it within about a minute. If the copy has
 not arrived after `UPLOAD_COPY_WAIT_SECONDS` (30 minutes), the task fails with a
 message asking for a new upload, and its minutes are released. Uploads sent
-straight to the bucket by the browser are never delayed.
+straight to the bucket by the browser are never delayed. When a task clips one part of
+an upload, the worker reads only that part from the bucket
+([whole-video-parts.md](whole-video-parts.md#uploads)).
 
 **Editor.** Sessions, drafts and jobs are rows. Saving a draft is one
 compare-and-swap on its revision; it does not touch the bucket or any file.

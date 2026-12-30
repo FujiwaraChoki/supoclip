@@ -141,12 +141,12 @@ from ...live_source import (
     LiveSourceError, LiveStream, LiveWindow, live_channel_url, measure_recording_edge, resolve_live_stream, window_for,
 )
 from ...live_sessions import (
-    LivePart, find_active_session, live_clipping_allowed, part_options, session_parts, start_recording_session,
-    start_session,
+    ENDED, LivePart, find_active_session, live_clipping_allowed, part_options, session_for_task, session_parts,
+    start_recording_session, start_session,
 )
 from ...recording_parts import (
-    KIND_RECORDING, MAX_PARTS, PARTS_ALL, RECORDING_PLATFORMS, RecordingPart, part_length, plan_recording,
-    recording_offer,
+    KIND_RECORDING, MAX_PARTS, PARTS_ALL, RECORDING_PLATFORMS, UPLOAD_PLATFORM, RecordingPart, part_length,
+    plan_recording, recording_offer,
 )
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/tasks", tags=["tasks"])
@@ -1151,6 +1151,21 @@ async def _source_facts(request: Request, db, user_id: str, team_id: Optional[st
     return facts
 
 
+def _is_upload(url: Any) -> bool:
+    return isinstance(url, str) and url.startswith("upload://")
+
+
+async def _upload_facts(db, user_id: str, url: str) -> Dict[str, Any]:
+    """Length of a file this account uploaded, read from its headers (nothing charged)."""
+    if await foreign_upload(db, url, user_id):
+        raise HTTPException(status_code=404, detail="Video file not found")
+    return {
+        "source_type": UPLOAD_PLATFORM,
+        "title": None,
+        "duration_seconds": float(await _preflight_upload_source(url, user_id, None, db)),
+    }
+
+
 def _whole_video_parts_info(session_id: str, planned, part_seconds: float, duration: float) -> Dict[str, Any]:
     return {
         "session_id": session_id,
@@ -1200,17 +1215,21 @@ async def _create_whole_video(
         source_type = VideoService.determine_source_type(url)
     except ValueError as exc:
         raise _source_type_error(exc) from None
-    if source_type not in RECORDING_PLATFORMS:
+    uploaded = _is_upload(url)
+    if source_type not in RECORDING_PLATFORMS and not uploaded:
         raise HTTPException(
             status_code=422,
-            detail="Clipping a whole video in parts works with YouTube, Twitch and Kick links. Pick a part of an upload.",
+            detail="Clipping a whole video in parts works with YouTube, Twitch and Kick links, and uploaded videos.",
         )
     if source_type == "youtube":
         url = canonical_youtube_url(url) or url
-    facts = await _source_facts(request, db, user_id, team_id, url, source_type, admit=False)
+    if uploaded:
+        facts = await _upload_facts(db, user_id, url)
+    else:
+        facts = await _source_facts(request, db, user_id, team_id, url, source_type, admit=False)
     duration = float(facts["duration_seconds"])
     title = raw_source.get("title") or facts.get("title")
-    limit = summary.get("max_youtube_duration_seconds")
+    limit = summary.get("max_upload_duration_seconds" if uploaded else "max_youtube_duration_seconds")
     body = {key: value for key, value in data.items() if key != "source"}
     source = {key: value for key, value in raw_source.items() if key != "parts"}
     source["url"] = url
@@ -1220,6 +1239,7 @@ async def _create_whole_video(
         # The plan takes this video whole: an ordinary task.
         return await _create_task(
             _BodyRequest(request, {**body, "source": source}, idempotency_key), db, attempt, auth_ctx=auth_ctx,
+            upload_seconds=duration if uploaded else None,
         )
 
     config = get_config()
@@ -1227,20 +1247,27 @@ async def _create_whole_video(
     planned = plan_recording(duration, part_seconds, config.live_follow_overlap_seconds)
     if not planned or len(planned) > MAX_PARTS:
         raise HTTPException(status_code=422, detail={
-            **video_too_long_detail(duration, limit, platform=source_type.title()),
+            **video_too_long_detail(duration, limit, **(
+                {"upload": True} if uploaded else {"platform": source_type.title()}
+            )),
             "message": f"This video is too long to clip whole (at most {MAX_PARTS} parts). Pick a part of it.",
         })
 
+    platform = UPLOAD_PLATFORM if uploaded else source_type
     recording_id = _recording_id(url, source_type)
-    existing = await find_active_session(db, user_id, team_id, source_type, recording_id)
-    if existing is not None and getattr(existing, "kind", None) == KIND_RECORDING:
-        parts = [part for part in await session_parts(db, str(existing.id)) if part["task_id"]]
+
+    async def already_clipping(session) -> Dict[str, Any]:
+        parts = [part for part in await session_parts(db, str(session.id)) if part["task_id"]]
         return {
             "task_id": parts[0]["task_id"] if parts else None,
-            "parts": _whole_video_parts_info(str(existing.id), planned, part_seconds, duration),
+            "parts": _whole_video_parts_info(str(session.id), planned, part_seconds, duration),
             "already_clipping": True,
             "message": "Already clipping this video in parts",
         }
+
+    existing = await find_active_session(db, user_id, team_id, platform, recording_id)
+    if existing is not None and getattr(existing, "kind", None) == KIND_RECORDING:
+        return await already_clipping(existing)
 
     # Every minute of the video up front: a whole video that runs out halfway helps nobody.
     billing_service = BillingService(db)
@@ -1266,9 +1293,15 @@ async def _create_whole_video(
     response = await _create_task(
         _BodyRequest(request, {**body, "source": first_source}, f"{idempotency_key}:part-1" if idempotency_key else None),
         db, attempt, auth_ctx=auth_ctx, whole_video_part=first.number,
+        upload_seconds=duration if uploaded else None,
     )
+    # A repeated request gets the part 1 it already made. When every other part exists too, its session has
+    # ended; a second session over the same part 1 would make, and charge, those parts again.
+    earlier = await session_for_task(db, response["task_id"])
+    if earlier is not None and earlier.kind == KIND_RECORDING and earlier.status == ENDED:
+        return await already_clipping(earlier)
     session_id = await start_recording_session(
-        db, user_id=user_id, team_id=team_id, platform=source_type, url=url, recording_id=recording_id,
+        db, user_id=user_id, team_id=team_id, platform=platform, url=url, recording_id=recording_id,
         title=title, recording_seconds=duration, part_seconds=part_seconds, options=part_options(data),
         first=first, first_task_id=response["task_id"],
     )
@@ -1303,15 +1336,18 @@ async def _create_task(
     request: Request, db: AsyncSession, attempt: SourceAttempt, *,
     auth_ctx: Optional[AuthContext] = None, live_part: Optional[LivePart] = None,
     recording_part: Optional[RecordingPart] = None, whole_video_part: Optional[int] = None,
+    upload_seconds: Optional[float] = None,
 ):
     """The keyword arguments are only passed internally.
 
     The live-session cron (live_sessions.py) passes them for the parts it adds;
     ``_create_whole_video`` passes ``auth_ctx`` and ``whole_video_part`` for a whole
-    video's first part, whose session doesn't exist yet.
+    video's first part, whose session doesn't exist yet. ``upload_seconds`` is the
+    length of an uploaded file that was already measured.
     """
     if recording_part is not None:
         whole_video_part = recording_part.part.number
+        upload_seconds = recording_part.upload_seconds
     data = await _read_json_object(request)
 
     raw_source = data.get("source")
@@ -1576,7 +1612,7 @@ async def _create_task(
         else:
             if await foreign_upload(db, raw_source["url"], user_id):
                 raise HTTPException(status_code=404, detail="Video file not found")
-            duration_seconds = await _preflight_upload_source(
+            duration_seconds = upload_seconds if upload_seconds is not None else await _preflight_upload_source(
                 raw_source["url"], user_id, whole_video_limit, db
             )
 
@@ -1881,15 +1917,30 @@ async def check_source(request: Request, db: AsyncSession = Depends(get_db)):
     the rest of the form is set up, and a livestream says so up front. These
     are the same checks task creation runs; nothing is stored or charged, and
     creating the task checks again.
+
+    A file is measured in the browser before it is sent: ``{"duration_seconds": n}``
+    without a link answers for an upload that long. A file already uploaded
+    (``upload://``) is measured here.
     """
     data = await _read_json_object(request)
     url = data.get("url")
+    if url is None and data.get("duration_seconds") is not None:
+        seconds = data["duration_seconds"]
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not math.isfinite(seconds) or seconds <= 0:
+            raise HTTPException(status_code=400, detail="duration_seconds must be the video's length in seconds")
+        auth_ctx = await _get_auth_context(request, db)
+        return await _source_check_answer(request, db, auth_ctx, {
+            "source_type": UPLOAD_PLATFORM, "title": None, "duration_seconds": float(seconds),
+        })
     if not isinstance(url, str) or not url.strip() or len(url) > SOURCE_CHECK_URL_MAX_CHARS:
         raise HTTPException(status_code=400, detail="A video link is required")
     url = url.strip()
+    if _is_upload(url):
+        auth_ctx = await _get_auth_context(request, db)
+        await _admit_source_check(auth_ctx.user_id)
+        return await _source_check_answer(request, db, auth_ctx, await _upload_facts(db, auth_ctx.user_id, url))
     if not url.lower().startswith(("http://", "https://")):
-        # Uploads are measured in the browser before they are sent.
-        raise HTTPException(status_code=422, detail="Only video links can be checked")
+        raise HTTPException(status_code=422, detail="Only video links and uploaded videos can be checked")
     auth_ctx = await _get_auth_context(request, db)
     user_id, team_id = auth_ctx.user_id, auth_ctx.team_id
     # A channel page or a YouTube /live page can only be live. With live clipping on it
@@ -1911,10 +1962,17 @@ async def check_source(request: Request, db: AsyncSession = Depends(get_db)):
     if source_type == "youtube":
         url = canonical_youtube_url(url) or url
 
-    summary = await BillingService(db).get_usage_summary(user_id, team_id=team_id)
-    limit = summary.get("max_youtube_duration_seconds")
-
     facts = await _source_facts(request, db, user_id, team_id, url, source_type, admit=True)
+    return await _source_check_answer(request, db, auth_ctx, facts)
+
+
+async def _source_check_answer(request: Request, db, auth_ctx: AuthContext, facts: Dict[str, Any]) -> Dict[str, Any]:
+    """Whether the plan takes a measured video whole and, when it doesn't, the offer to clip it in parts."""
+    user_id, team_id = auth_ctx.user_id, auth_ctx.team_id
+    summary = await BillingService(db).get_usage_summary(user_id, team_id=team_id)
+    limit = summary.get(
+        "max_upload_duration_seconds" if facts["source_type"] == UPLOAD_PLATFORM else "max_youtube_duration_seconds"
+    )
     duration = float(facts["duration_seconds"])
     fits = not limit or duration <= limit
     response = {
@@ -2135,7 +2193,7 @@ async def get_task(
 
 async def _live_session_for_task(db, task_id: str) -> Optional[Dict[str, Any]]:
     """The session (live, or a whole video in parts) this task is a part of, with every part so far."""
-    from ...live_sessions import session_for_task, session_parts, session_public
+    from ...live_sessions import session_public
 
     try:
         row = await session_for_task(db, task_id)

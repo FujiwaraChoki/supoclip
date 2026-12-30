@@ -54,7 +54,7 @@ from ..config import Config, get_config
 from ..transcription_profile import transcription_profile
 from ..youtube_utils import cleanup_downloaded_files, get_youtube_video_id
 from ..youtube_proxy import YouTubeGeoRestrictedError, is_age_restricted_error
-from ..source_range import SourceRange, media_duration, public_range_fields
+from ..source_range import SourceRange, media_duration, public_range_fields, release_part_link
 from ..youtube_source import load_time_map, localize_segment, restore_clip_timeline, transcript_source_for
 from ..clip_cleanup import normalize_clip_cleanup_settings
 from ..clip_duration import clip_duration, validate_clip_length
@@ -363,6 +363,8 @@ class TaskService(ClipEditingMixin):
             shutil.rmtree(range_dir, ignore_errors=True)
         if not video_path:
             return
+        # The section of an upload one edit was rendered from; any other path is left alone.
+        release_part_link(video_path, Path(get_config().temp_dir) / "source-ranges")
 
         if source_type == "youtube":
             try:
