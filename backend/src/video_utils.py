@@ -495,6 +495,24 @@ def create_optimized_clip(
             vertical_plan = None
             caption_y = None
             plan_report: Dict[str, Any] = {}
+            requested_format = reframe_format
+            if reframe_format == "vertical_split":
+                # A stream has one face: its camera goes above the game. Gameplay without a camera has nothing to
+                # split. Both are plain vertical clips from here on; two people keep their own split.
+                from .media.split_camera import plan_split
+
+                verdict, split_layout = plan_split(
+                    active_input_path, src_w, src_h, source=video_path, ranges=effective_keep_ranges,
+                )
+                if verdict != "people":
+                    reframe_format = "vertical"
+                if split_layout is not None:
+                    precomputed_vertical = (split_layout["video_filter"], split_layout["mode"], split_layout["caption_y"])
+                    precomputed_plan_report = {
+                        "split_camera": True,
+                        **{key: split_layout[key] for key in ("kind", "gaming", "foregrounds", "hook_center_y", "camera_boxes")
+                           if split_layout.get(key) is not None},
+                    }
             if reframe_format == "vertical":
                 from .edit_fx.env import aim_enabled
 
@@ -567,7 +585,7 @@ def create_optimized_clip(
                            if plan_report.get("interview_segments") else {}),
                     }
                     layout = layout_report["vertical_layout"]
-                    layout["framing"] = framing_report.for_plan(plan_report, layout["duration"], reframe_format)
+                    layout["framing"] = framing_report.for_plan(plan_report, layout["duration"], requested_format)
                 except Exception as exc:
                     logger.warning("Could not record the vertical layout for the editor: %s", exc)
 
@@ -1923,7 +1941,8 @@ def _render_fx_ladder(
     # 3. none: the legacy render exactly as today, Ken Burns included.
     if level is None:
         legacy_plan = vertical_plan
-        if reframe_format == "vertical" and vertical_plan is not None:
+        # A split's camera layout has no zoom to put back, and planning the clip as plain vertical could lose it.
+        if reframe_format == "vertical" and vertical_plan is not None and not (plan_report or {}).get("split_camera"):
             try:
                 rebuilt_report: Dict[str, Any] = {}
                 video_filter, legacy_mode, _ = build_vertical_filter_plan(
