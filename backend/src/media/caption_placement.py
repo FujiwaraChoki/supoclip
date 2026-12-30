@@ -324,6 +324,7 @@ def _least_covered(
 class TitleClearance:
     """What a classic clip's title keeps off besides faces and our own captions. Passing one asks for ``keep_clear``."""
     hud: Tuple[Head, ...] = ()      # elements of a game's display, frame fractions
+    camera_rows: Tuple[Tuple[float, float], ...] = ()
 
 
 def keep_clear(

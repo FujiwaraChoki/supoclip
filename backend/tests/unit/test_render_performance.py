@@ -278,7 +278,7 @@ async def test_cancelled_single_clip_cleans_up_written_file(tmp_path):
         return True
 
     async def fake_run_in_thread(fn, *args, **kwargs):
-        if fn is fake_create_optimized_clip:
+        if fn is vs_mod.render_check.render_checked:
             fn(*args, **kwargs)
             started.set()
             await asyncio.sleep(5)

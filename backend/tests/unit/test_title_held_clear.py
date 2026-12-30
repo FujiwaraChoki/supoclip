@@ -135,6 +135,14 @@ def _ass(tmp_path, monkeypatch, **kwargs):
     return out.read_text(encoding="utf-8"), report
 
 
+def test_two_line_title_stays_below_the_webcam_even_when_the_detector_misses_a_low_face(tmp_path, monkeypatch):
+    panel = {"start": 0.0, "end": 10.0, "facecam_panel": [0, 0, 1080, 588]}
+    later = {"start": 5.0, "end": 9.0, "facecam_panel": [0, 0, 1080, 900]}
+    kwargs = video_utils._title_clearance_kwargs({"foregrounds": [panel, later]})
+    _, report = _ass(tmp_path, monkeypatch, hook_center_y=588 / 1920, **kwargs)
+    assert 588 <= report["hook_placement"]["clear"]["top_y"] * 1920 < 900
+
+
 def test_a_clear_title_is_written_exactly_as_before(tmp_path, monkeypatch):
     samples = _samples(lambda t: LOW)
     before, _ = _ass(tmp_path, monkeypatch, hook_heads=samples)
@@ -284,4 +292,5 @@ def test_the_layouts_camera_panels_and_display_reach_the_title():
     asked = video_utils._title_clearance_kwargs(report)
     # An element that is pasted once the title has gone is not in its way.
     assert asked["hook_clearance"].hud == ((0.1, 0.5, 0.2, 0.05),) and asked["hook_avoid_band"] == (0.6, 0.66)
+    assert asked["hook_clearance"].camera_rows == ((0.0, 0.3),)
     assert video_utils._title_clearance_kwargs({}) == {"hook_clearance": TitleClearance()}

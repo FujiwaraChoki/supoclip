@@ -80,6 +80,26 @@ For a defect rate, count the lines whose `clip_check_flags` holds a name, divide
 `clip_check_ran` holds it, per `clip_check_revision`. The numbers behind each flag are in the clip's sidecar
 (`vertical_layout.framing.checks`), when the format has a framing report. No clip text is logged or stored.
 
+## Repairs of finished clips
+
+For 9:16 clips without Fleece's graphics the worker then compares the finished clip with its source and the layout it
+was drawn with (`backend/src/media/render_check.py`), and writes one `Render checked` line. A clip with one of these
+faults is drawn once more without it, and the second take is kept when fewer faults are left:
+
+| Fault | What a viewer sees | Repair |
+|-------|--------------------|--------|
+| `webcam_missing`, `webcam_cut` | The source's camera inset shows a face, the clip does not, or cuts through it. | Camera above the picture (needs `GAMING_LAYOUT=auto`) |
+| `duplicate_panels` | Two panels show the same part of the source, or a second piece of the game stands where the camera should be. | One picture |
+| `tiny_picture` | The source's own black bars leave a small picture in the blur. | The picture without its bars |
+| `text_over_face` | Captions across a face although another row is free. | That row |
+
+A clip is never dropped for a fault. One that keeps a fault can score 55 at most, one with several 40; the four parts
+are lowered with the total. The scores the analysis gave stay in the clip's sidecar and are used again when the clip is
+rendered with other settings. The shared analysis cache is not changed.
+
+Fields: `render_check_found`, `render_check_left`, `render_check_repaired`, `render_check_ms` (with the second take).
+A repaired clip has two `Clip checked` lines. `RENDER_CHECK=off` switches all of this off.
+
 ## Product funnel events
 
 Custom events measure signup → first generation → payment → retention. Each

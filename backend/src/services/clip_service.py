@@ -52,6 +52,7 @@ from ..clip_source_map import (
     trim_source_ranges,
 )
 
+from ..media.render_check import scores_before
 from ..media_storage import MediaStorage
 from ..youtube_source import (
     SourceCoverageError,
@@ -1070,6 +1071,9 @@ class ClipEditingMixin:
         clips_with_fx = 0
         logos = await self._clip_logos(task, clips)
         for clip in clips:
+            # Both planned and edited clips get a fresh assessment of the new render.
+            if original_scores := await run_in_thread(self._scores_before_check, clip):
+                clip = {**clip, **original_scores}
             fx_keys = await run_in_thread(self._segment_fx_keys, clip)
             clips_with_fx += bool(fx_keys)
             source_ranges = await run_in_thread(self._get_clip_source_ranges, clip)
@@ -2352,6 +2356,13 @@ class ClipEditingMixin:
             "edit_fx_warp": sidecar["applied_warp"],
             "fleece_plan": sidecar["fleece_plan"],
         }
+
+    @staticmethod
+    def _scores_before_check(clip: Dict[str, Any]) -> Dict[str, int]:
+        file_path = clip.get("file_path")
+        if not isinstance(file_path, str) or not file_path:
+            return {}
+        return scores_before(clip, MediaStorage().local_path(file_path, metadata_only=True))
 
     @staticmethod
     def _get_clip_broll(clip: Dict[str, Any]) -> list[dict]:

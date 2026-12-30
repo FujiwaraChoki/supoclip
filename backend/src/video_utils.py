@@ -12,7 +12,7 @@ from .clip_source_map import (
 )
 from .context_pool import ContextPool
 from .edit_fx import env as fx_env
-from .media import clip_checks, frame_pack, framing_report
+from .media import clip_checks, frame_pack, framing_report, render_check
 from .media.common import (
     Any,
     Dict,
@@ -136,6 +136,7 @@ def create_optimized_clip(
     max_short_side: Optional[int] = None,
     normalize_copied_audio: bool = False,
     logo: Optional[LogoOverlay] = None,
+    layout: Optional[Dict[str, Any]] = None,
 ) -> bool:
     """Create clip with optional subtitles. output_format: 'vertical' (9:16) or 'original' (keep source size).
 
@@ -160,7 +161,11 @@ def create_optimized_clip(
 
     ``logo`` is drawn over the finished picture. Unlike stock footage it is
     never dropped to save a render: a clip without its logo is a failed clip.
+
+    ``layout`` (a described 9:16 layout) is drawn instead of one planned here: the repair of a finished clip
+    (``media.render_check``).
     """
+    plan_vertical = build_vertical_filter_plan if layout is None else render_check.replayed(layout)
     try:
         labels_kwargs = {"point_labels": point_labels} if point_labels else {}
         if keep_ranges:
@@ -381,7 +386,7 @@ def create_optimized_clip(
 
                 def _plan_vertical_direct():
                     try:
-                        return build_vertical_filter_plan(
+                        return plan_vertical(
                             video_path, src_w_direct, src_h_direct, speaker_turns, speaker_words,
                             report=precomputed_plan_report,
                             **direct_slice_preview,
@@ -496,6 +501,8 @@ def create_optimized_clip(
             caption_y = None
             plan_report: Dict[str, Any] = {}
             requested_format = reframe_format
+            if reframe_format == "vertical_split" and layout is not None:
+                reframe_format = "vertical"
             if reframe_format == "vertical_split":
                 # A stream has one face: its camera goes above the game. Gameplay without a camera has nothing to
                 # split. Both are plain vertical clips from here on; two people keep their own split.
@@ -529,7 +536,7 @@ def create_optimized_clip(
                         except Exception as exc:
                             logger.warning("Speaker turn extraction failed: %s", exc)
                     try:
-                        video_filter, mode, caption_y = build_vertical_filter_plan(
+                        video_filter, mode, caption_y = plan_vertical(
                             active_input_path, src_w, src_h, speaker_turns, speaker_words,
                             report=plan_report,
                             # FX path: never Ken Burns; fx-core draws an editable push instead (one zoom source).
@@ -1286,13 +1293,25 @@ def _title_clearance_kwargs(plan_report: Dict[str, Any]) -> Dict[str, Any]:
     """What a classic clip's title keeps off besides faces and our captions: the cut-outs of a game's display that are
     up while it shows, and lines the source burned in that stand in for our captions."""
     from .media.caption_placement import TitleClearance
+    from .media.common import HOOK_TITLE_SECONDS
 
     hud = tuple(
         (x / 1080, y / 1920, w / 1080, h / 1920)
         for x, y, w, h in (item["at"] for item in (plan_report.get("gaming") or {}).get("hud") or () if not item.get("from"))
     )
+
+    # A streamer leaning forward can reach the seam even when the detected head
+    # ends just above it. Keep the title backing out of the whole camera strip.
+    camera_rows = tuple(
+        (y / 1920, (y + h) / 1920)
+        for shot in plan_report.get("foregrounds") or ()
+        if shot.get("facecam_panel") and shot["start"] < HOOK_TITLE_SECONDS
+        for x, y, w, h in [shot["facecam_panel"]]
+        if x == 0 and w == 1080 and h <= 960
+    )
     band = plan_report.get("shown_caption_band")
-    return {"hook_clearance": TitleClearance(hud=hud), **({"hook_avoid_band": band} if band is not None else {})}
+    clearance = TitleClearance(hud=hud, camera_rows=camera_rows)
+    return {"hook_clearance": clearance, **({"hook_avoid_band": band} if band is not None else {})}
 
 
 def _interview_hook_kwargs(plan_report: Dict[str, Any]) -> Dict[str, Any]:
@@ -1941,8 +1960,8 @@ def _render_fx_ladder(
     # 3. none: the legacy render exactly as today, Ken Burns included.
     if level is None:
         legacy_plan = vertical_plan
-        # A split's camera layout has no zoom to put back, and planning the clip as plain vertical could lose it.
-        if reframe_format == "vertical" and vertical_plan is not None and not (plan_report or {}).get("split_camera"):
+        if (reframe_format == "vertical" and vertical_plan is not None
+                and not (plan_report or {}).get("split_camera") and not (plan_report or {}).get("fixed_layout")):
             try:
                 rebuilt_report: Dict[str, Any] = {}
                 video_filter, legacy_mode, _ = build_vertical_filter_plan(
@@ -2207,33 +2226,42 @@ def create_clips_from_segments(
             layout_report: Dict[str, Any] = {}
             point_labels = point_labels_for(segment.get("workflow_meta"), resolved.group_output_starts)
             fx_input = _segment_fx_input(segment) if fx_enabled else None
-            success = create_optimized_clip(
-                video_path,
-                start_seconds,
-                end_seconds,
-                clip_path,
-                add_subtitles,
-                font_family,
-                font_size,
-                font_color,
-                caption_template,
-                output_format,
-                keep_ranges,
-                hook_title=burned_hook_title(segment),
-                extend_to_sentence=False,
-                layout_report=layout_report,
-                broll_overlays=segment.get("broll_overlays"),
-                **({"output_offsets": output_offsets} if output_offsets is not None else {}),
-                **({"point_labels": point_labels} if point_labels else {}),
-                **({"fx": fx_input} if fx_input is not None else {}),
-                **({"logo": segment["logo"]} if segment.get("logo") else {}),
-                **({"max_short_side": max_short_side} if max_short_side else {}),
+
+            def draw(path: Path, report: Dict[str, Any], **changes: Any) -> bool:
+                return create_optimized_clip(
+                    video_path,
+                    start_seconds,
+                    end_seconds,
+                    path,
+                    add_subtitles,
+                    font_family,
+                    font_size,
+                    font_color,
+                    caption_template,
+                    output_format,
+                    keep_ranges,
+                    hook_title=burned_hook_title(segment),
+                    extend_to_sentence=False,
+                    layout_report=report,
+                    broll_overlays=segment.get("broll_overlays"),
+                    **({"output_offsets": output_offsets} if output_offsets is not None else {}),
+                    **({"point_labels": point_labels} if point_labels else {}),
+                    **({"fx": fx_input} if fx_input is not None else {}),
+                    **({"logo": segment["logo"]} if segment.get("logo") else {}),
+                    **({"max_short_side": max_short_side} if max_short_side else {}),
+                    **changes,
+                )
+
+            success = render_check.render_checked(
+                draw, clip_path, layout_report,
+                video_path=video_path, keep_ranges=keep_ranges, output_offsets=output_offsets,
             )
 
             if not success:
                 logger.error(f"Failed to create clip {i + 1}")
                 return None
 
+            segment = render_check.calibrated(segment, layout_report)
             save_render_timeline(clip_path, resolved, layout_report, segment.get("broll"))
             fx_meta = None
             if fx_input is not None:

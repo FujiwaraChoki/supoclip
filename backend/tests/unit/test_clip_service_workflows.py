@@ -75,12 +75,15 @@ async def test_regenerate_replays_stored_ranges_offsets_and_keeps_workflow_field
     captured = {}
     rendered = [{"clip_id": 1, "filename": "new.mp4", "path": "new.mp4", "start_time": "01:40",
                  "end_time": "02:10", "duration": 58.8, "group_output_starts": [0.0, 28.8, 48.7]}]
-    service = _service(monkeypatch, [_clip(clip_path)], rendered, captured, CLEANUP_OFF)
+    clip = _clip(clip_path, virality_score=55)
+    service = _service(monkeypatch, [clip], rendered, captured, CLEANUP_OFF)
+    monkeypatch.setattr(service, "_scores_before_check", lambda _: {"virality_score": 87})
 
     await service.regenerate_all_clips_for_task("task-1", None, None, None, "default", cleanup_settings=CLEANUP_OFF)
 
     (segment,) = captured["segments"]
     assert segment["planned"] is True and segment["required"] is True
+    assert segment["virality_score"] == 87 and clip["virality_score"] == 55
     assert segment["keep_ranges"] == CLEANED
     assert segment["output_offsets"] == OFFSETS
     assert segment["range_groups"] == [0, 0, 1, 2]

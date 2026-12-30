@@ -91,7 +91,7 @@ from ..edit_fx.contracts import EditBeats, EditStyle, FxPlan
 from ..edit_fx.jobs import FxJob, fx_active
 from ..edit_fx.pacing import paced_cleanup
 from ..edit_fx import env as fx_env
-from ..media import final_look, silent, story, tighten as tightening
+from ..media import final_look, render_check, silent, story, tighten as tightening
 from ..media.reveal import HIDDEN
 from ..media.story_board import LeftOut
 from ..edit_fx.reactions import attach_reactions, ensure_reaction_file, reactions_available
@@ -2093,13 +2093,12 @@ class VideoService:
                 HIDDEN.set(tuple(retake["look"].get("hidden") or ()) if retake and not recut else ())
                 point_labels = point_labels_for(segment.get("workflow_meta"), resolved.group_output_starts)
 
-                try:
-                    success = await run_in_thread(
-                        create_optimized_clip,
+                def draw(path: Path, report: Dict[str, Any], **changes: Any) -> bool:
+                    return create_optimized_clip(
                         video_path,
                         start_seconds,
                         end_seconds,
-                        clip_path,
+                        path,
                         add_subtitles,
                         font_family,
                         font_size,
@@ -2109,7 +2108,7 @@ class VideoService:
                         keep_ranges,
                         burned_hook_title(segment, fx.style if fx is not None else None),
                         extend_to_sentence=False,
-                        layout_report=render_report,
+                        layout_report=report,
                         broll_overlays=broll_overlays,
                         **({"output_offsets": output_offsets} if output_offsets is not None else {}),
                         **({"point_labels": point_labels} if point_labels else {}),
@@ -2120,6 +2119,14 @@ class VideoService:
                         )} if planned_fx is not None else {}),
                         **({"logo": segment["logo"]} if segment.get("logo") else {}),
                         **({"max_short_side": max_short_side} if max_short_side else {}),
+                        **changes,
+                    )
+
+                try:
+                    # The standard engine looks at what it drew and repairs a plainly wrong clip once.
+                    success = await run_in_thread(
+                        render_check.render_checked, draw, clip_path, render_report,
+                        video_path=video_path, keep_ranges=keep_ranges, output_offsets=output_offsets,
                     )
                 except asyncio.CancelledError:
                     # run_in_thread waits for the worker thread to finish before
@@ -2136,6 +2143,7 @@ class VideoService:
                 logger.error(f"Failed to create clip {clip_index + 1}")
                 return None
 
+            segment = render_check.calibrated(segment, render_report)
             if max_short_side:
                 try:
                     await run_in_thread(cap_video_short_side, clip_path, max_short_side)

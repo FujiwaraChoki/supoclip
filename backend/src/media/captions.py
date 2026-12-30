@@ -694,7 +694,7 @@ def build_hook_title_ass(
                   [band for band in caption_bands if band[0] < center_y < band[1]])
         slot = keep_clear(
             heads or (), before, block_width=block_width, block_height=block_height, start=start,
-            taken=[band for band in caption_bands if band not in shared], shared=shared,
+            taken=[band for band in caption_bands if band not in shared] + list(clearance.camera_rows), shared=shared,
             text=[avoid_band] if avoid_band is not None else (), hud=clearance.hud,
             seams=[*seams, *([center_y] if center_y is not None else [])], smaller=(SMALLER,), bottom=low,
         )
