@@ -184,3 +184,44 @@ test("long Highlights refresh the existing balance without a separate credit mes
   await expect(page.getByText(/390 min left/).first()).toBeVisible();
   await expect(page.getByTestId("highlight-credit")).toHaveCount(0);
 });
+
+test("an 8-hour file on Creator: all of it in parts, offered before anything is uploaded", async ({ page }) => {
+  await mockApp(page, { plan: "scale", max_youtube_duration_seconds: 10800, max_upload_duration_seconds: 10800, minute_limit: 1500, remaining_minutes: 1380 });
+  // The browser reads the length from the file; a real 8-hour one has no place in the repo.
+  await page.addInitScript(() => {
+    Object.defineProperty(HTMLMediaElement.prototype, "duration", { get: () => 28_800 });
+    Object.defineProperty(HTMLMediaElement.prototype, "src", { set() { setTimeout(() => this.onloadedmetadata?.(new Event("loadedmetadata"))); } });
+  });
+  const steps: string[] = [];
+  const bodies: Array<{ source: Record<string, unknown> }> = [];
+  await page.route("**/api/tasks/source-check", (route) => {
+    steps.push("check");
+    expect(route.request().postDataJSON()).toEqual({ duration_seconds: 28_800 });
+    return route.fulfill({ json: {
+      source_type: "upload", title: null, duration_seconds: 28_800, max_duration_seconds: 10_800, fits: false, min_range_seconds: 60,
+      parts_offer: { parts: 9, part_seconds: 3600, minutes: 480, allowed: true },
+    } });
+  });
+  await page.route("**/api/upload/authorization", (route) => route.fulfill({ json: { directUpload: false } }));
+  await page.route("**/api/upload", (route) => {
+    steps.push("upload");
+    return route.fulfill({ json: { video_path: "upload://demo.mp4" } });
+  });
+  await page.route("**/api/tasks/create", (route) => {
+    steps.push("create");
+    bodies.push(route.request().postDataJSON());
+    return route.fulfill({ json: { task_id: "demo-task", parts: { session_id: "demo", count: 9, part_seconds: 3600, minutes: 480 } } });
+  });
+  await page.route("**/tasks/demo-task**", (route) => route.fulfill({ contentType: "text/html", body: "Demo task page" }));
+
+  await page.goto("/");
+  await expect(page.getByRole("textbox").first()).toBeVisible();
+  await page.locator("#video-upload").setInputFiles({ name: "workshop-day.mp4", mimeType: "video/mp4", buffer: Buffer.from("video") });
+  const whole = page.getByTestId("whole-video-parts");
+  await expect(whole).toContainText("Or clip all 8 h in 9 parts");
+  expect(steps).toEqual(["check"]);
+  await whole.getByRole("button", { name: "Clip all 9 parts" }).click();
+  await expect.poll(() => bodies.length).toBe(1);
+  expect(steps).toEqual(["check", "upload", "create"]);
+  expect(bodies[0].source).toMatchObject({ url: "upload://demo.mp4", parts: "all" });
+});
