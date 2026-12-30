@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-30
 
+- **Fixed:** SupoClip checks vertical clips for missing cameras, duplicated panels and other framing problems. It can retry a clip once and lower its score if the problem remains. ([#868](https://github.com/FujiwaraChoki/supoclip/pull/868))
 - **New:** On Creator, you can now clip all of a long video you upload, not just one part of it. Add a file over your per-video limit and choose **Clip all**: SupoClip splits it into parts of about an hour and clips them one after another, as it already does for long links. You see how many minutes it uses before the upload starts. ([#864](https://github.com/FujiwaraChoki/supoclip/pull/864))
 - **Improved:** Gaming highlights favor chat exchanges, reactions and jokes that reach a payoff. SupoClip can return fewer clips when a stream has fewer strong moments. ([#867](https://github.com/FujiwaraChoki/supoclip/pull/867))
 - **Fixed:** Split-screen gaming clips keep the streamer above the game through menus and cutscenes. When there’s no camera, SupoClip can show a single view of the action. ([#866](https://github.com/FujiwaraChoki/supoclip/pull/866))
