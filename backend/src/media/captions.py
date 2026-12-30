@@ -29,6 +29,7 @@ import cv2
 import numpy as np
 import tempfile
 import threading
+from .caption_placement import TitleClearance
 from .common import (
     EMOJI_FONT_NAME,
     HOOK_TITLE_MIN_SECONDS,
@@ -507,6 +508,7 @@ def build_hook_title_ass(
     placed: Optional[Dict[str, Any]] = None,
     caption_bands: Sequence[Tuple[float, float]] = (),
     seams: Sequence[float] = (),
+    clearance: Optional[TitleClearance] = None,
 ) -> Tuple[str, List[str]]:
     """Build the (style_line, dialogue_events) for a burned-in hook title.
 
@@ -528,6 +530,13 @@ def build_hook_title_ass(
     it covers no head, and ``placed`` receives ``{"above_row": top}`` (or
     ``"row_free"`` when it went elsewhere) so the caller gives the captions
     the row.
+
+    ``clearance`` (``caption_placement.keep_clear``) holds that place against
+    every moment of the title's time, the source's own text and the
+    platforms' controls. ``position_y`` is then a home too, not a fixed
+    place. The title may leave early (``placed`` receives ``clear``), and
+    without any clear place there are no events and ``placed`` receives
+    ``{"suppressed": True}``.
 
     ``heavy`` is the title of a Dynamic edits clip rendered without the drawing
     stage (fx-core draws the real one, a white card): heavy white type about
@@ -626,13 +635,13 @@ def build_hook_title_ass(
         end = max(start + min(.04, output_duration), min(float(editor_style["end"]), output_duration))
     beneath_top: Optional[float] = None
     title_scale = 1.0
+    # The block as libass draws it: the widest line, with the outline or the backing box around it.
+    pad = outline_px + shadow_px
+    block_width = (min(usable_width, min(longest, max_chars) * hook_px * TITLE_CHAR_EM) + 2 * pad) / video_width
+    block_height = (len(lines) * hook_px * HOOK_TITLE_LINE_HEIGHT + 2 * pad) / video_height
     if heads and editor_style is None and position_y is None:
         from .caption_placement import SMALLER, place_title, title_above_row
 
-        # The block as libass draws it: the widest line, with the outline or the backing box around it.
-        pad = outline_px + shadow_px
-        block_width = (min(usable_width, min(longest, max_chars) * hook_px * TITLE_CHAR_EM) + 2 * pad) / video_width
-        block_height = (len(lines) * hook_px * HOOK_TITLE_LINE_HEIGHT + 2 * pad) / video_height
         if shared_row_top is not None:
             beneath_top = title_above_row(
                 heads, row_top=shared_row_top, block_width=block_width, block_height=block_height,
@@ -671,6 +680,41 @@ def build_hook_title_ass(
                             slot.top + block_height * slot.scale <= shared_row_top
                             or slot.top >= 2 * center_y - shared_row_top):
                         placed["row_free"] = True
+    if clearance is not None and editor_style is None:
+        from .caption_placement import BOTTOM_MAX, SMALLER, TitlePlacement, keep_clear
+
+        low = BOTTOM_MAX if position_y is None else max(BOTTOM_MAX, position_y)
+        home_top = (margin_v / video_height if position_y is None and center_y is None
+                    else center_y - block_height / 2 if position_y is None
+                    else min(position_y, BOTTOM_MAX) - block_height)
+        before = TitlePlacement(home_top if beneath_top is None else beneath_top,
+                                "top" if beneath_top is None else "clear", end, title_scale)
+        # The row the layout gives the title and the captions both: they wait for it while the title is there.
+        shared = ([] if shared_row_top is None else
+                  [band for band in caption_bands if band[0] < center_y < band[1]])
+        slot = keep_clear(
+            heads or (), before, block_width=block_width, block_height=block_height, start=start,
+            taken=[band for band in caption_bands if band not in shared], shared=shared,
+            text=[avoid_band] if avoid_band is not None else (), hud=clearance.hud,
+            seams=[*seams, *([center_y] if center_y is not None else [])], smaller=(SMALLER,), bottom=low,
+        )
+        if slot is None:
+            logger.info("Hook title left out: no place clear of the faces and the text on screen")
+            if placed is not None:
+                placed.clear()
+                placed["suppressed"] = True
+            return style_line, []
+        if slot != before:
+            logger.info("Hook title kept clear: top at %.2f of the height, until %.2f s", slot.top, slot.end)
+            beneath_top, title_scale, end = slot.top, slot.scale, slot.end
+            if placed is not None:
+                placed.clear()
+                placed["clear"] = {"top_y": round(slot.top, 4), "end": round(end, 3),
+                                   **({"scale": slot.scale} if slot.scale != 1.0 else {})}
+                if shared_row_top is not None and slot.top != home_top:
+                    placed["row_free"] = True
+        elif position_y is not None:
+            beneath_top = slot.top      # its home, clear of the platforms' controls
     span = max(0.001, end - start)
     fade_in, fade_out = min(.16, span / 3), min(.24, span / 3)
     entrance = f"\\fad({round(fade_in * 1000)},{round(fade_out * 1000)})"
@@ -894,6 +938,8 @@ def build_assemblyai_ass_subtitles(
     caption_rows_after_hook: bool = False,
     hook_seams: Sequence[float] = (),
     hook_heads: Optional[Sequence[Tuple[float, Sequence[Sequence[float]]]]] = None,
+    hook_clearance: Optional[TitleClearance] = None,
+    hook_avoid_band: Optional[Tuple[float, float]] = None,
     follow_speech: bool = False,
 ) -> bool:
     """Generate animated word-synced ASS subtitles from cached AssemblyAI words.
@@ -907,7 +953,8 @@ def build_assemblyai_ass_subtitles(
     A title that would cover one at the top is placed beneath it; a title given the captions' own row
     (``caption_rows_after_hook``) sits just above that row instead when no head is there, and the captions keep the
     row from the first word. Without them, or with a position from the studio, nothing moves.
-
+    ``hook_clearance`` holds the title clear for all of its time, or leaves it out (``build_hook_title_ass``);
+    ``hook_avoid_band`` are rows of the source's own text that only the title has to mind.
 
     Renders OpusClip-style captions: a per-word active highlight that pops, an
     accent colour on emphasised power/keyword words, contextual emojis, a thick
@@ -1093,7 +1140,8 @@ def build_assemblyai_ass_subtitles(
             font_name,
             font_px,
             heads=hook_heads,
-            avoid_band=avoid_band,
+            avoid_band=avoid_band if avoid_band is not None else hook_avoid_band,
+            clearance=hook_clearance,
             caption_top=((min(caption_tops) - est_text_height / 2) / video_height
                          if (relevant_words or include_captions) else None),
             shared_row_top=((min(shared_rows) - est_text_height / 2) / video_height
@@ -1126,7 +1174,7 @@ def build_assemblyai_ass_subtitles(
             font_name,
             font_px,
             position_y=0.94 if position_y_override is not None and position_y_override < .4 else None,
-            hook_end=min(HOOK_TITLE_SECONDS, output_duration) + 0.1 if hook_title else 0.0,
+            hook_end=min(HOOK_TITLE_SECONDS, output_duration) + 0.1 if hook_events else 0.0,
             **({"time_map": time_map} if time_map is not None else {}),
         )
         hook_style_block += f"{point_style_line}\n"
@@ -1281,7 +1329,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     # A title set above the row it shares leaves the row to the captions from the first word.
     rows_from = (
         hook_title_window(output_duration)
-        if (caption_rows_after_hook and hook_title and not {"above_row", "row_free"} & hook_placed.keys()) else 0.0
+        if (caption_rows_after_hook and hook_title and not {"above_row", "row_free", "suppressed"} & hook_placed.keys()) else 0.0
     )
     display_ends = _line_display_ends(
         [(float(relevant_words[a]["start"]), float(relevant_words[b - 1]["end"])) for a, b, _ in chunk_spans],
