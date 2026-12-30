@@ -1,4 +1,5 @@
 import { PlanGrant } from "@/components/admin/plan-grant";
+import { CustomPlanOffer } from "@/components/admin/custom-plan-offer";
 import { grantFields, canGrant, type GrantRow } from "@/server/plan-grants";
 import { monetizationEnabled } from "@/lib/monetization";
 import Link from "next/link";
@@ -237,6 +238,12 @@ export default async function AdminPage({
             is_admin: true,
             ...grantFields,
             owned_teams: { select: { id: true, name: true, ...grantFields } },
+            custom_plans: {
+              where: { OR: [{ redeemed_at: { not: null } }, { revoked_at: null }] },
+              orderBy: { created_at: "desc" },
+              take: 5,
+              select: { id: true, code: true, price_cents: true, minute_limit: true, redeemed_at: true },
+            },
           },
         })
       : Promise.resolve(null),
@@ -517,6 +524,18 @@ export default async function AdminPage({
           {selectedUser && monetizationEnabled && (
             <div id="plan-grant" className="scroll-mt-28">
               <PlanGrant key={selectedUser.id} personal={grantTarget(selectedUser)} teams={selectedUser.owned_teams.map(grantTarget)} />
+              <CustomPlanOffer
+                key={`custom-${selectedUser.id}`}
+                userId={selectedUser.id}
+                name={selectedUser.name || selectedUser.email}
+                offers={selectedUser.custom_plans.map((plan) => ({
+                  id: plan.id,
+                  code: plan.code,
+                  priceCents: plan.price_cents,
+                  minutes: plan.minute_limit,
+                  redeemed: plan.redeemed_at !== null,
+                }))}
+              />
             </div>
           )}
           {!selectedUser ? (

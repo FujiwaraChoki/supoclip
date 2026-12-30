@@ -52,7 +52,7 @@
     "upgradeDescription": "${price}{period} · {minutes} a month · {resolution} · videos up to {length} each",
     "choose": "Choose {name}",
     "actionFailed": "Billing action failed",
-    "usageMinutesOf": "{used} / {limit} min used",
+    "usageMinutesOf": "{used, number} / {limit, number} min used",
     "usageMinutes": "{used} min used",
     "minutesThisMonth": "{used} minutes of video clipped this month",
     "leftRefresh": "{left} of video left · refreshes on {date}",
@@ -110,7 +110,8 @@
     "teamPriceMonthly": "${price}/mo + ${extraPrice}/extra seat",
     "teamPriceYearly": "${price}/yr + ${extraPrice}/extra seat",
     "teamSummary": "Includes {seats} seats and {hours} pooled hours/mo. Each extra seat adds +{extraHours} hours.",
-    "createTeamCta": "Set up a team"
+    "createTeamCta": "Set up a team",
+    "custom": "Custom"
   },
   "links": {
     "agentsTitle": "Agents & API",

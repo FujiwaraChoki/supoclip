@@ -27,6 +27,7 @@ def _billing_row(
     provider: str | None = None,
     cancel_at: datetime | None = None,
     legacy_hd: bool = False,
+    custom_minutes: int | None = None,
 ):
     return type(
         "BillingRow",
@@ -40,6 +41,7 @@ def _billing_row(
             "trial_ends_at": None,
             "subscription_cancel_at": cancel_at,
             "legacy_hd": legacy_hd,
+            "custom_minute_limit": custom_minutes,
         },
     )()
 
@@ -122,6 +124,49 @@ async def test_plan_entitlements(plan, legacy_hd, short_side, can_schedule):
     assert summary["output_short_side"] == short_side
     assert summary["legacy_hd"] is (plan == "pro" and legacy_hd)
     assert summary["can_schedule_posts"] is can_schedule
+
+
+async def _summary(row, used: int):
+    service = BillingService(_FakeSession([row, _usage_row(3, used)]))  # type: ignore[arg-type]
+    service.config.self_host = False
+    service.config.monetization_enabled = True
+    service.config.scale_plan_minute_limit = 1500
+    return service, await service.get_usage_summary("user-1")
+
+
+@pytest.mark.asyncio
+async def test_custom_plan_is_creator_with_its_own_minutes():
+    _, creator = await _summary(_billing_row("scale", provider="stripe"), 1000)
+    _, custom = await _summary(_billing_row("scale", provider="stripe", custom_minutes=12000), 1000)
+
+    changed = {key for key in creator if creator[key] != custom[key]} - {"period_start", "period_end"}
+    assert changed == {"minute_limit", "remaining_minutes", "custom_plan"}
+    assert (custom["minute_limit"], custom["remaining_minutes"], custom["custom_plan"]) == (12000, 11000, True)
+
+
+@pytest.mark.asyncio
+async def test_custom_minutes_cap_new_videos():
+    rows = [_billing_row("scale", provider="stripe", custom_minutes=900), _usage_row(3, 850)]
+    service = BillingService(_FakeSession(rows * 2))  # type: ignore[arg-type]
+    service.config.self_host = False
+    service.config.monetization_enabled = True
+
+    await service.assert_can_create_task("user-1", 50 * 60)
+    with pytest.raises(BillingLimitExceeded):
+        await service.assert_can_create_task("user-1", 50 * 60 + 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "plan,status,provider,limit",
+    [("scale", "active", "apple", 1500), ("pro", "active", "stripe", 600),
+     ("free", "canceled", None, 0), ("scale", "unpaid", "stripe", 0)],
+)
+async def test_leftover_custom_minutes_never_apply_to_another_plan(plan, status, provider, limit):
+    _, summary = await _summary(_billing_row(plan, status, provider, custom_minutes=12000), 0)
+
+    assert summary["minute_limit"] == limit
+    assert not summary.get("custom_plan")
 
 
 @pytest.mark.asyncio

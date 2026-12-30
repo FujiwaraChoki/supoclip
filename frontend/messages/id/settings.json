@@ -52,7 +52,7 @@
     "upgradeDescription": "${price}{period} · {minutes} sebulan · {resolution} · video sampai {length}",
     "choose": "Pilih {name}",
     "actionFailed": "Aksi tagihan gagal",
-    "usageMinutesOf": "{used} / {limit} mnt terpakai",
+    "usageMinutesOf": "{used, number} / {limit, number} mnt terpakai",
     "usageMinutes": "{used} mnt terpakai",
     "minutesThisMonth": "{used} menit video di-clip bulan ini",
     "leftRefresh": "{left} video tersisa · diperbarui pada {date}",
@@ -110,7 +110,8 @@
     "teamPriceMonthly": "${price}/bln + ${extraPrice}/kursi tambahan",
     "teamPriceYearly": "${price}/thn + ${extraPrice}/kursi tambahan",
     "teamSummary": "Termasuk {seats} kursi dan {hours} jam bersama/bln. Tiap kursi tambahan menambah +{extraHours} jam.",
-    "createTeamCta": "Buat tim"
+    "createTeamCta": "Buat tim",
+    "custom": "Khusus"
   },
   "links": {
     "agentsTitle": "Agen & API",

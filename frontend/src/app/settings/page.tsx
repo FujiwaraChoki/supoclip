@@ -46,6 +46,7 @@ import { startUpgrade } from "@/lib/start-upgrade";
 import { desktopPlan } from "@/lib/desktop-plan";
 import { signInPath } from "@/lib/auth-redirect";
 import { CreatorCodeField } from "@/components/billing/creator-code-field";
+import { CustomPlanCodeField } from "@/components/billing/custom-plan-code-field";
 import { usePageRestored } from "@/hooks/use-page-restored";
 import { CancelSubscriptionDialog } from "@/components/billing/cancel-subscription-dialog";
 import { pickCancellationOffer } from "@/lib/cancellation-feedback";
@@ -62,6 +63,8 @@ const NO_FONTS: FontOption[] = [];
 
 /** Paid and billed here: what the plan card thanks someone for after checkout. */
 const isPaidSummary = (summary: BillingSummary) => summary.monetization_enabled && summary.subscription_provider !== "grant" && isPaidBillingPlan(summary.plan);
+
+const isCustomSummary = (summary: BillingSummary) => isPaidSummary(summary) && summary.custom_plan === true;
 
 /** The plan someone picked in the desktop app before they came here. */
 const CHOSEN = "ring-2 ring-foreground/60 ring-offset-2 ring-offset-background";
@@ -119,6 +122,7 @@ export default function SettingsPage() {
   const desktopChoiceShown = useRef(false);
   // Back from checkout: wait for the paid plan, then thank them on the plan card.
   const [celebration, setCelebration] = useState<"waiting" | "show" | null>(null);
+  const [awaitsCustomPlan, setAwaitsCustomPlan] = useState(false);
   const { data: session, isPending, refetch: refetchSession } = useSession();
   const userId = session?.user?.id;
   const queryClient = useQueryClient();
@@ -163,7 +167,8 @@ export default function SettingsPage() {
       setBillingInterval(choice.interval);
     }
     const outcome = params.get("billing");
-    if (outcome === "success" || outcome === "upgraded") setCelebration("waiting");
+    if (outcome === "success" || outcome === "upgraded" || outcome === "custom") setCelebration("waiting");
+    if (outcome === "custom") setAwaitsCustomPlan(true);
     if (outcome) {
       params.delete("billing");
       const query = params.toString();
@@ -173,19 +178,20 @@ export default function SettingsPage() {
 
   // Stripe's webhook can land a moment after the redirect, so look again for a
   // few seconds. If the plan still isn't paid, fall back to a plain toast.
-  const awaitingPaidPlan = celebration === "waiting" && billingSummary !== null && !isPaidSummary(billingSummary);
-  const paidPlanPoll = useAwaitPaidPlan(awaitingPaidPlan, isPaidSummary);
+  const hasBoughtPlan = awaitsCustomPlan ? isCustomSummary : isPaidSummary;
+  const awaitingPaidPlan = celebration === "waiting" && billingSummary !== null && !hasBoughtPlan(billingSummary);
+  const paidPlanPoll = useAwaitPaidPlan(awaitingPaidPlan, hasBoughtPlan);
   const polledSummary = paidPlanPoll.data;
   const pollExhausted = paidPlanPoll.exhausted;
 
   useEffect(() => {
     if (celebration !== "waiting" || !billingSummary) return;
-    if (isPaidSummary(billingSummary)) {
+    if (hasBoughtPlan(billingSummary)) {
       setCelebration("show");
       document.getElementById("plan")?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
-    if (polledSummary && isPaidSummary(polledSummary)) {
+    if (polledSummary && hasBoughtPlan(polledSummary)) {
       // Everything showing the plan (the shell too) picks it up.
       queryClient.setQueryData(billingSummaryKey, polledSummary);
       return;
@@ -194,7 +200,7 @@ export default function SettingsPage() {
       setCelebration(null);
       toast.success(t("toasts.ready"));
     }
-  }, [celebration, billingSummary, polledSummary, pollExhausted, queryClient, t]);
+  }, [celebration, billingSummary, polledSummary, pollExhausted, hasBoughtPlan, queryClient, t]);
 
   // The plan section only exists once the summary is in, so the #plan anchor can't scroll by itself.
   const planShown = Boolean(billingSummary?.monetization_enabled) && !isPending && !firstLoad;
@@ -346,16 +352,18 @@ export default function SettingsPage() {
   // Monthly Stripe subscribers can move to yearly billing for the same plan.
   const canSwitchToYearly =
     currentPaidPlan &&
+    !billingSummary?.custom_plan &&
     billingSummary?.subscription_provider === "stripe" &&
     billingSummary.billing_interval === "month" &&
     !billingSummary.cancel_at;
 
+  const currentPlanName = billingSummary?.custom_plan ? t("plan.custom") : plans.planName(billingSummary?.plan);
   const switchChosen = desktopChoice?.interval === "year" && desktopChoice.plan === currentPaidPlan?.id;
 
   const offer = pickCancellationOffer({
     eligible: billingSummary?.subscription_provider === "stripe" &&
       billingSummary.subscription_status === "active" && !billingSummary.cancel_at &&
-      !isTeamWorkspace && !paymentNeedsUpdate && !canCancelTransfer,
+      !isTeamWorkspace && !paymentNeedsUpdate && !canCancelTransfer && !billingSummary.custom_plan,
     currentPlan: currentPaidPlan,
     nextPlan: upgradeState?.nextPlan,
     interval: billingSummary?.billing_interval,
@@ -391,7 +399,7 @@ export default function SettingsPage() {
             <div className="space-y-4">
               <UpgradeThankYou
                 active={celebration === "show"}
-                planName={plans.planName(billingSummary.plan)}
+                planName={currentPlanName}
                 minutes={minuteLimit === null ? null : plans.formatMinutes(minuteLimit)}
                 resolution={billingSummary.output_short_side ? `${billingSummary.output_short_side}p` : null}
                 onClose={() => setCelebration(null)}
@@ -399,7 +407,7 @@ export default function SettingsPage() {
                 <div className="h-full rounded-xl bg-card shadow-surface p-4">
                   <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                     <p className="font-semibold">
-                      {plans.planName(billingSummary.plan)}
+                      {currentPlanName}
                       {billingSummary.subscription_status !== "active" && <span className="ml-2 text-xs font-normal capitalize text-muted-foreground">{billingSummary.subscription_status}</span>}
                     </p>
                     <p className="text-sm tabular-nums text-muted-foreground">
@@ -526,6 +534,7 @@ export default function SettingsPage() {
                         {t("plan.transferCancel")}
                       </Button>
                     )}
+                    {!paymentNeedsUpdate && <CustomPlanCodeField />}
                   </div>
                 )
               ) : paymentNeedsUpdate ? null : (
@@ -619,6 +628,7 @@ export default function SettingsPage() {
                     </span>
                   </Link>}
                   <CreatorCodeField className="justify-self-start sm:col-span-2" />
+                  <CustomPlanCodeField className="justify-self-start sm:col-span-2" />
                 </div>
               )}
             </div>

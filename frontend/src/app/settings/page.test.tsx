@@ -28,7 +28,8 @@ vi.mock("@/lib/datafast", () => ({ track: vi.fn() }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const startUpgradeMock = vi.hoisted(() => vi.fn(async () => {}));
-vi.mock("@/lib/start-upgrade", () => ({ startUpgrade: startUpgradeMock }));
+const startCustomPlanMock = vi.hoisted(() => vi.fn<(code: string) => Promise<void>>(async () => {}));
+vi.mock("@/lib/start-upgrade", () => ({ startUpgrade: startUpgradeMock, startCustomPlan: startCustomPlanMock }));
 
 const preferences = {
   fontFamily: "TikTokSans-Regular",
@@ -380,5 +381,60 @@ describe("settings plan section", () => {
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
     expect(window.location.search).toBe("");
     expect(summaryCalls).toBe(2);
+  });
+});
+
+describe("custom plans", () => {
+  const creator = {
+    plan: "scale", subscription_status: "active", subscription_provider: "stripe", billing_interval: "month",
+    minute_limit: 1500, usage_minutes: 30, can_create_task: true, upgrade_required: false,
+  };
+
+  beforeEach(() => {
+    startCustomPlanMock.mockReset();
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+  afterEach(() => {
+    window.history.replaceState(null, "", "/settings");
+    vi.unstubAllGlobals();
+  });
+
+  it.each([["a free account", {}], ["a Creator subscriber", creator]])("lets %s redeem a code", async (_, summary) => {
+    mockFetches(billing(summary));
+    startCustomPlanMock.mockRejectedValueOnce(new Error(""));
+    render(<SettingsPage />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Have a custom plan code?" }));
+    fireEvent.change(screen.getByLabelText("Custom plan code"), { target: { value: "SUPO-AAAA-2222" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByText("That code isn't valid for this account.")).toBeInTheDocument();
+    expect(startCustomPlanMock).toHaveBeenCalledWith("SUPO-AAAA-2222");
+  });
+
+  it("shows the plan as Custom and never offers the public yearly price instead", async () => {
+    mockFetches(billing({ ...creator, custom_plan: true, minute_limit: 12000 }));
+    render(<SettingsPage />);
+
+    expect(await screen.findByText("Custom")).toBeInTheDocument();
+    expect(screen.getByText("30 / 12,000 min used")).toBeInTheDocument();
+    expect(screen.queryByText(/Switch to yearly/)).not.toBeInTheDocument();
+  });
+
+  it("waits for the custom plan after checkout, though the account already had Creator", async () => {
+    window.history.replaceState(null, "", "/settings?billing=custom");
+    let asked = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("billing-summary")) {
+        return Response.json(billing(++asked < 3 ? creator : { ...creator, custom_plan: true, minute_limit: 12000 }));
+      }
+      if (url.includes("/api/preferences")) return Response.json(preferences);
+      return Response.json(url.includes("/api/fonts") ? { fonts: [] } : {});
+    }));
+    render(<SettingsPage />);
+
+    expect(await screen.findByText("30 / 1,500 min used")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("30 / 12,000 min used")).toBeInTheDocument(), { timeout: 4000 });
   });
 });

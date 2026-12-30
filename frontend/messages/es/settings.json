@@ -52,7 +52,7 @@
     "upgradeDescription": "${price}{period} · {minutes} al mes · {resolution} · vídeos de hasta {length}",
     "choose": "Elegir {name}",
     "actionFailed": "No se pudo completar la acción de facturación",
-    "usageMinutesOf": "{used} / {limit} min usados",
+    "usageMinutesOf": "{used, number} / {limit, number} min usados",
     "usageMinutes": "{used} min usados",
     "minutesThisMonth": "{used} minutos de vídeo recortados este mes",
     "leftRefresh": "Te quedan {left} de vídeo · se renueva el {date}",
@@ -110,7 +110,8 @@
     "teamPriceMonthly": "${price}/mes + ${extraPrice}/puesto extra",
     "teamPriceYearly": "${price}/año + ${extraPrice}/puesto extra",
     "teamSummary": "Incluye {seats} puestos y {hours} horas compartidas/mes. Cada puesto extra agrega +{extraHours} horas.",
-    "createTeamCta": "Crear equipo"
+    "createTeamCta": "Crear equipo",
+    "custom": "Personalizado"
   },
   "links": {
     "agentsTitle": "Agentes y API",

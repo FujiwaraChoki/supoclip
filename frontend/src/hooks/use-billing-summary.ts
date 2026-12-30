@@ -25,6 +25,8 @@ export interface BillingSummary {
   /** Short side in pixels of delivered clips (720 or 1080); null when uncapped. */
   output_short_side?: number | null;
   legacy_hd?: boolean;
+  /** Creator at a price and allowance agreed with this account. */
+  custom_plan?: boolean;
   billing_interval?: "month" | "year";
   can_schedule_posts?: boolean;
   /** Creator and Team (and self-hosted): clip streams while they are live. */

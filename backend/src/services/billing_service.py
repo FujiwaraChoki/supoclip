@@ -163,7 +163,8 @@ class BillingService:
                         grant_plan, grant_start, grant_end, pending_plan, pending_plan_invoice_id,
                         trial_ends_at,
                         subscription_cancel_at,
-                        legacy_hd
+                        legacy_hd,
+                        custom_minute_limit
                     FROM users
                     WHERE id = :user_id
                     """
@@ -189,6 +190,7 @@ class BillingService:
                 "trial_ends_at": row.trial_ends_at,
                 "cancel_at": row.subscription_cancel_at,
                 "legacy_hd": bool(getattr(row, "legacy_hd", False)),
+                "custom_minute_limit": getattr(row, "custom_minute_limit", None),
             }
         except Exception:
             now = datetime.now(timezone.utc)
@@ -542,10 +544,16 @@ class BillingService:
                 ),
             }
 
+        # A custom plan is Creator with its own allowance, and only Stripe sells it.
+        custom_minutes = (
+            row.get("custom_minute_limit") if plan == "scale" and provider == "stripe" else None
+        )
         if plan == "team":
             minute_limit = self.config.team_minute_limit_for_seats(
                 row.get("seat_limit")
             )
+        elif custom_minutes:
+            minute_limit = int(custom_minutes)
         else:
             minute_limit = int(getattr(self.config, PAID_PLAN_MINUTE_LIMIT_CONFIG[plan]))
 
@@ -611,6 +619,7 @@ class BillingService:
             "remaining_minutes": remaining_minutes,
             "output_short_side": FULL_HD_SHORT_SIDE if full_hd else HD_SHORT_SIDE,
             "legacy_hd": legacy_hd,
+            "custom_plan": bool(custom_minutes),
             "can_schedule_posts": plan in SCHEDULING_PLANS,
             "can_clip_live": plan in LIVE_CLIPPING_PLANS,
             "can_create_task": can_create,

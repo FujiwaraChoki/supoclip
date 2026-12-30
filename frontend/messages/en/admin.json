@@ -428,5 +428,20 @@
     "confirm": "Suspend account",
     "failed": "Couldn't change the suspension",
     "emailFailed": "Suspended, but the email couldn't be sent."
+  },
+  "customPlan": {
+    "title": "Custom plan",
+    "price": "Price per month (USD)",
+    "minutes": "Minutes per month",
+    "hint": "Creator's features with this price and allowance. Only this account can use the code, once, under Settings → Plan & billing.",
+    "create": "Create code",
+    "terms": "${price}/month · {minutes, number} minutes",
+    "waiting": "Not redeemed yet",
+    "redeemed": "Redeemed",
+    "copy": "Copy code",
+    "copied": "Code copied",
+    "revoke": "Revoke",
+    "confirm": "Revoke the custom plan code for {name}?",
+    "error": "That didn't work. Check the price, minutes and any existing code, then try again."
   }
 }

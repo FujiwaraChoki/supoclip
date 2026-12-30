@@ -40,6 +40,8 @@ If you are new to the project, start here:
   - Stored submissions and admin triage
   - Webhook outbox, retries, SSRF rules, signed JSON payload
   - Rollout from the Discord environment variables
+- [Custom plans](./custom-plans.md)
+  - Offering one account its own price and minutes, and what each kind of subscriber sees
 - [App Guide](./app-guide.md)
   - Main screens and routes
   - Core user workflows

@@ -32,14 +32,14 @@ describe("getPaidSubscriptionPlan", () => {
     process.env.STRIPE_SCALE_PRICE_ID = "price_scale";
   });
 
-  it("keeps the plan while a renewal is past due", () => {
-    expect(getPaidSubscriptionPlan(subscription("past_due", "price_scale"))).toBe("scale");
+  it("keeps the plan while a renewal is past due", async () => {
+    await expect(getPaidSubscriptionPlan(subscription("past_due", "price_scale"))).resolves.toBe("scale");
   });
 
   it.each(["unpaid", "incomplete", "canceled", "incomplete_expired"] as const)(
     "does not treat %s as a paid plan",
-    (status) => {
-      expect(getPaidSubscriptionPlan(subscription(status))).toBeNull();
+    async (status) => {
+      await expect(getPaidSubscriptionPlan(subscription(status))).resolves.toBeNull();
     },
   );
 });
@@ -395,5 +395,137 @@ describe("paid upgrades", () => {
       subscription_provider: "stripe",
       pending_plan: null,
     });
+  });
+});
+
+describe("custom plans", () => {
+  const plans = [
+    { id: "plan-large", stripe_price_id: "price_custom", minute_limit: 12000 },
+    { id: "plan-small", stripe_price_id: "price_custom_small", minute_limit: 900 },
+  ];
+  const redeemed = vi.fn().mockResolvedValue({ count: 1 });
+
+  function account(initial: Record<string, unknown>) {
+    let row: Record<string, unknown> = {
+      plan: "free",
+      custom_minute_limit: null,
+      subscription_status: "active",
+      subscription_provider: "stripe",
+      pending_plan: null,
+      pending_plan_invoice_id: null,
+      ...initial,
+    };
+    vi.mocked(getPrismaClient).mockReturnValue({
+      user: {
+        findFirst: vi.fn(async () => ({ ...row })),
+        updateMany: vi.fn(async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+          for (const key of ["plan", "custom_minute_limit"]) {
+            const wanted = where[key] as { in?: unknown[] } | string | number | null | undefined;
+            if (wanted === undefined) continue;
+            const ok = wanted && typeof wanted === "object" ? wanted.in?.includes(row[key]) : wanted === row[key];
+            if (!ok) return { count: 0 };
+          }
+          row = { ...row, ...data };
+          return { count: 1 };
+        }),
+      },
+      customPlan: {
+        findMany: vi.fn(async ({ where }: { where: { stripe_price_id: { in: string[] } } }) =>
+          plans.filter((plan) => where.stripe_price_id.in.includes(plan.stripe_price_id))),
+        updateMany: redeemed,
+      },
+    } as never);
+    return () => row;
+  }
+
+  function on(priceId: string, invoice: Partial<Stripe.Invoice> | null, status: Stripe.Subscription.Status = "active") {
+    return {
+      id: "sub_123",
+      customer: "cus_123",
+      status,
+      latest_invoice: invoice && { id: "in_change", ...invoice },
+      items: { data: [{ price: { id: priceId }, current_period_start: 1770000000, current_period_end: 1772592000 }] },
+    } as Stripe.Subscription;
+  }
+
+  function invoiceFor(priceId: string, status: Stripe.Invoice.Status) {
+    return {
+      id: "in_change",
+      customer: "cus_123",
+      status,
+      amount_due: 39900,
+      parent: { subscription_details: { subscription: "sub_123" } },
+      lines: { data: [
+        { amount: -1200, pricing: { price_details: { price: "price_scale" } } },
+        { amount: 39900, pricing: { price_details: { price: priceId } } },
+      ] },
+    } as unknown as Stripe.Invoice;
+  }
+
+  const liveSubscription = (subscription: Stripe.Subscription) =>
+    vi.mocked(getServerStripeClient).mockReturnValue({
+      subscriptions: { retrieve: vi.fn().mockResolvedValue(subscription) },
+    } as never);
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    redeemed.mockResolvedValue({ count: 1 });
+    process.env.STRIPE_PRO_PRICE_ID = "price_pro";
+    process.env.STRIPE_SCALE_PRICE_ID = "price_scale";
+  });
+
+  it("gives a new subscriber Creator with the agreed minutes and marks the offer redeemed", async () => {
+    const row = account({ subscription_status: "inactive", subscription_provider: null });
+    await syncSubscriptionUpdate(on("price_custom", { status: "paid" }));
+    expect(row()).toMatchObject({ plan: "scale", custom_minute_limit: 12000, subscription_status: "active" });
+    expect(redeemed).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "plan-large", redeemed_at: null } }));
+  });
+
+  it("keeps a Creator subscriber on the standard minutes until the custom plan is paid", async () => {
+    const row = account({ plan: "scale" });
+    await syncSubscriptionUpdate(on("price_custom", { status: "open", amount_due: 39900 }));
+    expect(row()).toMatchObject({ plan: "scale", custom_minute_limit: null, pending_plan_invoice_id: "in_change" });
+    expect(redeemed).not.toHaveBeenCalled();
+
+    liveSubscription(on("price_custom", { status: "paid" }));
+    await applyPaidUpgradeInvoice(invoiceFor("price_custom", "paid"));
+    expect(row()).toMatchObject({ plan: "scale", custom_minute_limit: 12000, pending_plan: null, pending_plan_invoice_id: null });
+    expect(redeemed).toHaveBeenCalledOnce();
+  });
+
+  it("records the failed payment of a custom plan without changing the allowance", async () => {
+    const row = account({ plan: "scale" });
+    await noteUpgradePaymentFailed(invoiceFor("price_custom", "open"));
+    expect(row()).toMatchObject({ custom_minute_limit: null, pending_plan: "scale", pending_plan_invoice_id: "in_change" });
+  });
+
+  it("keeps the agreed minutes while a renewal is retried", async () => {
+    const row = account({ plan: "scale", custom_minute_limit: 12000 });
+    await noteUpgradePaymentFailed(invoiceFor("price_custom", "open"));
+    await syncSubscriptionUpdate(on("price_custom", { status: "open", amount_due: 39900 }, "past_due"));
+    expect(row()).toMatchObject({ plan: "scale", custom_minute_limit: 12000, subscription_status: "past_due", pending_plan: null });
+  });
+
+  it("asks for payment before a larger custom plan and moves to a smaller one at once", async () => {
+    const larger = account({ plan: "scale", custom_minute_limit: 900 });
+    await syncSubscriptionUpdate(on("price_custom", { status: "open", amount_due: 100 }));
+    expect(larger()).toMatchObject({ custom_minute_limit: 900, pending_plan: "scale" });
+
+    const smaller = account({ plan: "scale", custom_minute_limit: 12000 });
+    await syncSubscriptionUpdate(on("price_custom_small", { status: "open", amount_due: 100 }));
+    expect(smaller()).toMatchObject({ custom_minute_limit: 900 });
+  });
+
+  it.each([["price_scale", "scale"], ["price_pro", "pro"]])("drops the agreed minutes on a move to %s", async (price, plan) => {
+    const row = account({ plan: "scale", custom_minute_limit: 12000 });
+    await syncSubscriptionUpdate(on(price, null));
+    expect(row()).toMatchObject({ plan, custom_minute_limit: null });
+  });
+
+  it("does not bring a custom plan back when an old invoice is paid after leaving it", async () => {
+    const row = account({ plan: "scale" });
+    liveSubscription(on("price_scale", { status: "paid" }));
+    await applyPaidUpgradeInvoice(invoiceFor("price_custom", "paid"));
+    expect(row()).toMatchObject({ plan: "scale", custom_minute_limit: null });
   });
 });

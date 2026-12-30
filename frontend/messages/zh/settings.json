@@ -52,7 +52,7 @@
     "upgradeDescription": "${price}{period} · 每月 {minutes} · {resolution} · 单个视频最长 {length}",
     "choose": "选择 {name}",
     "actionFailed": "账单操作失败",
-    "usageMinutesOf": "已用 {used} / {limit} 分钟",
+    "usageMinutesOf": "已用 {used, number} / {limit, number} 分钟",
     "usageMinutes": "已用 {used} 分钟",
     "minutesThisMonth": "本月已剪辑 {used} 分钟视频",
     "leftRefresh": "剩余 {left} 视频 · 将于 {date} 重置",
@@ -110,7 +110,8 @@
     "teamPriceMonthly": "${price}/月 + ${extraPrice}/额外席位",
     "teamPriceYearly": "${price}/年 + ${extraPrice}/额外席位",
     "teamSummary": "含 {seats} 个席位和每月 {hours} 小时共享时长。每个额外席位增加 +{extraHours} 小时。",
-    "createTeamCta": "创建团队"
+    "createTeamCta": "创建团队",
+    "custom": "定制"
   },
   "links": {
     "agentsTitle": "智能体与 API",

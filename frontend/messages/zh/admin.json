@@ -428,5 +428,20 @@
     "confirm": "停用账号",
     "failed": "无法更改停用状态",
     "emailFailed": "账号已停用，但邮件发送失败。"
+  },
+  "customPlan": {
+    "title": "定制方案",
+    "price": "每月价格(美元)",
+    "minutes": "每月分钟数",
+    "hint": "包含 Creator 的功能,使用此价格和额度。只有此账户可以在“设置 → 方案与账单”中使用一次该代码。",
+    "create": "创建代码",
+    "terms": "${price}/月 · {minutes, number} 分钟",
+    "waiting": "尚未兑换",
+    "redeemed": "已兑换",
+    "copy": "复制代码",
+    "copied": "代码已复制",
+    "revoke": "撤销",
+    "confirm": "撤销 {name} 的定制方案代码?",
+    "error": "操作失败。请检查价格、分钟数以及是否已有代码,然后重试。"
   }
 }

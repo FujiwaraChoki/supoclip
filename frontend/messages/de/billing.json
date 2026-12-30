@@ -156,5 +156,11 @@
   "gallery": {
     "regionLabel": "Beispiel-Clips erstellt mit SupoClip",
     "viewAll": "Mehr Beispiele"
+  },
+  "customPlan": {
+    "prompt": "Hast du einen Code für einen individuellen Tarif?",
+    "placeholder": "Code für individuellen Tarif",
+    "apply": "Weiter",
+    "invalid": "Dieser Code gilt nicht für dieses Konto."
   }
 }

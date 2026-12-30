@@ -21,7 +21,8 @@ import { monetizationEnabled } from "@/lib/monetization";
 import { fetchBackend } from "@/server/backend-api";
 import type { BillingInterval } from "@/lib/billing-plans";
 import { intervalFromPeriod, WebhookAnalytics } from "@/server/analytics";
-import { getPlanIdForStripePrice, hasAnyConfiguredStripePrice } from "@/server/billing-plans";
+import { hasAnyConfiguredStripePrice } from "@/server/billing-plans";
+import { entitlementsForPrices } from "@/server/custom-plans";
 import { getPrismaClient } from "@/server/prisma";
 import { getServerStripeClient } from "@/server/stripe";
 import { trackTillySubscriptionStarted } from "@/server/tilly";
@@ -94,8 +95,9 @@ function subscriptionInterval(subscription: Stripe.Subscription): BillingInterva
 }
 
 /** The plan a subscription's prices map to, whatever its status (for canceled ones). */
-function subscriptionPricePlan(subscription: Stripe.Subscription): string | null {
-  const plans = (subscription.items?.data ?? []).map((item) => getPlanIdForStripePrice(item.price?.id));
+async function subscriptionPricePlan(subscription: Stripe.Subscription): Promise<string | null> {
+  const entitlements = await entitlementsForPrices((subscription.items?.data ?? []).map((item) => item.price?.id));
+  const plans = [...entitlements.values()].map((entitlement) => entitlement.plan);
   return plans.includes("scale") ? "scale" : plans.includes("pro") ? "pro" : null;
 }
 
@@ -182,7 +184,7 @@ async function handleCheckoutCompleted(session: Stripe.Checkout.Session, analyti
   }
   const stripe = getServerStripeClient();
   const subscription = await stripe.subscriptions.retrieve(subscriptionId);
-  if (stripeAccountsEnabled() && !getPaidSubscriptionPlan(subscription)) return;
+  if (stripeAccountsEnabled() && !(await getPaidSubscriptionPlan(subscription))) return;
 
   let userId = session.metadata?.userId ?? null;
   if (!userId) {
@@ -219,7 +221,7 @@ async function handleCheckoutCompleted(session: Stripe.Checkout.Session, analyti
 
   await upsertSubscriptionState(subscription);
 
-  const paidPlan = getPaidSubscriptionPlan(subscription);
+  const paidPlan = await getPaidSubscriptionPlan(subscription);
   if (userId && paidPlan) {
     if (session.payment_status === "paid" || session.payment_status === "no_payment_required") {
       await trackTillySubscriptionStarted(session.metadata?.tilly_visitor_id, {
@@ -315,6 +317,7 @@ async function handleSubscriptionDeleted(subscription: Stripe.Subscription, anal
     },
     {
       plan: "free",
+      custom_minute_limit: null,
       subscription_status: "canceled",
       pending_plan: null,
       pending_plan_invoice_id: null,
@@ -334,7 +337,7 @@ async function handleSubscriptionDeleted(subscription: Stripe.Subscription, anal
       event: "subscription_canceled",
       distinctId: user.id,
       properties: {
-        plan: subscriptionPricePlan(subscription),
+        plan: await subscriptionPricePlan(subscription),
         interval: subscriptionInterval(subscription),
         provider: "stripe",
         kept_creator_pro: keptCreatorPro,
@@ -563,7 +566,7 @@ export async function dispatchBillingEvent(
       await syncSubscriptionUpdate(current);
       const userId = await sendCancellationScheduledEmail(current);
       if (userId) {
-        const plan = getPaidSubscriptionPlan(current);
+        const plan = await getPaidSubscriptionPlan(current);
         analytics?.add({
           event: "subscription_cancel_scheduled",
           distinctId: userId,

@@ -156,5 +156,11 @@
   "gallery": {
     "regionLabel": "使用 SupoClip 制作的示例片段",
     "viewAll": "更多示例"
+  },
+  "customPlan": {
+    "prompt": "有定制方案代码?",
+    "placeholder": "定制方案代码",
+    "apply": "继续",
+    "invalid": "该代码不适用于此账户。"
   }
 }

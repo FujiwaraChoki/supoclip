@@ -428,5 +428,20 @@
     "confirm": "Tangguhkan akun",
     "failed": "Penangguhan tidak dapat diubah",
     "emailFailed": "Akun ditangguhkan, tetapi email tidak dapat dikirim."
+  },
+  "customPlan": {
+    "title": "Paket khusus",
+    "price": "Harga per bulan (USD)",
+    "minutes": "Menit per bulan",
+    "hint": "Fitur Creator dengan harga dan kuota ini. Hanya akun ini yang bisa memakai kodenya, satu kali, di Pengaturan → Paket & tagihan.",
+    "create": "Buat kode",
+    "terms": "${price}/bulan · {minutes, number} menit",
+    "waiting": "Belum ditukarkan",
+    "redeemed": "Sudah ditukarkan",
+    "copy": "Salin kode",
+    "copied": "Kode disalin",
+    "revoke": "Cabut",
+    "confirm": "Cabut kode paket khusus untuk {name}?",
+    "error": "Tidak berhasil. Periksa harga, menit, dan kode yang sudah ada, lalu coba lagi."
   }
 }

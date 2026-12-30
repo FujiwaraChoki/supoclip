@@ -720,6 +720,7 @@ describe("/api/billing/webhook", () => {
         updateMany,
         findFirst: vi.fn().mockResolvedValue(null),
       },
+      customPlan: { findMany: vi.fn().mockResolvedValue([]) },
     } as never);
 
     const response = await POST(

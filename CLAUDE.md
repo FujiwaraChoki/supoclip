@@ -303,6 +303,9 @@ RevenueCat `...scale.monthly/annual` product IDs); only the display name changed
   request never reuses a 720p source. Full-quality keys are unchanged. The durable
   `youtube-cache/<video_id>` full file records its height (`full_height`, one file per
   height) and is reused only at or above the requested cap; sections always use the global cap.
+- **Custom plans** (`docs/custom-plans.md`): an admin offers one account Creator at its own monthly price and
+  minutes, and the person redeems the offer's code in Settings. The plan id stays `scale`; only
+  `users.custom_minute_limit` differs, written by the Stripe sync with `plan` (`server/custom-plans.ts`).
 - **Scheduling** social posts requires Creator (`can_schedule_posts`); publishing
   immediately works on Pro.
 - **Annual** checkout: `interval: "year"` uses `STRIPE_PRO_/SCALE_ANNUAL_PRICE_ID`.

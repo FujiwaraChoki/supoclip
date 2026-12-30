@@ -15,7 +15,7 @@ import {
   sourceStripeAccountId,
 } from "@/lib/stripe-accounts";
 import { getPrismaClient } from "@/server/prisma";
-import { getPlanIdForStripePrice } from "@/server/billing-plans";
+import { entitlementsForPrices } from "@/server/custom-plans";
 
 /** Revalidate database records before they select credentials or authorize updates. */
 export function migrationRecord(row: StripeAccountMigration): MigrationRecord {
@@ -223,8 +223,8 @@ async function applyVerifiedSnapshot(
   ) {
     throw new Error("App billing owner changed during migration");
   }
-  const plan = getPlanIdForStripePrice(snapshot.priceId);
-  if (!plan)
+  const entitlement = (await entitlementsForPrices([snapshot.priceId])).get(snapshot.priceId);
+  if (!entitlement)
     throw new Error("Destination price has no verified app plan alias");
   const ledgerData = {
     revision: { increment: 1 },
@@ -260,7 +260,8 @@ async function applyVerifiedSnapshot(
             ...(change.kind === "activate"
               ? { pending_plan: null, pending_plan_invoice_id: null }
               : {}),
-            plan: entitled ? plan : "free",
+            plan: entitled ? entitlement.plan : "free",
+            custom_minute_limit: entitled ? entitlement.minutes : null,
             subscription_provider: entitled ? "stripe" : null,
             subscription_status: snapshot.status,
             billing_period_start: new Date(snapshot.periodStart * 1000),
