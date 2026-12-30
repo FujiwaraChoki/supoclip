@@ -262,6 +262,20 @@ async def test_a_repair_that_fails_keeps_the_first_take(film, deliver, monkeypat
     assert len(drawn) == 2 and checked["left"] == ["webcam_missing"] and info["virality_score"] == rc.ONE_FAULT
 
 
+async def test_replacement_check_timeout_preserves_first_take_and_penalty(film, deliver, monkeypatch):
+    original = rc.faults
+
+    def check(path, *args):
+        if path.stem.endswith("_again"):
+            raise subprocess.TimeoutExpired("ffmpeg", 1)
+        return original(path, *args)
+
+    monkeypatch.setattr(rc, "faults", check)
+    info, checked, drawn = await deliver(film(stream), crop_at(400))
+    assert len(drawn) == 2 and checked["left"] == ["webcam_missing"] and not checked["repaired"]
+    assert checked["scores_before"] == SCORES and info["virality_score"] == rc.ONE_FAULT
+
+
 async def test_a_look_that_fails_changes_nothing(film, deliver, monkeypatch):
     def broken(*_a):
         raise subprocess.TimeoutExpired("ffmpeg", 1)

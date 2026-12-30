@@ -1071,6 +1071,9 @@ class ClipEditingMixin:
         clips_with_fx = 0
         logos = await self._clip_logos(task, clips)
         for clip in clips:
+            # Both planned and edited clips get a fresh assessment of the new render.
+            if original_scores := await run_in_thread(self._scores_before_check, clip):
+                clip = {**clip, **original_scores}
             fx_keys = await run_in_thread(self._segment_fx_keys, clip)
             clips_with_fx += bool(fx_keys)
             source_ranges = await run_in_thread(self._get_clip_source_ranges, clip)
@@ -1133,8 +1136,6 @@ class ClipEditingMixin:
                     "shareability_score": clip.get("shareability_score", 0),
                     "hook_type": clip.get("hook_type"),
                     "hook_title": clip.get("hook_title"),
-                    # Lowered for a poor render only: the new one is judged on its own.
-                    **await run_in_thread(self._scores_before_check, clip),
                     "broll": broll,
                     **workflow_fields,
                     **fx_keys,

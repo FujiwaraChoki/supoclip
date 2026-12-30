@@ -537,6 +537,10 @@ def render_checked(
     again = clip_path.with_name(f"{clip_path.stem}_again.mp4")
     try:
         found = faults(clip_path, video_path, keep_ranges, output_offsets, report)
+        # A failed retry must leave the first take's findings and score cap intact.
+        names = [fault.name for fault in found]
+        report["vertical_layout"]["framing"]["render_check"] = {
+            "found": names, "left": names, "repaired": False}
         left, repaired = found, False
         change = next(({"layout": fault.layout} for fault in found if fault.layout), None) or next(
             ({"caption_override": {"position_y": fault.caption_y}} for fault in found if fault.caption_y is not None), None)
@@ -553,9 +557,8 @@ def render_checked(
                     report.clear()
                     report.update(other)
                     left, repaired = still, True
-        names = [fault.name for fault in found]
-        report["vertical_layout"]["framing"]["render_check"] = {
-            "found": names, "left": [fault.name for fault in left], "repaired": repaired}
+                    report["vertical_layout"]["framing"]["render_check"] = {
+                        "found": names, "left": [fault.name for fault in left], "repaired": True}
         logger.info("Render checked", extra={
             "render_check_found": names, "render_check_left": [fault.name for fault in left], "render_check_repaired": repaired,
             "render_check_ms": round((time.monotonic() - started) * 1000)})
