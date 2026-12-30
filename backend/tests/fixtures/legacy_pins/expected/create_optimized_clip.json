@@ -226,6 +226,7 @@
           "kwargs": {
             "avoid_band": null,
             "caption_layout_report": {},
+            "hook_clearance": "<TitleClearance>",
             "hook_title": "I lost forty grand in one night",
             "include_captions": true,
             "position_y_override": null
@@ -307,11 +308,11 @@
               "-threads",
               "4",
               "-filter_complex",
-              "[0:v]fps=8[tprobe];[tprobe]null,fps=4,scale=640:360:flags=bilinear,format=bgr24[title_probe]",
+              "[0:v]fps=8[tprobe];[tprobe]null,fps=8,scale=640:360:flags=bilinear,format=bgr24[title_probe]",
               "-map",
               "[title_probe]",
               "-frames:v",
-              "16",
+              "32",
               "-f",
               "rawvideo",
               "-"
@@ -678,6 +679,7 @@
                 "width": 1920
               }
             },
+            "hook_clearance": "<TitleClearance>",
             "hook_title": "I lost forty grand in one night",
             "include_captions": true,
             "position_y_override": 0.71
@@ -813,11 +815,11 @@
               "-threads",
               "4",
               "-filter_complex",
-              "[0:v]fps=8[tprobe];[tprobe]crop=608:1080:656:0,scale=1080:1920:flags=lanczos,setsar=1,fps=4,scale=360:640:flags=bilinear,format=bgr24[title_probe]",
+              "[0:v]fps=8[tprobe];[tprobe]crop=608:1080:656:0,scale=1080:1920:flags=lanczos,setsar=1,fps=8,scale=360:640:flags=bilinear,format=bgr24[title_probe]",
               "-map",
               "[title_probe]",
               "-frames:v",
-              "16",
+              "32",
               "-f",
               "rawvideo",
               "-"
@@ -1077,6 +1079,7 @@
                 "width": 1920
               }
             },
+            "hook_clearance": "<TitleClearance>",
             "hook_title": "I lost forty grand in one night",
             "include_captions": true,
             "output_offsets": [
@@ -1229,11 +1232,11 @@
               "-threads",
               "4",
               "-filter_complex",
-              "[0:v]fps=8[tprobe];[tprobe]crop=608:1080:656:0,scale=1080:1920:flags=lanczos,setsar=1,fps=4,scale=360:640:flags=bilinear,format=bgr24[title_probe]",
+              "[0:v]fps=8[tprobe];[tprobe]crop=608:1080:656:0,scale=1080:1920:flags=lanczos,setsar=1,fps=8,scale=360:640:flags=bilinear,format=bgr24[title_probe]",
               "-map",
               "[title_probe]",
               "-frames:v",
-              "16",
+              "32",
               "-f",
               "rawvideo",
               "-"
@@ -1311,6 +1314,7 @@
           "kwargs": {
             "avoid_band": null,
             "caption_layout_report": {},
+            "hook_clearance": "<TitleClearance>",
             "hook_title": "I lost forty grand in one night",
             "include_captions": true,
             "position_y_override": null
@@ -1426,11 +1430,11 @@
               "-threads",
               "4",
               "-filter_complex",
-              "[0:v]fps=8[tprobe];[tprobe]crop=608:1080:656:0,scale=1080:1920:flags=lanczos,setsar=1,fps=4,scale=360:640:flags=bilinear,format=bgr24[title_probe]",
+              "[0:v]fps=8[tprobe];[tprobe]crop=608:1080:656:0,scale=1080:1920:flags=lanczos,setsar=1,fps=8,scale=360:640:flags=bilinear,format=bgr24[title_probe]",
               "-map",
               "[title_probe]",
               "-frames:v",
-              "16",
+              "32",
               "-f",
               "rawvideo",
               "-"

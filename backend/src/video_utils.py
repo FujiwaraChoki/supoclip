@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import dataclass, field, replace
+from typing import Sequence
 
 from .brand_logo import LogoOverlay
 from .clip_source_map import (
@@ -10,6 +11,7 @@ from .clip_source_map import (
     save_clip_vertical_layout,
 )
 from .context_pool import ContextPool
+from .edit_fx import env as fx_env
 from .media import clip_checks, frame_pack, framing_report
 from .media.common import (
     Any,
@@ -631,6 +633,8 @@ def create_optimized_clip(
             # A title at the top of a frame-filling crop can land on the speaker's eyes: look at the heads in the
             # composed picture while it shows (once per clip), so the title goes beneath one it would cover.
             hook_heads_cache: List[Any] = []
+            # Clips without Fleece's graphics: the title is held clear for every moment it shows, or left out.
+            classic_title = not fx_env.fleece_job()
             opening_picture, composed_plan, hook_seams = vertical_plan, {}, ()
             if hook_title and fx is None:
                 try:
@@ -646,6 +650,7 @@ def create_optimized_clip(
                         # A clip materialised for painting is read whole; the source is read by its ranges.
                         direct_slice_kwargs if (direct_single_range or direct_multi_range) else {},
                         size=(target_width, target_height),
+                        **({"panels": _camera_panels(plan_report), "every_moment": True} if classic_title else {}),
                     ))
                 return hook_heads_cache[0]
 
@@ -693,6 +698,7 @@ def create_optimized_clip(
                     # Passed only when heads were seen: without them nothing about the title changes.
                     **({"hook_heads": hook_heads(), **({"hook_seams": hook_seams} if hook_seams else {})}
                        if hook and hook_heads() else {}),
+                    **(_title_clearance_kwargs(plan_report) if hook and classic_title else {}),
                     # Lines spoken in a stacked two-shot sit on its seam, clear of both faces.
                     **(_pair_caption_rows_kwargs(plan_report, target_height)
                        if include_captions and override.get("position_y") is None and source_caption_band is None
@@ -1067,7 +1073,6 @@ def _resolve_source_captions(
     "avoid" (the returned band, in output coordinates) or "none". ``keep_ours`` (captions the user edited)
     never suppresses.
     """
-    from .edit_fx import env as fx_env
     from .media.reframing import caption_probe_plan
     from .media.source_captions import (
         band_in_output,
@@ -1155,6 +1160,8 @@ def _resolve_source_captions(
             action = "avoid"
     if action == "suppress":
         logger.info("Source already captions the speech; leaving generated captions off")
+        # The hook title stays, and keeps off the source's lines.
+        plan_report["shown_caption_band"] = band_in_output(found, reframe_format, src_w, src_h, kind)
         return None, "suppress"
     band = band_in_output(found, reframe_format, src_w, src_h, kind)
     if band is None and reframe_format != "original":
@@ -1210,6 +1217,8 @@ def _hook_title_heads(
     output_offsets: Optional[List[float]],
     slice_kwargs: Dict[str, Any],
     size: Tuple[int, int] = (1080, 1920),
+    panels: Sequence[Tuple[float, float, Tuple[float, float, float, float]]] = (),
+    every_moment: bool = False,
 ) -> Optional[List[Any]]:
     """The heads in the composed picture while the hook title shows (``media.caption_placement``), or None.
 
@@ -1217,24 +1226,55 @@ def _hook_title_heads(
     (a camera panel's edge) and one whose plan reported nobody: the plan samples the source sparsely and keeps only
     the people it frames. The clip's length comes from its ranges (as the caption builder takes it), so nothing is
     probed for it. Never raises: a failed look leaves the title where it was before.
+
+    ``every_moment`` looks often enough to follow a head that moves, and again for faces larger than the frame.
+    ``panels`` (``_camera_panels``) count as holding a head whether or not one was seen there, also after a failed look.
     """
     if picture is None:
         return None
-    from .media.caption_placement import PROBE_SIZE, heads_in_composed_picture
+    from .media.caption_placement import CLOSE_FPS, PROBE_SIZE, heads_in_composed_picture, with_camera_panels
     from .media.common import hook_title_window
 
+    if output_offsets is not None and len(output_offsets) == len(keep_ranges):
+        duration = max(0.0, float(output_offsets[-1]) + keep_ranges[-1][1] - keep_ranges[-1][0])
+    else:
+        duration = rendered_ranges_duration(keep_ranges)
+    heads = None
     try:
-        if output_offsets is not None and len(output_offsets) == len(keep_ranges):
-            duration = max(0.0, float(output_offsets[-1]) + keep_ranges[-1][1] - keep_ranges[-1][0])
-        else:
-            duration = rendered_ranges_duration(keep_ranges)
         scale = max(PROBE_SIZE) / max(size)
-        return heads_in_composed_picture(
+        heads = heads_in_composed_picture(
             input_path, picture[0], picture[1], hook_title_window(duration),
-            size=(round_to_even(round(size[0] * scale)), round_to_even(round(size[1] * scale))), **slice_kwargs)
+            size=(round_to_even(round(size[0] * scale)), round_to_even(round(size[1] * scale))), **slice_kwargs,
+            **({"fps": CLOSE_FPS, "close_ups": True} if every_moment else {}))
     except Exception as exc:  # noqa: BLE001 - placement is an improvement, never a reason to fail a render
         logger.warning("Could not look for heads under the hook title: %s", exc)
-        return None
+    return with_camera_panels(heads, panels, hook_title_window(duration)) if panels else heads
+
+
+def _camera_panels(plan_report: Dict[str, Any]) -> List[Tuple[float, float, Tuple[float, float, float, float]]]:
+    """The camera panels of a stream or a reaction, as the layout planned them: (start, end, box as frame fractions)."""
+    from .media.reaction_layout import REACTOR_HEIGHT
+
+    panels = []
+    for shot in plan_report.get("foregrounds") or ():
+        box = shot.get("facecam_panel") or ([0, 0, 1080, REACTOR_HEIGHT] if shot.get("reactor_crop") else None)
+        if box:
+            x, y, w, h = box
+            panels.append((float(shot["start"]), float(shot["end"]), (x / 1080, y / 1920, w / 1080, h / 1920)))
+    return panels
+
+
+def _title_clearance_kwargs(plan_report: Dict[str, Any]) -> Dict[str, Any]:
+    """What a classic clip's title keeps off besides faces and our captions: the cut-outs of a game's display that are
+    up while it shows, and lines the source burned in that stand in for our captions."""
+    from .media.caption_placement import TitleClearance
+
+    hud = tuple(
+        (x / 1080, y / 1920, w / 1080, h / 1920)
+        for x, y, w, h in (item["at"] for item in (plan_report.get("gaming") or {}).get("hud") or () if not item.get("from"))
+    )
+    band = plan_report.get("shown_caption_band")
+    return {"hook_clearance": TitleClearance(hud=hud), **({"hook_avoid_band": band} if band is not None else {})}
 
 
 def _interview_hook_kwargs(plan_report: Dict[str, Any]) -> Dict[str, Any]:
@@ -1621,7 +1661,6 @@ def _render_fx_ladder(
 
     ``FX_RUNTIME=legacy`` skips 1 and 2: every clip takes the legacy render. Every level draws ``logo``.
     """
-    from .edit_fx import env as fx_env
     from .edit_fx.contracts import is_fx_template
     from .edit_fx.warp import build_warp
     from .media.fx_chain import FxRequest
