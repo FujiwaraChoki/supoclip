@@ -89,7 +89,7 @@ def enabled() -> bool:
 def wanted(report: Optional[Mapping[str, Any]]) -> bool:
     layout = (report or {}).get("vertical_layout") or {}
     return (enabled() and not fx_env.fleece_job() and bool(layout.get("video_filter"))
-            and (layout.get("framing") or {}).get("output_format") == "vertical")
+            and (layout.get("framing") or {}).get("output_format") in ("vertical", "vertical_split"))
 
 
 # --------------------------------------------------------------------------- frames
@@ -194,7 +194,7 @@ def _camera_fault(shown: Sequence[str]) -> Optional[str]:
     missing, cut = shown.count("missing") / len(shown), shown.count("cut") / len(shown)
     if missing >= MISSING_SHARE:
         return "webcam_missing"
-    return "webcam_cut" if cut >= CUT_SHARE else None
+    return "webcam_cut" if cut >= CUT_SHARE or missing + cut >= MISSING_SHARE else None
 
 
 def _centre_in(face: Row, rect: Sequence[float], slack: float = 0.0) -> bool:
@@ -203,10 +203,29 @@ def _centre_in(face: Row, rect: Sequence[float], slack: float = 0.0) -> bool:
     return rect[0] - dx <= x <= rect[0] + rect[2] + dx and rect[1] - dy <= y <= rect[1] + rect[3] + dy
 
 
+def _corner_camera(evidence: gl.FrameEvidence, box: Box, boxes: Sequence[Sequence[Box]]) -> Optional[gl.Rect]:
+    """A keyed-out streamer in the corner of a screen recording has no camera border.
+
+    Require a small moving face in nearly every sample, surrounded by persistent screen
+    detail. A logo, a passing face and an ordinary speaker do not qualify.
+    """
+    h, w = evidence.shape
+    x, y, fw, fh = box
+    cx, cy = (x + fw / 2) / w, (y + fh / 2) / h
+    if (min(cx, 1 - cx) > 0.18 or min(cy, 1 - cy) > 0.25 or not 0.03 <= fw / w <= 0.10
+            or not gl.is_alive(evidence, box)):
+        return None
+    present = sum(any(0.6 * fw <= other[2] <= 1.5 * fw and _centre_in(other, box, 0.6)
+                      for other in faces) for faces in boxes)
+    if (present < 0.85 * len(boxes) or np.mean(evidence.persist >= gl.HUD_PERSISTENCE) < 0.05):
+        return None
+    return gl.virtual_camera_rect(box, w, h)
+
+
 def _inset(look: Look, near: Optional[Sequence[float]] = None) -> Optional[Tuple[gl.Rect, Box, List[int]]]:
     """The camera inset of the source: its rectangle and usual face (source pixels), and the samples it is seen in.
 
-    Its four borders are on screen and the picture around it moves. A person on a stage, a guest in a wide shot or a
+    Its borders or a persistent keyed-out head are visible while the picture around it moves. A person on a stage, a guest in a wide shot or a
     portrait on a wall has no such rectangle in a moving picture."""
     height, width = look.source.shape[1:3]
     boxes = [[tuple(face[:4]) for face in faces] for faces in look.faces_there]
@@ -218,16 +237,25 @@ def _inset(look: Look, near: Optional[Sequence[float]] = None) -> Optional[Tuple
     box = tracks[0].box
     evidence = gl.measure_frames(look.source, look.times)
     rect = gl.find_facecam_rect(evidence, box)
+    keyed = rect is None and near is None and gl.gaming_layout_mode() == "auto"
+    if keyed:
+        rect = _corner_camera(evidence, box, boxes)
     if rect is None or rect.w < gl.FACECAM_MIN_WIDTH * width or rect.area > gl.FACECAM_MAX_AREA * width * height:
         return None
     around = np.ones((height, width), bool)
     around[rect.y:rect.y2, rect.x:rect.x2] = False
-    if float(evidence.change[around].mean()) < gl.PATIENT_OUTSIDE_CHANGE:
+    # Maps and menus move little. Only a live head over persistent screen details
+    # qualifies for the lower motion threshold.
+    if float(evidence.change[around].mean()) < gl.PATIENT_OUTSIDE_CHANGE * (0.5 if keyed else 1):
         return None
     # The border itself is not wanted in the picture.
     s, trim = look.scale, gl.FACECAM_INSET
     whole = gl.Rect(*(int(round(v * s)) for v in (rect.x + trim, rect.y + trim, rect.w - 2 * trim, rect.h - 2 * trim)))
-    return whole, tuple(v * s for v in box), list(tracks[0].samples)
+    seen = list(tracks[0].samples)
+    if keyed:
+        # A head that shifts sideways can form two tracks in the same corner.
+        seen = [i for i, faces in enumerate(boxes) if any(_centre_in(face, box, 0.6) for face in faces)]
+    return whole, tuple(v * s for v in box), seen
 
 
 def _with_camera(look: Look, camera: gl.Rect, face: Box) -> Optional[Dict[str, Any]]:

@@ -306,3 +306,32 @@ def test_lowered_parts_add_up_and_lowering_twice_changes_nothing(given, left, mo
 
 def test_a_low_score_and_a_clean_clip_keep_their_scores():
     assert rc.capped({**SCORES, "virality_score": 50}, 1) == {} and rc.capped(SCORES, 0) == {}
+
+
+def test_borderless_camera_requires_a_persistent_live_head_and_screen_detail(monkeypatch):
+    from types import SimpleNamespace
+
+    evidence = SimpleNamespace(shape=(540, 960), persist=np.ones((540, 960)))
+    box = (800, 390, 48, 56)
+    shifted = (830, 400, 46, 52)
+    boxes = [[box]] * 12 + [[shifted]] * 12
+    monkeypatch.setattr(gl, "is_alive", lambda *_: True)
+    assert rc._corner_camera(evidence, box, boxes)
+    assert not rc._corner_camera(evidence, box, boxes[:12] + [[]] * 8)
+    assert not rc._corner_camera(evidence, (430, 280, 48, 56), boxes)
+    monkeypatch.setattr(gl, "is_alive", lambda *_: False)
+    assert not rc._corner_camera(evidence, box, boxes)
+    monkeypatch.setattr(gl, "is_alive", lambda *_: True)
+    evidence.persist.fill(0)
+    assert not rc._corner_camera(evidence, box, boxes)
+
+
+def test_most_samples_missing_or_cut_is_a_bad_camera():
+    assert rc._camera_fault(["missing"] * 14 + ["cut"] * 3 + ["whole"] * 7) == "webcam_cut"
+    assert rc._camera_fault(["missing"] * 3 + ["whole"] * 21) is None
+
+
+def test_analyzed_split_is_checked_but_an_ordinary_two_person_split_has_no_plan():
+    layout = {"video_filter": "null", "framing": {"output_format": "vertical_split"}}
+    assert rc.wanted({"vertical_layout": layout})
+    assert not rc.wanted({})
