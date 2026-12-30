@@ -7,6 +7,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 ## 2026-12-30
 
 - **Fixed:** Split-screen gaming clips keep the streamer above the game through menus and cutscenes. When there’s no camera, SupoClip can show a single view of the action. ([#866](https://github.com/FujiwaraChoki/supoclip/pull/866))
+- **Fixed:** Opening titles move out of the way when a face crosses the frame. If there’s no clear spot, the title ends early or stays hidden. ([#865](https://github.com/FujiwaraChoki/supoclip/pull/865))
 
 ## 2026-12-29
 
