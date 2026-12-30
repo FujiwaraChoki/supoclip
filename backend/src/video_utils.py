@@ -1293,13 +1293,25 @@ def _title_clearance_kwargs(plan_report: Dict[str, Any]) -> Dict[str, Any]:
     """What a classic clip's title keeps off besides faces and our captions: the cut-outs of a game's display that are
     up while it shows, and lines the source burned in that stand in for our captions."""
     from .media.caption_placement import TitleClearance
+    from .media.common import HOOK_TITLE_SECONDS
 
     hud = tuple(
         (x / 1080, y / 1920, w / 1080, h / 1920)
         for x, y, w, h in (item["at"] for item in (plan_report.get("gaming") or {}).get("hud") or () if not item.get("from"))
     )
+
+    # A streamer leaning forward can reach the seam even when the detected head
+    # ends just above it. Keep the title backing out of the whole camera strip.
+    camera_rows = tuple(
+        (y / 1920, (y + h) / 1920)
+        for shot in plan_report.get("foregrounds") or ()
+        if shot.get("facecam_panel") and shot["start"] < HOOK_TITLE_SECONDS
+        for x, y, w, h in [shot["facecam_panel"]]
+        if x == 0 and w == 1080 and h <= 960
+    )
     band = plan_report.get("shown_caption_band")
-    return {"hook_clearance": TitleClearance(hud=hud), **({"hook_avoid_band": band} if band is not None else {})}
+    clearance = TitleClearance(hud=hud, camera_rows=camera_rows)
+    return {"hook_clearance": clearance, **({"hook_avoid_band": band} if band is not None else {})}
 
 
 def _interview_hook_kwargs(plan_report: Dict[str, Any]) -> Dict[str, Any]:
