@@ -84,6 +84,33 @@ def _sure(profile: gaming.GamingProfile) -> bool:
         and (profile.crosshair or len(profile.hud) >= gaming.HOST_HUD_REGIONS))
 
 
+def _check_camera_edges(profile: gaming.GamingProfile, evidence: gaming.FrameEvidence) -> gaming.GamingProfile:
+    """A line inside the room can close a false camera rectangle against the side of the head.
+
+    Look outside that line for a larger enclosing camera. Require room on both sides
+    of the face and a camera of similar shape, so a nearby game panel cannot win.
+    """
+    cam, face = profile.facecam, profile.face
+    if cam is None or face is None or profile.virtual_camera:
+        return profile
+    x, y, fw, fh = face
+    if min(x - cam.x, cam.x2 - x - fw) >= fw * 0.25:
+        return profile
+    h, w = evidence.shape
+    sx, sy = profile.width / w, profile.height / h
+    wide = ((x - fw / 2) / sx, y / sy, 2 * fw / sx, fh / sy)
+    outer = gaming.find_facecam_rect(evidence, wide, patient=True)
+    if outer is None or outer.w * sx < 1.2 * cam.w or abs(outer.w / outer.h - cam.w / cam.h) > 0.35:
+        return profile
+    inset = gaming.FACECAM_INSET
+    left, top, right, bottom = (int(v * scale) // 2 * 2 for v, scale in (
+        (outer.x + inset, sx), (outer.y + inset, sy), (outer.x2 - inset, sx), (outer.y2 - inset, sy)))
+    if (left > cam.x + 2 or top > cam.y + 2 or right < cam.x2 - 2 or bottom < cam.y2 - 2
+            or min(x - left, right - x - fw) < fw / 2):
+        return profile
+    return replace(profile, facecam=gaming.Rect(left, top, right - left, bottom - top))
+
+
 def plan_split(
     path: Path, width: int, height: int, *,
     source: Optional[Path] = None, ranges: Sequence[Tuple[float, float]] = (),
@@ -110,7 +137,8 @@ def plan_split(
         if verdict != "camera":
             return verdict, None
         if len(cameras) == 1 and not cameras[0].active:
-            return verdict, gaming.build_gaming_layout(cameras[0], duration)
+            camera = _check_camera_edges(cameras[0], seen["evidence"])
+            return verdict, gaming.build_gaming_layout(camera, duration)
         return verdict, gaming.build_camera_layouts(cameras, duration)
     except Exception as exc:  # noqa: BLE001 - the clip is split as it was before
         logger.warning("Split screen camera check failed (%s); stacking two faces", exc)

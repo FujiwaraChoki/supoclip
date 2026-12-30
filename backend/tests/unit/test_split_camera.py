@@ -287,3 +287,16 @@ def test_round_camera_can_leave_while_hud_stays(monkeypatch):
     camera, hud = gl.camera_samples(None, np.zeros((2, 2)), Rect(0, 0, 70, 70), seen, framed=False)
     assert hud.all()
     assert camera.tolist() == [True] * 6 + [False] * 7 + [True] * 5
+
+
+def test_an_inner_line_at_the_side_of_a_face_yields_to_the_enclosing_camera(monkeypatch):
+    evidence = gl.measure_frames(np.zeros((3, 360, 640, 3), dtype=np.uint8), [0.0, 1.0, 2.0])
+    profile = gl.GamingProfile(1280, 720, True, "facecam_hud", facecam=Rect(8, 252, 188, 104),
+                               face=(148, 266, 48, 62))
+    monkeypatch.setattr(gl, "find_facecam_rect", lambda *a, **kw: Rect(0, 82, 180, 100))
+    corrected = split_camera._check_camera_edges(profile, evidence)
+    assert corrected.facecam.x2 > 340 and corrected.facecam.y < 180
+    assert split_camera._check_camera_edges(corrected, evidence) is corrected
+    # A neighbouring panel that does not contain the first measurement never replaces it.
+    monkeypatch.setattr(gl, "find_facecam_rect", lambda *a, **kw: Rect(26, 82, 180, 100))
+    assert split_camera._check_camera_edges(profile, evidence) is profile
