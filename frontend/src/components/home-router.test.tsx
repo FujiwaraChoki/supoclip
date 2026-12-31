@@ -15,6 +15,7 @@ vi.mock("@tanstack/react-query", () => ({ useQueryClient: () => ({}) }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(home.params), useRouter: () => router }));
 vi.mock("@/components/landing-page", () => ({ default: () => <p>control page</p> }));
 vi.mock("@/components/landing-combined/landing", () => ({ default: () => <p>combined page</p> }));
+vi.mock("@/components/landing-footage/landing", () => ({ default: () => <p>footage page</p> }));
 vi.mock("@/components/home-app", () => ({ default: ({ agentMoved }: { agentMoved?: boolean }) => <p>create form{agentMoved ? ", agent moved" : ""}</p> }));
 
 import { HomeRouter } from "./home-router";
@@ -24,23 +25,23 @@ beforeEach(() => {
   router.replace.mockClear();
   session.value = { data: null, isPending: false };
   Object.assign(home, { agent: undefined, onboarding: undefined, params: "" });
-  document.cookie = "supoclip_landing=; max-age=0; path=/";
+  document.cookie = "supoclip_landing_2=; max-age=0; path=/";
 });
 
 it("shows today's page and counts nothing without a test", async () => {
   render(<HomeRouter />);
   expect(await screen.findByText("control page")).toBeInTheDocument();
   expect(trackEvent).not.toHaveBeenCalled();
-  expect(document.cookie).not.toContain("supoclip_landing");
+  expect(document.cookie).not.toContain("supoclip_landing_2");
 });
 
-it.each(["control", "combined"] as const)("shows %s, counts it once and remembers it", async (variant) => {
+it.each(["control", "combined", "footage"] as const)("shows %s, counts it once and remembers it", async (variant) => {
   const landing = { variant, counted: true };
   const { rerender } = render(<HomeRouter landing={landing} />);
   expect(await screen.findByText(`${variant} page`)).toBeInTheDocument();
   rerender(<HomeRouter landing={{ ...landing }} />);
-  expect(trackEvent.mock.calls).toEqual([["landing_viewed", { variant, "$feature/landing-page": variant }]]);
-  expect(document.cookie).toContain(`supoclip_landing=${variant}`);
+  expect(trackEvent.mock.calls).toEqual([["landing_viewed", { variant, "$feature/landing-page-2": variant }]]);
+  expect(document.cookie).toContain(`supoclip_landing_2=${variant}`);
 });
 
 it("does not count previews", async () => {

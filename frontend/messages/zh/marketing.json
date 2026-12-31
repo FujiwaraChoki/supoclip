@@ -847,5 +847,162 @@
     "cta": "下载应用",
     "systems": "支持 Mac、Windows 和 Linux",
     "pictureAlt": "SupoClip 桌面应用，显示六个完成的短片，其中一个已选中"
+  },
+  "footage": {
+    "hero": {
+      "title": "长视频丢进来，<mark>竖屏切片直接出。</mark>",
+      "linkLabel": "视频链接",
+      "linkPlaceholder": "粘贴视频链接",
+      "cta": "免费做一条切片",
+      "ctaHosted": "打开云端版",
+      "upload": "或上传本地文件",
+      "note": "首条免费，无需绑卡。",
+      "body": "SupoClip 自动挑出高光片段、裁成竖屏，并配上逐词字幕。",
+      "sources": "支持平台"
+    },
+    "stage": {
+      "pick": "切换示例节目",
+      "count": "{time} 原片，出 {count} 条切片",
+      "listen": "开启 {title} 的声音",
+      "mute": "静音 {title}"
+    },
+    "start": {
+      "title": "免费生成你的第一条切片",
+      "titleVideo": "视频已就绪，开始切片",
+      "body": "首条免费，无需绑卡，全程无水印。",
+      "fromSource": "你的 {source} 视频",
+      "yourVideo": "你的视频"
+    },
+    "proof": {
+      "people": "人已注册",
+      "stars": "GitHub 星标",
+      "watermark": "免费版也无水印"
+    },
+    "anatomy": {
+      "title": "真正的剪辑，逐刀拆给你看",
+      "body": "{before} 秒精剪成 {after} 秒，点任意剪辑跳过去。",
+      "jump": "跳转到 {time} 的{edit}",
+      "play": "播放",
+      "pause": "暂停",
+      "sound": "声音",
+      "engine": "页面上的切片由新引擎 Fleece 制作，目前尚未覆盖所有账号。未开通账号会使用标准样式。",
+      "kinds": {
+        "title": "标题",
+        "frame": "构图",
+        "zoom": "缩放",
+        "picture": "插图",
+        "caption": "字幕"
+      }
+    },
+    "wall": {
+      "title": "{minutes} 分钟切出的全部 {count} 条",
+      "listen": "开启 {title} 的声音",
+      "mute": "静音 {title}",
+      "more": "看更多成片",
+      "credit": "演示素材来自 <link>The Joe Rogan Experience</link>，SupoClip 与该节目无任何关联。"
+    },
+    "make": {
+      "title": "一条长视频，五种切法",
+      "pick": "切片模式",
+      "modes": {
+        "highlights": {
+          "name": "精选",
+          "result": "独立高光切片",
+          "body": "挑出最能单发的高光片段，按评分从高到低排好。"
+        },
+        "series": {
+          "name": "连载",
+          "result": "分集连贯切片",
+          "body": "把完整故事拆成多集，下一集紧接上一集结尾。"
+        },
+        "topic": {
+          "name": "主题",
+          "result": "只切指定话题",
+          "body": "输入关键词，只捞出聊到这个话题的精彩片段。"
+        },
+        "recap": {
+          "name": "速览",
+          "result": "一条全集总结",
+          "body": "把整期重点按顺序串成一条紧凑的总结切片。"
+        },
+        "trailer": {
+          "name": "预告",
+          "result": "不剧透的预告片",
+          "body": "剪一条勾起兴趣的预告，绝不提前剧透结局。"
+        }
+      },
+      "topicExample": "火星上的金字塔"
+    },
+    "look": {
+      "title": "按节目保存 Logo 和统一画风",
+      "logo": "LATE TAPE",
+      "drag": "拖动 Logo，所有切片同步移动"
+    },
+    "editor": {
+      "title": "手动微调，或直接打字改片",
+      "examples": {
+        "one": "把开头四秒剪掉",
+        "two": "把长停顿都剪掉",
+        "three": "提到海洋时切入 B-roll"
+      }
+    },
+    "live": {
+      "title": "还在直播，切片就能出",
+      "body": "每 30 分钟出新切片，直到下播。",
+      "plan": "Creator 与 Team"
+    },
+    "agent": {
+      "title": "在 Chat 里切片、改片、排期",
+      "plan": "Creator 与 Team 可用，Pro 含少量免费消息。",
+      "ask1": "从 Shatner 那期挑三条聊太空的切片。",
+      "reply1": "三条都已构图加字幕，要直接排期吗？",
+      "ask2": "排到 Shorts 和 TikTok 上。",
+      "reply2": "三条已全部排进 Shorts 和 TikTok 日历。"
+    },
+    "week": {
+      "title": "一期节目，排满一周发布日历",
+      "body": "直发 YouTube Shorts 和 TikTok，Creator 与 Team 支持定时排期。"
+    },
+    "rest": {
+      "title": "省下大把时间的细节",
+      "items": {
+        "speaker": "镜头跟着说话人走",
+        "stacked": "双人连线上下分屏",
+        "languages": "支持 99+ 种语言字幕",
+        "score": "高分切片排在前面",
+        "long": "超长视频整条分段切",
+        "bleep": "可选脏话消音打码"
+      },
+      "more": {
+        "gaming": "游戏直播布局",
+        "part": "只切指定段落",
+        "burned": "不叠加重复字幕",
+        "broll": "B-roll",
+        "teams": "团队与席位",
+        "zip": "打包下载 ZIP"
+      }
+    },
+    "everywhere": {
+      "title": "随时随地顺手用",
+      "items": {
+        "phone": "iPhone 应用",
+        "desktop": "Mac、Windows、Linux（Alpha）",
+        "assistants": "Claude、ChatGPT 与 Grok",
+        "api": "API",
+        "selfHost": "免费自托管"
+      }
+    },
+    "pricing": {
+      "title": "低至每月 ${price}",
+      "body": "按原片时长计费，不按切片条数。"
+    },
+    "faq": {
+      "title": "常见问题",
+      "viewAll": "查看全部问题"
+    },
+    "end": {
+      "title": "拿你的视频免费试一条",
+      "selfHost": "或在 GitHub 免费自托管"
+    }
   }
 }

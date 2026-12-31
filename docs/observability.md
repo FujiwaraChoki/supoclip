@@ -120,7 +120,8 @@ Names and properties are typed in one place per side:
 | Event | Fired | Properties |
 |-------|-------|------------|
 | `desktop_download_clicked` | A download button on `/downloads`. The file itself comes from GitHub, so a finished download is not known | `system` (`mac`, `windows`, `linux`), `app_version` |
-| `landing_viewed` | A signed-out visitor saw the landing page while its A/B test runs; once per page load ([landing-experiment.md](landing-experiment.md)) | `variant` (`control`, `combined`), `$feature/landing-page` |
+| `landing_viewed` | A signed-out visitor saw the landing page while its A/B test runs; once per page load ([landing-experiment.md](landing-experiment.md)) | `variant` (`control`, `combined`, `footage`), `$feature/landing-page-2` |
+| `landing_signup_opened` | The sign-up dialog opened on the `footage` landing page | `with_link`: a video link was pasted first |
 | `signup_completed` | Email sign-up succeeded (`components/auth/sign-up.tsx`) | `method` |
 | `source_entered` | A supported link is in the create composer, or a video file was picked; once per distinct source | `source_kind` (`youtube`, `twitch`, `kick`, `upload`) |
 | `generate_clicked` | Generate pressed with a valid request, before the plan check | `workflow`, `source_kind` (or `unknown`), `has_instructions`, `blocked_by_upgrade` |

@@ -25,7 +25,9 @@ export type ProductEvents = {
   /** A download button on /downloads (docs/observability.md). */
   desktop_download_clicked: { system: DesktopSystem; app_version: string };
   /** A signed-out visitor saw the landing page while its A/B test runs (docs/landing-experiment.md). */
-  landing_viewed: { variant: LandingVariant; "$feature/landing-page": LandingVariant };
+  landing_viewed: { variant: LandingVariant; "$feature/landing-page-2": LandingVariant };
+  /** The sign-up dialog on the `footage` landing page; `with_link`: a video was pasted first. */
+  landing_signup_opened: { with_link: boolean };
   first_clip_can_play: { workflow: Workflow; seconds_since_creation: number; seconds_since_visible: number };
   signup_completed: { method: "email" };
   /** A recognised link in the create composer, or a picked video file. */

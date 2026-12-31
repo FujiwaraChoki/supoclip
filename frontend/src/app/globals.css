@@ -164,6 +164,10 @@
   }
 }
 
+/* The two cuts through the raw episode on the landing page */
+@keyframes landing-cut { from { transform: scaleY(0); } }
+@keyframes landing-cut-tip { from { top: 0; } to { top: 100%; } }
+
 /* Batch command bar */
 @keyframes command-bar-in {
   from {

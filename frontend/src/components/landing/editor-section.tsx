@@ -8,7 +8,7 @@ import {
   TextIcon, UndoIcon,
 } from "@/components/icons";
 
-import { DEMO_CLIPS } from "@/lib/demo";
+import { DEMO_CLIPS, type DemoClip } from "@/lib/demo";
 import { cn } from "@/lib/utils";
 import { Reveal, SectionHeading } from "./reveal";
 
@@ -91,14 +91,20 @@ function Segmented<T extends string>({ options, value, onChange }: {
   );
 }
 
-export function StudioMock() {
+/** The two halves on the timeline, around the cut. */
+const SEGMENTS = ["0:00 – 0:32", "0:37 – 0:55"];
+
+/** What the mock needs of a clip; `words` are the ones listed in the transcript panel. */
+export type StudioClip = Pick<DemoClip, "id" | "src" | "poster" | "hook" | "duration" | "previewSeconds"> & { words?: typeof WORDS; segments?: string[] };
+
+export function StudioMock({ clips = DEMO_CLIPS }: { clips?: StudioClip[] }) {
   const t = useTranslations("editor");
   const videoRef = useRef<HTMLVideoElement>(null);
   const [active, setActive] = useState(0);
   const [tab, setTab] = useState<Tab>("captions");
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
-  const [duration, setDuration] = useState(DEMO_CLIPS[0].previewSeconds);
+  const [duration, setDuration] = useState(clips[0].previewSeconds);
   const [safeArea, setSafeArea] = useState(true);
   const [style, setStyle] = useState<"clean" | "highlight" | "pop">("highlight");
   const [aspect, setAspect] = useState<"vertical" | "square" | "original">("vertical");
@@ -107,7 +113,7 @@ export function StudioMock() {
   const [volume, setVolume] = useState(100);
   const [muted, setMuted] = useState(true);
   const [effects, setEffects] = useState({ brightness: 100, contrast: 100, saturation: 100 });
-  const clip = DEMO_CLIPS[active];
+  const clip = clips[active];
 
   // Play while the studio is on screen, like a live preview.
   useEffect(() => {
@@ -180,10 +186,10 @@ export function StudioMock() {
           <aside className="hidden border-r p-3 lg:block">
             <p className="mb-2 flex items-center justify-between px-1 text-sm font-medium">
               {t("workspace.clips")}
-              <span className="rounded-full bg-muted px-2 text-xs tabular-nums">{DEMO_CLIPS.length}</span>
+              <span className="rounded-full bg-muted px-2 text-xs tabular-nums">{clips.length}</span>
             </p>
             <div className="space-y-1.5">
-              {DEMO_CLIPS.map((item, i) => (
+              {clips.map((item, i) => (
                 <button
                   key={item.id}
                   type="button"
@@ -313,8 +319,8 @@ export function StudioMock() {
               </div>
               <div className="mt-2.5 flex gap-2">
                 {[
-                  { label: t("timeline.segment", { n: 1 }), range: "0:00 – 0:32" },
-                  { label: t("timeline.segment", { n: 2 }), range: "0:37 – 0:55" },
+                  { label: t("timeline.segment", { n: 1 }), range: (clip.segments ?? SEGMENTS)[0] },
+                  { label: t("timeline.segment", { n: 2 }), range: (clip.segments ?? SEGMENTS)[1] },
                 ].map((segment, i) => (
                   <span
                     key={segment.label}
@@ -388,7 +394,7 @@ export function StudioMock() {
                       <span className="text-xs font-normal text-muted-foreground">{t("captions.editScript")}</span>
                     </p>
                     <div className="divide-y rounded-xl border">
-                      {WORDS.map((word, i) => (
+                      {(clip.words ?? WORDS).map((word, i) => (
                         <div key={word.word} className="flex items-center gap-2.5 px-3 py-1.5">
                           <PlayIcon className="size-3 text-muted-foreground" />
                           <span className={cn("flex-1 text-sm", i === 3 && "font-semibold")}>{word.word}</span>
