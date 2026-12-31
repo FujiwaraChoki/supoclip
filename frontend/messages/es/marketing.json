@@ -847,5 +847,162 @@
     "cta": "Descargar la app",
     "systems": "Para Mac, Windows y Linux",
     "pictureAlt": "La app de escritorio de SupoClip con seis clips terminados y uno seleccionado"
+  },
+  "footage": {
+    "hero": {
+      "title": "Pega un video largo. <mark>Saca clips listos.</mark>",
+      "linkLabel": "Link del video",
+      "linkPlaceholder": "Pega el link de tu video",
+      "cta": "Crear clip gratis",
+      "ctaHosted": "Abrir app en la nube",
+      "upload": "O sube un archivo",
+      "note": "Primer clip gratis. Sin tarjeta.",
+      "body": "SupoClip encuentra los mejores momentos, los corta en vertical y agrega subtítulos.",
+      "sources": "Funciona con"
+    },
+    "stage": {
+      "pick": "Elige un episodio de prueba",
+      "count": "{time} entran, {count} clips salen",
+      "listen": "Activar sonido para {title}",
+      "mute": "Silenciar {title}"
+    },
+    "start": {
+      "title": "Crea tu primer clip gratis",
+      "titleVideo": "Tu video está listo para cortar",
+      "body": "Primer clip gratis. Sin tarjeta ni marca de agua.",
+      "fromSource": "Tu video de {source}",
+      "yourVideo": "Tu video"
+    },
+    "proof": {
+      "people": "personas registradas",
+      "stars": "estrellas en GitHub",
+      "watermark": "Sin marca de agua, aun gratis"
+    },
+    "anatomy": {
+      "title": "Edición de verdad, corte a corte",
+      "body": "{before} segundos en {after}. Toca cualquier cambio para ir ahí.",
+      "jump": "Ir a {edit} en {time}",
+      "play": "Reproducir",
+      "pause": "Pausar",
+      "sound": "Sonido",
+      "engine": "Estos clips usan Fleece, nuestro nuevo motor. Aún no está en todas las cuentas. El resto recibe el estilo estándar.",
+      "kinds": {
+        "title": "Título",
+        "frame": "Encuadre",
+        "zoom": "Zoom",
+        "picture": "Imagen",
+        "caption": "Subtítulos"
+      }
+    },
+    "wall": {
+      "title": "Los {count} clips de {minutes} minutos",
+      "listen": "Activar sonido para {title}",
+      "mute": "Silenciar {title}",
+      "more": "Ver más ejemplos",
+      "credit": "Clips de <link>The Joe Rogan Experience</link>. SupoClip no está afiliado al programa."
+    },
+    "make": {
+      "title": "Cinco formas de cortar un video",
+      "pick": "Formatos de clip",
+      "modes": {
+        "highlights": {
+          "name": "Highlights",
+          "result": "Clips sueltos",
+          "body": "Los momentos más fuertes por sí solos, por puntaje."
+        },
+        "series": {
+          "name": "Serie",
+          "result": "Partes numeradas",
+          "body": "Una historia en partes, justo donde quedó la anterior."
+        },
+        "topic": {
+          "name": "Tema",
+          "result": "Un solo tema",
+          "body": "Escribe un tema y saca cada buen momento sobre eso."
+        },
+        "recap": {
+          "name": "Resumen",
+          "result": "Un clip resumen",
+          "body": "Un solo clip con los puntos clave en orden."
+        },
+        "trailer": {
+          "name": "Tráiler",
+          "result": "Un avance",
+          "body": "Un adelanto que engancha sin arruinar el final."
+        }
+      },
+      "topicExample": "pirámides en Marte"
+    },
+    "look": {
+      "title": "Guarda tu logo y estilo por programa",
+      "logo": "LATE TAPE",
+      "drag": "Arrastra el logo, cambia en todos"
+    },
+    "editor": {
+      "title": "Edita a mano o escribe el cambio",
+      "examples": {
+        "one": "Recorta los primeros cuatro segundos",
+        "two": "Quita las pausas largas",
+        "three": "Mete B-roll cuando menciona el océano"
+      }
+    },
+    "live": {
+      "title": "Haz clips mientras sigues en vivo",
+      "body": "Nuevos clips cada 30 minutos hasta que termine el stream.",
+      "plan": "Creator y Team"
+    },
+    "agent": {
+      "title": "Corta, edita y programa en Chat",
+      "plan": "Creator y Team. Algunos mensajes gratis en Pro.",
+      "ask1": "Saca tres clips sobre el espacio del episodio con Shatner.",
+      "reply1": "Tres clips con encuadre y subtítulos. ¿Los programo?",
+      "ask2": "Prográmalos para Shorts y TikTok.",
+      "reply2": "Los tres ya están en tu calendario para Shorts y TikTok."
+    },
+    "week": {
+      "title": "Un episodio, una semana programada",
+      "body": "Publica en YouTube Shorts y TikTok. Calendario en Creator y Team."
+    },
+    "rest": {
+      "title": "Detalles que ahorran horas",
+      "items": {
+        "speaker": "Sigue a quien habla",
+        "stacked": "Apila videollamadas",
+        "languages": "Subtítulos en 99+ idiomas",
+        "score": "Mejor puntaje primero",
+        "long": "Corta videos largos enteros",
+        "bleep": "Censura groserías opcional"
+      },
+      "more": {
+        "gaming": "Formato gameplay",
+        "part": "Corta solo un tramo",
+        "burned": "Sin subtítulos dobles",
+        "broll": "B-roll",
+        "teams": "Equipos y asientos",
+        "zip": "Descargar en ZIP"
+      }
+    },
+    "everywhere": {
+      "title": "Funciona donde ya trabajas",
+      "items": {
+        "phone": "App de iPhone",
+        "desktop": "Mac, Windows, Linux (alfa)",
+        "assistants": "Claude, ChatGPT y Grok",
+        "api": "API",
+        "selfHost": "Autoalojamiento gratis"
+      }
+    },
+    "pricing": {
+      "title": "Desde ${price} al mes",
+      "body": "Pagas por horas de video, nunca por clip."
+    },
+    "faq": {
+      "title": "Preguntas frecuentes",
+      "viewAll": "Ver todas las preguntas"
+    },
+    "end": {
+      "title": "Pruébalo gratis con tu video",
+      "selfHost": "O alójalo tú desde GitHub"
+    }
   }
 }

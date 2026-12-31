@@ -26,7 +26,8 @@ const SLOTS: Slot[] = [
   { day: 6, hour: 17, minute: 30, clip: 0, provider: "youtube" },
 ];
 
-export function WeekCalendar() {
+/** `posters` fill the week in turn; without them it shows the demo clips. */
+export function WeekCalendar({ posters }: { posters?: string[] } = {}) {
   const t = useTranslations("marketing.publish.calendar");
   const locale = useLocale();
   const weekday = new Intl.DateTimeFormat(locale, { weekday: "short" });
@@ -65,7 +66,7 @@ export function WeekCalendar() {
               </div>
               <div className="space-y-2">
                 {SLOTS.filter((slot) => slot.day === dayIndex).map((slot) => {
-                  const clip = DEMO_CLIPS[slot.clip];
+                  const poster = posters?.[SLOTS.indexOf(slot) % posters.length] ?? DEMO_CLIPS[slot.clip].poster;
                   const soon = slot.provider === "instagram";
                   const published = !soon && dayIndex < TODAY_INDEX;
                   const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), slot.hour, slot.minute);
@@ -79,7 +80,7 @@ export function WeekCalendar() {
                     >
                       <div className="relative overflow-hidden rounded-lg" style={{ aspectRatio: "4/5" }}>
                         {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={clip.poster} alt="" className={cn("size-full object-cover", soon && "grayscale")} />
+                        <img src={poster} alt="" className={cn("size-full object-cover", soon && "grayscale")} />
                         <span className="absolute left-1 top-1 flex h-5 min-w-5 items-center justify-center rounded-md bg-black/55 px-1 text-[9px] text-white backdrop-blur">
                           <SocialProviderIcon provider={slot.provider} href={null} className="size-3" />
                         </span>

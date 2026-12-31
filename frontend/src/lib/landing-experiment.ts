@@ -2,12 +2,12 @@
  * The landing page A/B test. Which version a visitor sees is decided on the server (no flash of
  * another page) and kept in a cookie; PostHog only measures it. How to run it: docs/landing-experiment.md.
  */
-export const LANDING_VARIANTS = ["control", "combined"] as const;
+export const LANDING_VARIANTS = ["control", "combined", "footage"] as const;
 export type LandingVariant = (typeof LANDING_VARIANTS)[number];
 
-/** Also the experiment's feature flag key in PostHog. */
-export const LANDING_EXPERIMENT_KEY = "landing-page";
-export const LANDING_COOKIE = "supoclip_landing";
+/** Also the experiment's feature flag key in PostHog. A new test gets a new key and cookie, so everyone is drawn again. */
+export const LANDING_EXPERIMENT_KEY = "landing-page-2";
+export const LANDING_COOKIE = "supoclip_landing_2";
 const COOKIE_DAYS = 90;
 
 export type LandingAssignment = {
@@ -18,7 +18,7 @@ export type LandingAssignment = {
 
 export const isLandingVariant = (value: unknown): value is LandingVariant => LANDING_VARIANTS.includes(value as LandingVariant);
 
-/** "control:50,combined:50" as weights. Empty, or anything malformed, means no test. */
+/** "combined:50,footage:50" as weights. Empty, or anything malformed, means no test. */
 export function parseLandingSplit(value: string | undefined): [LandingVariant, number][] {
   const parts = (value ?? "").split(",").map((part) => part.trim()).filter(Boolean);
   const split: [LandingVariant, number][] = [];

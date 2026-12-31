@@ -847,5 +847,162 @@
     "cta": "Unduh aplikasi",
     "systems": "Untuk Mac, Windows, dan Linux",
     "pictureAlt": "Aplikasi desktop SupoClip dengan enam klip jadi dan satu klip terpilih"
+  },
+  "footage": {
+    "hero": {
+      "title": "Satu video panjang. <mark>Jadi klip siap post.</mark>",
+      "linkLabel": "Link video",
+      "linkPlaceholder": "Tempel link video di sini",
+      "cta": "Buat klip gratis",
+      "ctaHosted": "Buka SupoClip web",
+      "upload": "Atau upload file",
+      "note": "Klip pertama gratis. Tanpa kartu.",
+      "body": "SupoClip cari momen terbaik, potong jadi vertikal, dan kasih caption kata per kata.",
+      "sources": "Bisa dari"
+    },
+    "stage": {
+      "pick": "Pilih episode contoh",
+      "count": "{time} masuk, {count} klip keluar",
+      "listen": "Nyalakan suara untuk {title}",
+      "mute": "Matikan suara untuk {title}"
+    },
+    "start": {
+      "title": "Buat klip pertamamu gratis",
+      "titleVideo": "Videomu siap dipotong jadi klip",
+      "body": "Klip pertama gratis. Tanpa kartu, tanpa watermark.",
+      "fromSource": "Video {source} kamu",
+      "yourVideo": "Videomu"
+    },
+    "proof": {
+      "people": "orang sudah daftar",
+      "stars": "bintang GitHub",
+      "watermark": "Tanpa watermark, gratis juga"
+    },
+    "anatomy": {
+      "title": "Editan beneran, potong demi potong",
+      "body": "{before} detik diringkas ke {after}. Klik edit untuk lompat.",
+      "jump": "Lompat ke {edit} di {time}",
+      "play": "Putar",
+      "pause": "Jeda",
+      "sound": "Suara",
+      "engine": "Klip di sini dibuat dengan Fleece, mesin baru kami. Belum aktif di semua akun. Akun lain mendapat tampilan standar.",
+      "kinds": {
+        "title": "Judul",
+        "frame": "Framing",
+        "zoom": "Zoom",
+        "picture": "Gambar",
+        "caption": "Caption"
+      }
+    },
+    "wall": {
+      "title": "Semua {count} klip dari {minutes} menit",
+      "listen": "Nyalakan suara untuk {title}",
+      "mute": "Matikan suara untuk {title}",
+      "more": "Lihat contoh lain",
+      "credit": "Klip dari <link>The Joe Rogan Experience</link>. SupoClip tidak berafiliasi dengan acara ini."
+    },
+    "make": {
+      "title": "Lima cara memotong satu video",
+      "pick": "Format klip",
+      "modes": {
+        "highlights": {
+          "name": "Highlights",
+          "result": "Klip berdiri sendiri",
+          "body": "Momen paling kuat yang utuh, diurutkan dari skor tertinggi."
+        },
+        "series": {
+          "name": "Seri",
+          "result": "Bagian bernomor",
+          "body": "Satu cerita dibagi per part, lanjut pas dari potongan akhir."
+        },
+        "topic": {
+          "name": "Topik",
+          "result": "Satu topik saja",
+          "body": "Ketik satu topik, ambil semua momen kuat yang membahasnya."
+        },
+        "recap": {
+          "name": "Recap",
+          "result": "Satu klip ringkasan",
+          "body": "Satu klip berisi poin utama episode secara berurutan."
+        },
+        "trailer": {
+          "name": "Trailer",
+          "result": "Satu klip teaser",
+          "body": "Satu teaser yang bikin penasaran tanpa bocorkan akhirnya."
+        }
+      },
+      "topicExample": "piramida di Mars"
+    },
+    "look": {
+      "title": "Simpan logo dan gaya untuk tiap acara",
+      "logo": "LATE TAPE",
+      "drag": "Geser logonya, semua klip ikut"
+    },
+    "editor": {
+      "title": "Edit manual, atau ketik maumu",
+      "examples": {
+        "one": "Potong empat detik pertama",
+        "two": "Hapus semua jeda panjang",
+        "three": "Sisipkan B-roll saat bahas lautan"
+      }
+    },
+    "live": {
+      "title": "Bikin klip saat kamu masih live",
+      "body": "Klip baru tiap 30 menit sampai stream selesai.",
+      "plan": "Creator dan Team"
+    },
+    "agent": {
+      "title": "Potong, edit, dan jadwalkan di Chat",
+      "plan": "Creator dan Team. Ada beberapa pesan gratis di Pro.",
+      "ask1": "Ambil tiga klip soal luar angkasa dari episode Shatner.",
+      "reply1": "Tiga klip sudah di-frame dan dikasih caption. Jadwalkan?",
+      "ask2": "Jadwalkan untuk Shorts dan TikTok.",
+      "reply2": "Ketiganya masuk kalendermu untuk Shorts dan TikTok."
+    },
+    "week": {
+      "title": "Satu episode, konten seminggu di kalender",
+      "body": "Posting ke YouTube Shorts dan TikTok. Penjadwalan di Creator dan Team."
+    },
+    "rest": {
+      "title": "Detail yang hemat berjam-jam",
+      "items": {
+        "speaker": "Mengikuti yang bicara",
+        "stacked": "Tumpuk panggilan berdua",
+        "languages": "Caption di 99+ bahasa",
+        "score": "Skor tertinggi di atas",
+        "long": "Potong video panjang utuh",
+        "bleep": "Sensor kata kasar opsional"
+      },
+      "more": {
+        "gaming": "Layout gameplay",
+        "part": "Potong sebagian saja",
+        "burned": "Tanpa caption dobel",
+        "broll": "B-roll",
+        "teams": "Tim dan kursi",
+        "zip": "Unduh sebagai ZIP"
+      }
+    },
+    "everywhere": {
+      "title": "Jalan di tempat kamu biasa kerja",
+      "items": {
+        "phone": "Aplikasi iPhone",
+        "desktop": "Mac, Windows, Linux (alfa)",
+        "assistants": "Claude, ChatGPT, dan Grok",
+        "api": "API",
+        "selfHost": "Gratis self-host"
+      }
+    },
+    "pricing": {
+      "title": "Mulai ${price} per bulan",
+      "body": "Bayar per jam video, bukan per klip."
+    },
+    "faq": {
+      "title": "Pertanyaan umum",
+      "viewAll": "Lihat semua pertanyaan"
+    },
+    "end": {
+      "title": "Coba gratis pakai videomu",
+      "selfHost": "Atau self-host dari GitHub"
+    }
   }
 }

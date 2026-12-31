@@ -12,19 +12,20 @@ it("shows today's page, uncounted, while no test runs", () => {
 });
 
 it("draws new visitors by weight", () => {
-  const counts = { control: 0, combined: 0 };
+  const counts = { control: 0, combined: 0, footage: 0 };
   for (let i = 0; i < 1000; i += 1) counts[assignLanding({ split: SPLIT, random: () => i / 1000 }).variant] += 1;
-  expect(counts).toEqual({ control: 600, combined: 400 });
+  expect(counts).toEqual({ control: 600, combined: 400, footage: 0 });
 });
 
 it("keeps a returning visitor's version, unless it left the test", () => {
   expect(assignLanding({ split: SPLIT, cookie: "combined", random: () => 0 })).toEqual({ variant: "combined", counted: true });
   expect(assignLanding({ split: "control:50,combined:0", cookie: "combined", random: () => 0.9 })).toEqual({ variant: "control", counted: true });
+  expect(assignLanding({ split: "combined:50,footage:50", cookie: "control", random: () => 0.9 })).toEqual({ variant: "footage", counted: true });
   expect(assignLanding({ split: SPLIT, cookie: "nonsense", random: () => 0 }).variant).toBe("control");
 });
 
 it("previews a version without counting it", () => {
   expect(assignLanding({ split: SPLIT, cookie: "control", preview: "combined" })).toEqual({ variant: "combined", counted: false });
   expect(assignLanding({ split: SPLIT, cookie: "control", preview: "nope" })).toEqual({ variant: "control", counted: true });
-  expect(landingCookie("combined")).toBe("supoclip_landing=combined; path=/; max-age=7776000; samesite=lax");
+  expect(landingCookie("combined")).toBe("supoclip_landing_2=combined; path=/; max-age=7776000; samesite=lax");
 });

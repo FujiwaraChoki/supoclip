@@ -10,7 +10,13 @@ import { track } from "@/lib/datafast";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 
-export function SignUp() {
+/** The props are for the landing page, which shows the form in a dialog with its own title. */
+export function SignUp({ next: returnTo, heading = true, onVerify }: {
+  next?: string;
+  heading?: boolean;
+  /** The form gave way to "check your inbox". */
+  onVerify?: () => void;
+} = {}) {
   const t = useTranslations("auth");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -33,7 +39,7 @@ export function SignUp() {
     setMessage("");
     setOk(false);
 
-    const next = postAuthPath(window.location.search);
+    const next = returnTo ?? postAuthPath(window.location.search);
     const response = await signUp.email({
       email,
       password,
@@ -58,6 +64,7 @@ export function SignUp() {
     // No session means this server wants the address verified first.
     if (!response.data?.token) {
       setSentTo(email);
+      onVerify?.();
       return;
     }
 
@@ -80,9 +87,13 @@ export function SignUp() {
 
   return (
     <div className="w-full">
-      <h1 className="font-display text-3xl font-bold tracking-tight">{t("signUp.title")}</h1>
-      <p className="mt-2 text-sm text-muted-foreground">{t("signUp.subtitle")}</p>
-      <div className="mt-8">
+      {heading && (
+        <>
+          <h1 className="font-display text-3xl font-bold tracking-tight">{t("signUp.title")}</h1>
+          <p className="mt-2 text-sm text-muted-foreground">{t("signUp.subtitle")}</p>
+        </>
+      )}
+      <div className={heading ? "mt-8" : undefined}>
         <form onSubmit={handleSubmit} className="space-y-4">
           <Input
             className="h-11"

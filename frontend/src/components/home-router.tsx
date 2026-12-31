@@ -13,12 +13,13 @@ import { chatVisible } from "@/lib/agent";
 import { usePebbleFlow } from "@/components/onboarding/pebble-flow";
 import { useOnboardingStatus } from "@/hooks/use-onboarding-status";
 import { trackEvent } from "@/lib/analytics";
-import { landingCookie, type LandingAssignment } from "@/lib/landing-experiment";
+import { landingCookie, LANDING_EXPERIMENT_KEY, type LandingAssignment } from "@/lib/landing-experiment";
 import { completeOnboarding, onboardingKeys, type OnboardingStatus } from "@/lib/onboarding";
 
 // One landing page per visit: nobody downloads the versions they don't see.
 const LandingPage = dynamic(() => import("@/components/landing-page"));
 const CombinedLanding = dynamic(() => import("@/components/landing-combined/landing"));
+const FootageLanding = dynamic(() => import("@/components/landing-footage/landing"));
 const HomeApp = dynamic(() => import("@/components/home-app"), { ssr: false });
 const PebbleIntro = dynamic(() => import("@/components/onboarding/pebble-intro").then((m) => m.PebbleIntro), { ssr: false });
 
@@ -87,7 +88,7 @@ export function HomeRouter({ landing = NO_LANDING_TEST }: { landing?: LandingAss
     if (!seen || sent.current) return;
     sent.current = true;
     document.cookie = landingCookie(variant);
-    trackEvent("landing_viewed", { variant, "$feature/landing-page": variant });
+    trackEvent("landing_viewed", { variant, [`$feature/${LANDING_EXPERIMENT_KEY}`]: variant });
   }, [seen, variant]);
 
   if (!isLandingOnlyModeEnabled && !isPending && session?.user) {
@@ -98,5 +99,6 @@ export function HomeRouter({ landing = NO_LANDING_TEST }: { landing?: LandingAss
     );
   }
 
-  return variant === "control" ? <LandingPage /> : <CombinedLanding />;
+  if (variant === "footage") return <FootageLanding />;
+  return variant === "combined" ? <CombinedLanding /> : <LandingPage />;
 }

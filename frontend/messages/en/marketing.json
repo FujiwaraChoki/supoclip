@@ -847,5 +847,162 @@
     "cta": "Download the app",
     "systems": "For Mac, Windows, and Linux",
     "pictureAlt": "The SupoClip desktop app with six finished clips and one selected"
+  },
+  "footage": {
+    "hero": {
+      "title": "Paste a long video. <mark>Get finished clips.</mark>",
+      "linkLabel": "Video link",
+      "linkPlaceholder": "Paste a video link",
+      "cta": "Make a free clip",
+      "ctaHosted": "Try hosted SupoClip",
+      "upload": "Or upload a file",
+      "note": "First clip free. No card.",
+      "body": "SupoClip finds the best moments, cuts them vertical and adds word-by-word captions.",
+      "sources": "Works with"
+    },
+    "stage": {
+      "pick": "Choose a sample episode",
+      "count": "{time} in, {count} clips out",
+      "listen": "Turn sound on for {title}",
+      "mute": "Turn sound off for {title}"
+    },
+    "start": {
+      "title": "Make your first clip free",
+      "titleVideo": "Your video is ready to clip",
+      "body": "First clip free. No card, no watermark.",
+      "fromSource": "Your {source} video",
+      "yourVideo": "Your video"
+    },
+    "proof": {
+      "people": "people signed up",
+      "stars": "GitHub stars",
+      "watermark": "No watermark, even free"
+    },
+    "anatomy": {
+      "title": "An actual edit, cut by cut",
+      "body": "{before} seconds cut to {after}. Press an edit to jump.",
+      "jump": "Jump to {edit} at {time}",
+      "play": "Play",
+      "pause": "Pause",
+      "sound": "Sound",
+      "engine": "These clips use Fleece, our new engine. It is not on every account yet. Other accounts get the standard look.",
+      "kinds": {
+        "title": "Title",
+        "frame": "Frame",
+        "zoom": "Zoom",
+        "picture": "Picture",
+        "caption": "Caption"
+      }
+    },
+    "wall": {
+      "title": "All {count} clips from {minutes} minutes",
+      "listen": "Turn sound on for {title}",
+      "mute": "Turn sound off for {title}",
+      "more": "See more examples",
+      "credit": "Clips from <link>The Joe Rogan Experience</link>. SupoClip is not affiliated with the show."
+    },
+    "make": {
+      "title": "Five ways to cut one video",
+      "pick": "Clip formats",
+      "modes": {
+        "highlights": {
+          "name": "Highlights",
+          "result": "Standalone clips",
+          "body": "The strongest standalone moments, ranked by score."
+        },
+        "series": {
+          "name": "Series",
+          "result": "Numbered parts",
+          "body": "One story in parts, picking up where the last stopped."
+        },
+        "topic": {
+          "name": "Topic",
+          "result": "One subject only",
+          "body": "Type a subject and pull every strong moment on it."
+        },
+        "recap": {
+          "name": "Recap",
+          "result": "One summary clip",
+          "body": "One clip hitting the episode's main points in order."
+        },
+        "trailer": {
+          "name": "Trailer",
+          "result": "One teaser clip",
+          "body": "One teaser that never gives away the ending."
+        }
+      },
+      "topicExample": "pyramids on Mars"
+    },
+    "look": {
+      "title": "Save your logo and look per show",
+      "logo": "LATE TAPE",
+      "drag": "Drag the logo, every clip updates"
+    },
+    "editor": {
+      "title": "Edit by hand, or type the change",
+      "examples": {
+        "one": "Trim the first four seconds",
+        "two": "Take out the long pauses",
+        "three": "Cut in B-roll on the ocean line"
+      }
+    },
+    "live": {
+      "title": "Clip while you are still live",
+      "body": "Fresh clips every 30 minutes until the stream ends.",
+      "plan": "Creator and Team"
+    },
+    "agent": {
+      "title": "Clip, edit and schedule in Chat",
+      "plan": "Creator and Team. A few free messages on Pro.",
+      "ask1": "Pull three clips about space from the Shatner episode.",
+      "reply1": "Three clips framed and captioned. Schedule them?",
+      "ask2": "Schedule them for Shorts and TikTok.",
+      "reply2": "All three are on your calendar for Shorts and TikTok."
+    },
+    "week": {
+      "title": "One episode, a week on the calendar",
+      "body": "Post to YouTube Shorts and TikTok. Scheduling on Creator and Team."
+    },
+    "rest": {
+      "title": "The details that save hours",
+      "items": {
+        "speaker": "Follows the speaker",
+        "stacked": "Stacks two-person calls",
+        "languages": "Captions in 99+ languages",
+        "score": "Best scores come first",
+        "long": "Clips whole long videos",
+        "bleep": "Optional swear bleeping"
+      },
+      "more": {
+        "gaming": "Gameplay layout",
+        "part": "Clip just a part",
+        "burned": "No doubled captions",
+        "broll": "B-roll",
+        "teams": "Teams and seats",
+        "zip": "Download as ZIP"
+      }
+    },
+    "everywhere": {
+      "title": "Runs wherever you work",
+      "items": {
+        "phone": "iPhone app",
+        "desktop": "Mac, Windows, Linux (alpha)",
+        "assistants": "Claude, ChatGPT and Grok",
+        "api": "API",
+        "selfHost": "Free to self-host"
+      }
+    },
+    "pricing": {
+      "title": "Starts at ${price} a month",
+      "body": "Pay for video hours, never per clip."
+    },
+    "faq": {
+      "title": "Common questions",
+      "viewAll": "See all questions"
+    },
+    "end": {
+      "title": "Try it on your own video, free",
+      "selfHost": "Or self-host from GitHub"
+    }
   }
 }

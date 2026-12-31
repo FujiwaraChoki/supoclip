@@ -133,7 +133,8 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
           dangerouslySetInnerHTML={{ __html: JSON.stringify(entry) }}
         />
       ))}
-      <IntlScope namespaces={["marketing", "editor", "agent"]}>
+      {/* The footage page has the sign-up form on it. */}
+      <IntlScope namespaces={landing.variant === "footage" ? ["marketing", "editor", "agent", "auth"] : ["marketing", "editor", "agent"]}>
         <HomeRouter landing={landing} />
       </IntlScope>
     </>

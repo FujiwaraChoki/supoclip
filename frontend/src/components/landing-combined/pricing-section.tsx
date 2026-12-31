@@ -139,7 +139,8 @@ function Feature({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function PricingSection({ authEnabled }: { authEnabled: boolean }) {
+/** `texts` is where the heading comes from, inside `marketing`. */
+export function PricingSection({ authEnabled, texts = "combined.pricing" }: { authEnabled: boolean; texts?: "combined.pricing" | "footage.pricing" }) {
   const t = useTranslations("marketing");
   const tCommon = useTranslations("common");
   const planText = useBillingPlanText();
@@ -174,7 +175,7 @@ export function PricingSection({ authEnabled }: { authEnabled: boolean }) {
   return (
     <section id="pricing" className={cn(SECTION, "scroll-mt-8 border-y bg-canvas")}>
       <div className="mx-auto max-w-6xl">
-        <Heading title={t("combined.pricing.title", { price: planPrice(getPublicBillingPlans()[0], "month") })} body={t("combined.pricing.body")} />
+        <Heading title={t(`${texts}.title`, { price: planPrice(getPublicBillingPlans()[0], "month") })} body={t(`${texts}.body`)} />
         <div className="mt-10 flex justify-center">
           <BillingIntervalToggle className="rounded-full p-1 [&>button]:rounded-full [&>button]:px-4 [&>button]:py-2" value={billingInterval} onChange={chooseInterval} plan={getPublicBillingPlans()[0]} />
         </div>
