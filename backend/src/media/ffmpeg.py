@@ -1776,6 +1776,22 @@ def _with_fills(
     return [*input_args, *more], shown
 
 
+def _work_cut_rate(video_path: Path) -> Optional[str]:
+    """The filter that sets the rate of the cut a dynamic-edits render works from. Everything drawn on it is at
+    ``OUTPUT_FPS``, so a 60 fps cut is encoded, and decoded by every reader, for frames no clip shows. Crossfaded cuts
+    are at this rate already. A filter, not the output option ``-r``: with that, pictures were up to three source
+    frames off their time."""
+    from .source_limits import FPS_EPSILON, parse_frame_rate
+
+    try:
+        streams = (_probe_media_cached(video_path) or {}).get("streams") or []
+    except (RuntimeError, OSError, subprocess.SubprocessError):
+        return None
+    video = next((item for item in streams if item.get("codec_type") == "video"), {})
+    fps = parse_frame_rate(video.get("avg_frame_rate")) or parse_frame_rate(video.get("r_frame_rate"))
+    return f"fps={OUTPUT_FPS}:start_time=0" if fps is not None and fps > OUTPUT_FPS + FPS_EPSILON else None
+
+
 def _work_cut_threads(video_path: Path) -> int:
     """Decoder budget for a plain Fleece work cut, which has no filter graph to trigger the usual limit."""
     raw = os.getenv("FFMPEG_FILTER_THREADS", "").strip()
@@ -1821,6 +1837,7 @@ def render_source_ranges_ffmpeg(
         return False
 
     audio_stream = select_audio_stream_index(video_path)
+    rate = _work_cut_rate(video_path) if seekable else None
 
     if len(keep_ranges) == 1:
         start, end = keep_ranges[0]
@@ -1828,11 +1845,17 @@ def render_source_ranges_ffmpeg(
         input_args, shown = _with_fills(fills, video_path, ["-ss", f"{start:.3f}", "-i", str(video_path)], graph, "[0:v:0]")
         map_args = audio_stream_map_args(audio_stream)
         if graph:
+            if rate:
+                graph.append(f"{shown}{rate}[paced]")
+                shown = "[paced]"
             map_args = ["-filter_complex", ";".join(graph), "-map", shown, *map_args[2:]]
         elif ephemeral and seekable and fx_env.fleece_job():
             threads = _work_cut_threads(video_path)
             if threads:
                 input_args = ["-threads", str(threads), "-filter_threads", str(threads), *input_args]
+        if rate and not graph:
+            # Not "-vf": inject_bounded_thread_args would take this for a filtered encode and raise the limits above.
+            map_args = [*map_args, "-filter:v", rate]
         command = [
             "ffmpeg",
             "-y",
@@ -1909,6 +1932,9 @@ def render_source_ranges_ffmpeg(
                 f"{''.join(concat_inputs)}concat=n={len(keep_ranges)}:v=1:a=0[v]"
             )
         input_args, shown = _with_fills(fills, video_path, input_args, filter_parts, "[v]")
+        if rate:
+            filter_parts.append(f"{shown}{rate}[paced]")
+            shown = "[paced]"
         map_args = ["-map", shown, *(["-map", "[a]"] if has_audio else [])]
 
         command = [

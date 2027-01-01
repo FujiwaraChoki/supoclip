@@ -3228,6 +3228,26 @@ def _pan_encode_settings(path: Path, graph: str) -> dict:
     return {"fps": output_rate_token(rate), "level": "4.2" if rate > 30 else "4.1"}
 
 
+def _drops_frames(source_fps: Optional[float], encode: Dict[str, Any]) -> bool:
+    """Whether the encoder would throw away some of the source's frames (60 fps footage in a 30 fps clip)."""
+    return "fps" not in encode and source_fps is not None and source_fps > OUTPUT_FPS + FPS_EPSILON
+
+
+def _at_output_rate(graph: str, mode: str) -> str:
+    """``graph`` on the clip's frames only. Otherwise every crop, scale, caption and logo is also drawn on the frames the
+    encoder then drops. Times stay in seconds, so moving crops and captions keep their clock."""
+    rate = f"fps={OUTPUT_FPS}:start_time=0"
+    if mode != "complex":
+        return f"{rate},{graph}"
+    reads = graph.count("[0:v]")
+    if not reads:
+        return graph
+    labels = [f"[rate{index}]" for index in range(reads)]
+    split = f",split={reads}" if reads > 1 else ""
+    label = iter(labels)
+    return f"[0:v]{rate}{split}{''.join(labels)};" + re.sub(r"\[0:v\]", lambda _match: next(label), graph)
+
+
 def _speaker_pan_chain(plan: dict) -> str:
     # Older saved pan plans lack source dimensions. Keep their original
     # filter because the extra guard pixels may extend beyond the picture.
@@ -3276,6 +3296,7 @@ def render_reframed_clip_ffmpeg(
         if (output_format == "original" or Path(input_path).is_file())
         else None
     )
+    input_fps = getattr(geometry, "fps", None)
     is_hdr = bool(geometry and getattr(geometry, "hdr", False))
     hdr_tonemap = (
         "zscale=t=linear:npl=100,format=gbrpf32le,"
@@ -3444,10 +3465,13 @@ def render_reframed_clip_ffmpeg(
         if post:
             graph = f"{graph};{label}{post}[v]"
             label = "[v]"
+        graph = f"{head};{graph}"
+        if _drops_frames(input_fps, encode):
+            graph = _at_output_rate(graph, "complex")
         command = [
             "ffmpeg", "-y", "-filter_complex_threads", filter_threads, *input_prefix, "-i", str(input_path),
             *broll_input_args(overlays),
-            "-filter_complex", f"{head};{graph}",
+            "-filter_complex", graph,
             "-map", label, *audio_map_args,
             *build_final_video_encode_args(**encode),
             *hdr_color_args,
@@ -3576,6 +3600,8 @@ def render_reframed_clip_ffmpeg(
             return composited(f"{stacked}[base]", "[base]", 1080, 1920), 1080, 1920
         burned = with_logo(1080, 1920)
         video_filter = f"{stacked}{f',{burned}' if burned else ''}{_cap_suffix(1080, 1920)}[v]"
+        if _drops_frames(input_fps, {}):
+            video_filter = _at_output_rate(video_filter, "complex")
         command = [
             "ffmpeg", "-y", "-i", str(input_path),
             "-filter_complex", video_filter,
@@ -3595,6 +3621,8 @@ def render_reframed_clip_ffmpeg(
         if burned := with_logo(1080, 1920):
             video_filter = f"{video_filter},{burned}"
         video_filter = f"{video_filter}{_cap_suffix(1080, 1920)}"
+        if _drops_frames(input_fps, encode):
+            video_filter = _at_output_rate(video_filter, "vf")
         command = [
             "ffmpeg", "-y", "-i", str(input_path),
             "-vf", video_filter,
@@ -3652,6 +3680,8 @@ def render_reframed_clip_ffmpeg(
             map_label = "[vout]"
         if direct_multi:
             return _run_fused_multi_range(graph, "complex", 1080, 1920, encode, out_label=map_label)
+        if _drops_frames(input_fps, encode):
+            graph = _at_output_rate(graph, "complex")
         command = [
             "ffmpeg", "-y", "-filter_complex_threads", filter_threads, *input_prefix, "-i", str(input_path),
             "-filter_complex", graph,
@@ -3712,6 +3742,8 @@ def render_reframed_clip_ffmpeg(
             video_filter = f"{video_filter},{cap_scale}"
     if direct_multi:
         return _run_fused_multi_range(video_filter, "vf", 1080, 1920, encode)
+    if _drops_frames(input_fps, encode):
+        video_filter = _at_output_rate(video_filter, "vf")
     map_args = ["-map", "0:v:0", *audio_map_args] if direct_slice else []
     command = [
         "ffmpeg", "-y", "-filter_threads", filter_threads, *input_prefix, "-i", str(input_path),
