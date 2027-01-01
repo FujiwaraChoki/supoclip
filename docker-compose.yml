@@ -484,7 +484,7 @@ services:
         condition: service_healthy
 
     healthcheck:
-      test: ["CMD", ".venv/bin/arq", "--check", "src.workers.tasks.WorkerSettings"]
+      test: ["CMD", ".venv/bin/python", "-m", "src.workers.health", "video"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -518,7 +518,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", ".venv/bin/arq", "--check", "src.workers.cron_worker.CronWorkerSettings"]
+      test: ["CMD", ".venv/bin/python", "-m", "src.workers.health", "cron"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -544,7 +544,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", ".venv/bin/arq", "--check", "src.workers.ai_worker.AIWorkerSettings"]
+      test: ["CMD", ".venv/bin/python", "-m", "src.workers.health", "ai"]
       interval: 30s
       timeout: 10s
       retries: 3
