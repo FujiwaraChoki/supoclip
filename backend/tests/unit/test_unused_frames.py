@@ -74,11 +74,11 @@ def test_stock_footage_keeps_its_own_clock(render, tmp_path):
 
 
 @pytest.mark.parametrize("ranges", [[(1, 3)], [(1, 3), (3.2, 5)]])
-@pytest.mark.parametrize("rate,seekable,limit", [
-    ("60/1", True, "30"), ("60000/1001", True, "30"), ("30/1", True, None), ("24000/1001", True, None),
-    ("0/0", True, None), ("60/1", False, None),
+@pytest.mark.parametrize("rate,seekable,drops", [
+    ("60/1", True, True), ("60000/1001", True, True), ("30/1", True, False), ("24000/1001", True, False),
+    ("0/0", True, False), ("60/1", False, False),
 ])
-def test_only_the_cut_under_dynamic_edits_drops_frames(tmp_path, monkeypatch, ranges, rate, seekable, limit):
+def test_only_the_cut_under_dynamic_edits_drops_frames(tmp_path, monkeypatch, ranges, rate, seekable, drops):
     commands = []
     monkeypatch.setattr(ffmpeg, "select_audio_stream_index", lambda _path: 0)
     monkeypatch.setattr(ffmpeg, "_probe_media_cached", lambda _path, **_kw: {
@@ -89,7 +89,13 @@ def test_only_the_cut_under_dynamic_edits_drops_frames(tmp_path, monkeypatch, ra
     assert ffmpeg.render_source_ranges_ffmpeg(
         tmp_path / "in.mp4", ranges, tmp_path / "out.mp4", ephemeral=True, seekable=seekable, output_offsets=offsets)
     command, = commands
-    assert (command[command.index("-r") + 1] if "-r" in command else None) == limit
+    assert "-r" not in command      # it drops the wrong frames
+    if len(ranges) == 1:            # the cut's own thread limits stay (test_fleece_cut_cpu.py)
+        assert ffmpeg.inject_bounded_thread_args(command) == command
+    assert sum(RATE in part for part in command) == drops
+    if len(ranges) == 2 and drops:
+        assert command[command.index("-filter_complex") + 1].endswith(f"[v]{RATE}[paced]")
+        assert command[command.index("-map") + 1] == "[paced]"
 
 
 @pytest.fixture(scope="module")
@@ -112,11 +118,13 @@ def frame_numbers(path):
 
 
 @needs_ffmpeg
-@pytest.mark.parametrize("made", ["crop", "stack", "cut"])
+@pytest.mark.parametrize("made", ["crop", "stack", "cut", "joined cut"])
 def test_the_clip_shows_the_same_moments(tmp_path, numbered, made):
     output = tmp_path / "out.mp4"
-    if made == "cut":
-        ok = ffmpeg.render_source_ranges_ffmpeg(numbered, [(0.5, 2.5)], output, ephemeral=True, seekable=True)
+    if made.endswith("cut"):
+        ranges = [(0.5, 2.5)] if made == "cut" else [(0.5, 1.5), (1.5, 2.5)]
+        ok = ffmpeg.render_source_ranges_ffmpeg(numbered, ranges, output, ephemeral=True, seekable=True,
+                                                output_offsets=[0.0, 1.0][:len(ranges)])
     else:
         plan = {"crop": ("crop=90:160:20:0,setsar=1", "vf"),
                 "stack": ("[0:v]crop=44:160:0:0[a];[0:v]crop=44:160:20:0[b];[a][b]hstack,setsar=1[vout]", "complex")}[made]
