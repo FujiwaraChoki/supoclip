@@ -92,31 +92,41 @@ def test_only_the_cut_under_dynamic_edits_drops_frames(tmp_path, monkeypatch, ra
     assert (command[command.index("-r") + 1] if "-r" in command else None) == limit
 
 
-@needs_ffmpeg
-@pytest.mark.parametrize("plan", [
-    ("crop=90:160:20:0,scale=90:160,setsar=1", "vf"),
-    ("[0:v]crop=90:80:0:0[a];[0:v]crop=90:80:20:0[b];[a][b]vstack,setsar=1[vout]", "complex"),
-])
-def test_the_clip_shows_the_same_moments(tmp_path, plan):
-    """Every source frame is one shade brighter than the last, so a shade says which frame is shown."""
-    source, output, cut = tmp_path / "in.mp4", tmp_path / "out.mp4", tmp_path / "cut.mp4"
+@pytest.fixture(scope="module")
+def numbered(tmp_path_factory):
+    """Three seconds at 60 fps. Every frame has its number on it in binary: eight bars, white for a one."""
+    source = tmp_path_factory.mktemp("numbered") / "in.mp4"
     subprocess.run([
-        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:s=160x160:r=60:d=3,format=yuv420p,geq=lum='20+N':cb=128:cr=128",
-        "-f", "lavfi", "-i", "sine=duration=3", "-c:v", "libx264", "-crf", "1", "-c:a", "aac", str(source),
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+        "color=black:s=160x160:r=60:d=3,format=yuv420p,geq=lum='16+219*mod(floor(N/pow(2,floor(Y/20))),2)':cb=128:cr=128",
+        "-f", "lavfi", "-i", "sine=duration=3", "-c:v", "libx264", "-crf", "10", "-c:a", "aac", str(source),
     ], check=True, timeout=60)
+    return source
 
-    def shades(path):
-        raw = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(path), "-vf", "scale=16:16", "-pix_fmt", "yuv420p",
-                                       "-f", "rawvideo", "-"], timeout=60)
-        return np.frombuffer(raw, np.uint8).reshape(-1, 16 * 24)[:, :256].mean(axis=1)
 
-    ok, _, _ = reframing.render_reframed_clip_ffmpeg(
-        source, output, "vertical", vertical_plan=plan, input_start=0.5, input_duration=2.0, input_audio_stream=0)
-    assert ok and ffmpeg.render_source_ranges_ffmpeg(source, [(0.5, 2.5)], cut, ephemeral=True, seekable=True)
-    for path in (output, cut):
-        shown = shades(path)
-        assert abs(len(shown) - 60) <= 1
-        np.testing.assert_allclose(shown[:58], 20 + 30 + 2 * np.arange(58), atol=3)
-        video, audio = json.loads(subprocess.check_output([
-            "ffprobe", "-v", "error", "-show_entries", "stream=duration", "-of", "json", str(path)]))["streams"]
-        assert abs(float(video["duration"]) - float(audio["duration"])) < 0.1
+def frame_numbers(path):
+    raw = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(path), "-vf", "scale=16:160", "-pix_fmt", "gray",
+                                   "-f", "rawvideo", "-"], timeout=60)
+    bars = np.frombuffer(raw, np.uint8).reshape(-1, 8, 20, 16)[:, :, 6:14].mean(axis=(2, 3))
+    return ((bars > 128) * 2 ** np.arange(8)).sum(axis=1)
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("made", ["crop", "stack", "cut"])
+def test_the_clip_shows_the_same_moments(tmp_path, numbered, made):
+    output = tmp_path / "out.mp4"
+    if made == "cut":
+        ok = ffmpeg.render_source_ranges_ffmpeg(numbered, [(0.5, 2.5)], output, ephemeral=True, seekable=True)
+    else:
+        plan = {"crop": ("crop=90:160:20:0,setsar=1", "vf"),
+                "stack": ("[0:v]crop=44:160:0:0[a];[0:v]crop=44:160:20:0[b];[a][b]hstack,setsar=1[vout]", "complex")}[made]
+        ok, _, _ = reframing.render_reframed_clip_ffmpeg(
+            numbered, output, "vertical", vertical_plan=plan, input_start=0.5, input_duration=2.0, input_audio_stream=0)
+    assert ok
+    shown = frame_numbers(output)
+    assert abs(len(shown) - 60) <= 1
+    late = shown[:59] - (30 + 2 * np.arange(len(shown[:59])))
+    assert np.abs(late).max() <= 1, late.tolist()
+    video, audio = json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", "-show_entries", "stream=duration", "-of", "json", str(output)]))["streams"]
+    assert abs(float(video["duration"]) - float(audio["duration"])) < 0.1
