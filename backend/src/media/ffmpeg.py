@@ -1776,6 +1776,20 @@ def _with_fills(
     return [*input_args, *more], shown
 
 
+def _work_cut_rate(video_path: Path) -> List[str]:
+    """Output rate of the cut a dynamic-edits render works from. Everything drawn on it is at ``OUTPUT_FPS``, so a 60 fps
+    cut is encoded, and decoded by every reader, for frames no clip shows. Crossfaded cuts are at this rate already."""
+    from .source_limits import FPS_EPSILON, parse_frame_rate
+
+    try:
+        streams = (_probe_media_cached(video_path) or {}).get("streams") or []
+    except (RuntimeError, OSError, subprocess.SubprocessError):
+        return []
+    video = next((item for item in streams if item.get("codec_type") == "video"), {})
+    fps = parse_frame_rate(video.get("avg_frame_rate")) or parse_frame_rate(video.get("r_frame_rate"))
+    return ["-r", str(OUTPUT_FPS)] if fps is not None and fps > OUTPUT_FPS + FPS_EPSILON else []
+
+
 def _work_cut_threads(video_path: Path) -> int:
     """Decoder budget for a plain Fleece work cut, which has no filter graph to trigger the usual limit."""
     raw = os.getenv("FFMPEG_FILTER_THREADS", "").strip()
@@ -1842,7 +1856,7 @@ def render_source_ranges_ffmpeg(
             "-t",
             f"{end - start:.3f}",
             *build_intermediate_video_encode_args(),
-            *(["-g", str(OUTPUT_FPS)] if seekable else []),
+            *(["-g", str(OUTPUT_FPS), *_work_cut_rate(video_path)] if seekable else []),
             *(["-af", audio_edge_fades(end - start)] if audio_stream is not None else []),
             "-c:a",
             "aac",
@@ -1920,7 +1934,7 @@ def render_source_ranges_ffmpeg(
             *map_args,
             *NO_CHAPTERS,
             *build_intermediate_video_encode_args(),
-            *(["-g", str(OUTPUT_FPS)] if seekable else []),
+            *(["-g", str(OUTPUT_FPS), *_work_cut_rate(video_path)] if seekable else []),
         ]
         if has_audio:
             command.extend(["-c:a", "aac", "-b:a", "192k"])
