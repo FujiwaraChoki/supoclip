@@ -25,7 +25,7 @@ function asLink(value: string): string | null {
  * Paste a link, sign up, and find it waiting in the create form: the link travels the same way as
  * one that was sent to checkout. Without a usable link the button is a plain sign-up.
  */
-export function LinkField({ authEnabled, className }: { authEnabled: boolean; className?: string }) {
+export function LinkField({ authEnabled, className, submitLabel }: { authEnabled: boolean; className?: string; submitLabel?: string }) {
   const t = useTranslations("marketing.combined.hero");
   const [value, setValue] = useState("");
 
@@ -56,7 +56,7 @@ export function LinkField({ authEnabled, className }: { authEnabled: boolean; cl
         className="h-full min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground"
       />
       <button type="submit" className={cn("h-full shrink-0 rounded-full px-5 font-semibold whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:px-6", CTA)}>
-        {t("cta")}
+        {submitLabel ?? t("cta")}
       </button>
     </form>
   );

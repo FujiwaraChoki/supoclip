@@ -71,6 +71,30 @@
     "read": "Ler"
   },
   "links": {
+    "blog_best_ai_clipper_2027": {
+      "eyebrow": "2027 buyer’s guide",
+      "title": "Which AI clipper fits your footage?",
+      "label": "Best AI clipper in 2027",
+      "description": "Compare five tools and check your monthly workload against plan limits."
+    },
+    "blog_open_source_opusclip_alternatives": {
+      "eyebrow": "GitHub guide",
+      "title": "Switch from OpusClip to open-source tools",
+      "label": "OpusClip alternatives on GitHub",
+      "description": "Recreate one interview clip before moving a whole channel."
+    },
+    "youtube_shorts_planner": {
+      "eyebrow": "Free tool",
+      "title": "Plan a week of YouTube Shorts",
+      "label": "YouTube Shorts planner",
+      "description": "Turn clip ideas into a calendar you can download."
+    },
+    "free_ai_clipper_no_watermark": {
+      "eyebrow": "Free preview",
+      "title": "Make your first clip without a watermark",
+      "label": "Free AI clipper",
+      "description": "Watch an example and see what you can download for free."
+    },
     "blog_klap_alternative": {
       "eyebrow": "Podcast editing",
       "title": "Klap vs SupoClip for interviews",

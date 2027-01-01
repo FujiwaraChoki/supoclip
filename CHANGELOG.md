@@ -4,6 +4,10 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2027-01-01
+
+- **New:** Compare five AI clippers for 2027, explore self-hosted alternatives, plan a week of Shorts and see what your free first clip includes. ([#870](https://github.com/FujiwaraChoki/supoclip/pull/870), [2027 guide](https://www.supoclip.com/blog/best-ai-clipper-2027), [GitHub alternatives](https://www.supoclip.com/blog/open-source-opusclip-alternatives), [Shorts planner](https://www.supoclip.com/youtube-shorts-planner), [Free preview](https://www.supoclip.com/free-ai-clipper-no-watermark))
+
 ## 2026-12-31
 
 - **New:** We're testing a new home page. Some visitors see a real podcast episode cut into finished clips, everything SupoClip can make from one video, and can sign up without leaving the page. ([#869](https://github.com/FujiwaraChoki/supoclip/pull/869))

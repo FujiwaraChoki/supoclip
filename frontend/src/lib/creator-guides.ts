@@ -254,7 +254,7 @@ export const creatorGuides: CreatorGuide[] = [
     related: ["/blog/podcast-to-shorts", "/blog/twitch-vod-to-shorts", "/blog/repurpose-webinar-clips"],
   },
   {
-    post: post("schedule-week-of-youtube-shorts", "How to Create and Schedule a Week of YouTube Shorts", "Build a weekly Shorts workflow from one recording: choose distinct clips, finish captions, connect YouTube, schedule eligible posts, and verify publication.", ["schedule YouTube Shorts", "week of shorts from one video", "YouTube Shorts workflow", "batch create shorts"], "6 min read"),
+    post: { ...post("schedule-week-of-youtube-shorts", "How to Create and Schedule a Week of YouTube Shorts", "Build a weekly Shorts workflow from one recording: choose distinct clips, finish captions, connect YouTube, schedule eligible posts, and verify publication.", ["schedule YouTube Shorts", "week of shorts from one video", "YouTube Shorts workflow", "batch create shorts"], "6 min read"), updatedAt: "2027-01-01" },
     intro: "Batching Shorts works when you finish the editorial decisions before filling a calendar. One recording may contain enough distinct ideas for a week, or it may contain only two worth posting. Let the material determine the number, then build a schedule you can review and maintain.",
     sections: [
       {
@@ -277,7 +277,7 @@ export const creatorGuides: CreatorGuide[] = [
           ["Thursday", "Answer an objection", "Have we preserved important conditions?"],
           ["Friday", "Share a different lesson", "Is this distinct from the earlier clips?"],
         ] },
-        links: [{ href: "/blog/podcast-to-shorts", label: "Create the batch from a video podcast" }],
+        links: [{ href: "/youtube-shorts-planner", label: "Build and download your weekly Shorts calendar" }, { href: "/blog/podcast-to-shorts", label: "Create the batch from a video podcast" }],
       },
       {
         id: "connect", heading: "Connect YouTube and check publishing access",

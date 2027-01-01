@@ -1,3 +1,5 @@
+import { BestAiClipperArticle } from "@/components/articles/best-ai-clipper-article";
+import { OpenSourceAlternativesArticle } from "@/components/articles/open-source-alternatives-article";
 import { formatArticleDate } from "@/components/articles/article-shell";
 import { ClipperComparisonArticle } from "@/components/articles/clipper-comparison-article";
 import { ComparisonTable } from "@/components/articles/comparison-table";
@@ -68,6 +70,8 @@ export default async function BlogPostPage({ params }: BlogPostPageProps) {
     notFound();
   }
 
+  if (slug === "best-ai-clipper-2027") return <BestAiClipperArticle post={basePost} />;
+  if (slug === "open-source-opusclip-alternatives") return <OpenSourceAlternativesArticle post={basePost} />;
   if (slug === "klap-alternative") return <KlapAlternativeArticle post={basePost} />;
   if (slug === "vizard-alternative") return <VizardAlternativeArticle post={basePost} />;
   if (slug === "self-hosted-video-clipping") return <LocalClippingArticle post={basePost} />;

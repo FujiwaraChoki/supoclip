@@ -58,6 +58,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         publication_date: examples.generatedAt,
       })),
     },
+    ...["free-ai-clipper-no-watermark", "youtube-shorts-planner"].map((slug) => ({
+      url: `${siteUrl}/${slug}`,
+      lastModified: new Date("2027-01-01T00:00:00.000Z"),
+      changeFrequency: "monthly" as const,
+      priority: 0.9,
+    })),
     ...seoPages.map((page) => ({
       url: `${siteUrl}/${page.slug}`,
       lastModified: new Date(`${page.updatedAt}T00:00:00.000Z`),

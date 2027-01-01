@@ -38,6 +38,8 @@ Every page below is Markdown. Add \`.md\` to a public page's URL, or send \`Acce
 
 ${page("/", "SupoClip", "What the product does, features, pricing and common questions.")}
 ${seoPages.map((entry) => page(`/${entry.slug}`, entry.heading, entry.metaDescription)).join("\n")}
+${page("/free-ai-clipper-no-watermark", "Free AI clipper", "How the free first clip works and what the download includes.")}
+${page("/youtube-shorts-planner", "YouTube Shorts planner", "Plan a week of Shorts and export a calendar or spreadsheet.")}
 ${page("/demo", "Demo", "Real clips generated from a long interview, with source timestamps.")}
 ${page("/examples", "Examples", "More real clips from podcasts, gaming and vlogs.")}
 ${page("/downloads", "Desktop app", "Alpha app for Mac, Windows and Linux. Works with the hosted service or your own server.")}

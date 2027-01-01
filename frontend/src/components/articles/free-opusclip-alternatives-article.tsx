@@ -25,7 +25,7 @@ const FAQS: ArticleFaq[] = [
   {
     question: "Does SupoClip have a free plan?",
     answer:
-      "Hosted SupoClip doesn't. Processing needs a Pro or Creator plan. The source code is free to self-host for noncommercial use and for individual creators, including monetized channels; you pay for your own computer and any AI services you choose.",
+      "Eligible new accounts get one free hosted clip without a watermark. Further processing requires a paid plan. The source code is free to self-host for noncommercial use and for individual creators, including monetized channels; you pay for your own computer and any AI services you choose.",
   },
   {
     question: "Can I use a free clipper for client work?",
@@ -251,8 +251,8 @@ export function FreeOpusClipAlternativesArticle({ post }: { post: BlogPost }) {
           you, an MIT project like AutoClip or OpenShorts is the cleaner free option. You can run it fully locally with Whisper
           and Ollama, or plug in hosted AI. The <Link href={SELF_HOSTING_GUIDE_HREF}>Docker guide</Link> covers setup,
           and <Link href="/blog/best-free-opusclip-alternative">what self-hosting really costs</Link> covers the
-          bill. If you&apos;d rather not run it, hosted SupoClip starts at ${pro.priceMonthly} a month; there is no
-          free hosted plan.
+          bill. Eligible new accounts can <Link href="/free-ai-clipper-no-watermark">download a free first clip</Link>.
+          Ongoing hosted use starts at ${pro.priceMonthly} a month.
         </p>
 
         <h3>AutoClip: the most-starred option, as a desktop app</h3>
