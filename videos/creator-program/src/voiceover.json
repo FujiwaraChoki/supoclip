@@ -1,0 +1,389 @@
+[
+  {
+    "id": "hook",
+    "file": "vo/hook.mp3",
+    "duration": 4.133152,
+    "words": [
+      {
+        "text": "Making",
+        "start": 0,
+        "end": 0.337
+      },
+      {
+        "text": "videos",
+        "start": 0.383,
+        "end": 0.72
+      },
+      {
+        "text": "about",
+        "start": 0.755,
+        "end": 0.94
+      },
+      {
+        "text": "SupoClip?",
+        "start": 0.987,
+        "end": 1.683
+      },
+      {
+        "text": "Here's",
+        "start": 2.38,
+        "end": 2.647
+      },
+      {
+        "text": "how",
+        "start": 2.682,
+        "end": 2.752
+      },
+      {
+        "text": "to",
+        "start": 2.786,
+        "end": 2.833
+      },
+      {
+        "text": "get",
+        "start": 2.868,
+        "end": 2.984
+      },
+      {
+        "text": "Pro",
+        "start": 3.03,
+        "end": 3.216
+      },
+      {
+        "text": "for",
+        "start": 3.286,
+        "end": 3.402
+      },
+      {
+        "text": "free.",
+        "start": 3.46,
+        "end": 4.133
+      }
+    ]
+  },
+  {
+    "id": "apply",
+    "file": "vo/apply.mp3",
+    "duration": 3.622313,
+    "words": [
+      {
+        "text": "Apply",
+        "start": 0,
+        "end": 0.395
+      },
+      {
+        "text": "to",
+        "start": 0.464,
+        "end": 0.522
+      },
+      {
+        "text": "the",
+        "start": 0.569,
+        "end": 0.639
+      },
+      {
+        "text": "creator",
+        "start": 0.673,
+        "end": 1.033
+      },
+      {
+        "text": "program",
+        "start": 1.08,
+        "end": 1.521
+      },
+      {
+        "text": "and",
+        "start": 1.579,
+        "end": 1.66
+      },
+      {
+        "text": "pick",
+        "start": 1.718,
+        "end": 1.869
+      },
+      {
+        "text": "your",
+        "start": 1.916,
+        "end": 2.032
+      },
+      {
+        "text": "own",
+        "start": 2.078,
+        "end": 2.194
+      },
+      {
+        "text": "code.",
+        "start": 2.252,
+        "end": 3.622
+      }
+    ]
+  },
+  {
+    "id": "review",
+    "file": "vo/review.mp3",
+    "duration": 4.365351,
+    "words": [
+      {
+        "text": "We",
+        "start": 0,
+        "end": 0.197
+      },
+      {
+        "text": "review",
+        "start": 0.29,
+        "end": 0.615
+      },
+      {
+        "text": "every",
+        "start": 0.708,
+        "end": 0.998
+      },
+      {
+        "text": "application",
+        "start": 1.057,
+        "end": 1.649
+      },
+      {
+        "text": "by",
+        "start": 1.707,
+        "end": 1.823
+      },
+      {
+        "text": "hand,",
+        "start": 1.892,
+        "end": 2.345
+      },
+      {
+        "text": "and",
+        "start": 2.38,
+        "end": 2.589
+      },
+      {
+        "text": "email",
+        "start": 2.682,
+        "end": 2.984
+      },
+      {
+        "text": "you",
+        "start": 3.053,
+        "end": 3.146
+      },
+      {
+        "text": "either",
+        "start": 3.204,
+        "end": 3.413
+      },
+      {
+        "text": "way.",
+        "start": 3.471,
+        "end": 4.365
+      }
+    ]
+  },
+  {
+    "id": "audience",
+    "file": "vo/audience.mp3",
+    "duration": 4.318912,
+    "words": [
+      {
+        "text": "Once",
+        "start": 0,
+        "end": 0.302
+      },
+      {
+        "text": "you're",
+        "start": 0.325,
+        "end": 0.476
+      },
+      {
+        "text": "approved,",
+        "start": 0.499,
+        "end": 0.952
+      },
+      {
+        "text": "your",
+        "start": 0.975,
+        "end": 1.115
+      },
+      {
+        "text": "audience",
+        "start": 1.173,
+        "end": 1.533
+      },
+      {
+        "text": "gets",
+        "start": 1.567,
+        "end": 1.753
+      },
+      {
+        "text": "twenty",
+        "start": 1.811,
+        "end": 2.09
+      },
+      {
+        "text": "percent",
+        "start": 2.136,
+        "end": 2.485
+      },
+      {
+        "text": "off",
+        "start": 2.531,
+        "end": 2.635
+      },
+      {
+        "text": "their",
+        "start": 2.67,
+        "end": 2.821
+      },
+      {
+        "text": "first",
+        "start": 2.879,
+        "end": 3.146
+      },
+      {
+        "text": "three",
+        "start": 3.181,
+        "end": 3.39
+      },
+      {
+        "text": "months.",
+        "start": 3.437,
+        "end": 4.319
+      }
+    ]
+  },
+  {
+    "id": "pro",
+    "file": "vo/pro.mp3",
+    "duration": 4.504671,
+    "words": [
+      {
+        "text": "And",
+        "start": 0,
+        "end": 0.174
+      },
+      {
+        "text": "your",
+        "start": 0.232,
+        "end": 0.348
+      },
+      {
+        "text": "SupoClip",
+        "start": 0.406,
+        "end": 0.882
+      },
+      {
+        "text": "Pro",
+        "start": 0.917,
+        "end": 1.138
+      },
+      {
+        "text": "is",
+        "start": 1.219,
+        "end": 1.324
+      },
+      {
+        "text": "on",
+        "start": 1.405,
+        "end": 1.602
+      },
+      {
+        "text": "us,",
+        "start": 1.695,
+        "end": 2.113
+      },
+      {
+        "text": "for",
+        "start": 2.287,
+        "end": 2.438
+      },
+      {
+        "text": "as",
+        "start": 2.485,
+        "end": 2.566
+      },
+      {
+        "text": "long",
+        "start": 2.647,
+        "end": 2.879
+      },
+      {
+        "text": "as",
+        "start": 2.926,
+        "end": 2.972
+      },
+      {
+        "text": "you're",
+        "start": 3.007,
+        "end": 3.146
+      },
+      {
+        "text": "in",
+        "start": 3.17,
+        "end": 3.216
+      },
+      {
+        "text": "the",
+        "start": 3.251,
+        "end": 3.32
+      },
+      {
+        "text": "program.",
+        "start": 3.355,
+        "end": 4.505
+      }
+    ]
+  },
+  {
+    "id": "cta",
+    "file": "vo/cta.mp3",
+    "duration": 3.947392,
+    "words": [
+      {
+        "text": "No",
+        "start": 0,
+        "end": 0.197
+      },
+      {
+        "text": "follower",
+        "start": 0.255,
+        "end": 0.604
+      },
+      {
+        "text": "minimum.",
+        "start": 0.65,
+        "end": 1.196
+      },
+      {
+        "text": "Hit",
+        "start": 1.892,
+        "end": 2.055
+      },
+      {
+        "text": "apply,",
+        "start": 2.09,
+        "end": 2.682
+      },
+      {
+        "text": "and",
+        "start": 2.752,
+        "end": 2.891
+      },
+      {
+        "text": "grab",
+        "start": 2.949,
+        "end": 3.135
+      },
+      {
+        "text": "your",
+        "start": 3.181,
+        "end": 3.286
+      },
+      {
+        "text": "code.",
+        "start": 3.332,
+        "end": 3.947
+      }
+    ]
+  }
+]
