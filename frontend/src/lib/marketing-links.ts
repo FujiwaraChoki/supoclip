@@ -26,6 +26,30 @@ export const OPUSCLIP_COMPARISON_HREF = "/blog/supoclip-vs-opusclip";
 
 export const marketingLinks: MarketingLink[] = [
   {
+    href: "/blog/best-ai-clipper-2027", languages: ["en"], group: "comparison", eyebrow: "2027 buyer’s guide",
+    title: "Which AI clipper fits your footage?", label: "Best AI clipper in 2027",
+    description: "Compare five tools and check your monthly workload against plan limits.",
+    related: ["/free-ai-clipper-no-watermark", "/blog/open-source-opusclip-alternatives", "/blog/supoclip-vs-opusclip-klap-vizard"],
+  },
+  {
+    href: "/blog/open-source-opusclip-alternatives", languages: ["en"], group: "comparison", eyebrow: "GitHub guide",
+    title: "Switch from OpusClip to open-source tools", label: "OpusClip alternatives on GitHub",
+    description: "Recreate one interview clip before moving a whole channel.",
+    related: ["/blog/self-hosted-video-clipping", "/blog/self-host-supoclip-docker", "/blog/open-source-video-clippers"],
+  },
+  {
+    href: "/youtube-shorts-planner", languages: ["en"], group: "product", eyebrow: "Free tool",
+    title: "Plan a week of YouTube Shorts", label: "YouTube Shorts planner",
+    description: "Turn clip ideas into a calendar you can download.",
+    related: ["/blog/schedule-week-of-youtube-shorts", "/youtube-shorts-clipper", "/blog/podcast-to-shorts"],
+  },
+  {
+    href: "/free-ai-clipper-no-watermark", languages: ["en"], group: "product", eyebrow: "Free preview",
+    title: "Make your first clip without a watermark", label: "Free AI clipper",
+    description: "Watch an example and see what you can download for free.",
+    related: ["/demo", "/blog/best-ai-clipper-2027", "/youtube-shorts-planner"],
+  },
+  {
     href: "/blog/klap-alternative", languages: ["en"], group: "comparison", eyebrow: "Podcast editing",
     title: "Klap vs SupoClip for interviews", label: "Klap alternative",
     description: "Compare framing and editing time per usable podcast clip.",
@@ -68,7 +92,7 @@ export const marketingLinks: MarketingLink[] = [
     title: "See real clips SupoClip made from a long video",
     label: "Demo",
     description: "Watch the output, then jump to each moment in the original source video.",
-    related: ["/ai-video-clipper", "/youtube-shorts-clipper", SELF_HOSTING_GUIDE_HREF],
+    related: ["/ai-video-clipper", "/youtube-shorts-clipper", "/free-ai-clipper-no-watermark"],
   },
   {
     href: "/ai-video-clipper",
@@ -77,7 +101,7 @@ export const marketingLinks: MarketingLink[] = [
     title: "AI video clipper for Shorts, Reels, and TikTok",
     label: "AI video clipper",
     description: "How SupoClip finds moments, scores candidates, reframes faces, and adds captions.",
-    related: ["/blog/find-best-moments-in-video", "/blog/podcast-to-shorts", "/youtube-shorts-clipper"],
+    related: ["/blog/best-ai-clipper-2027", "/blog/podcast-to-shorts", "/youtube-shorts-clipper"],
   },
   {
     href: "/youtube-shorts-clipper",
@@ -86,7 +110,7 @@ export const marketingLinks: MarketingLink[] = [
     title: "Repurpose long YouTube videos into Shorts",
     label: "YouTube Shorts clipper",
     description: "A practical workflow for selecting, captioning, reframing, and reviewing clips.",
-    related: ["/demo", "/blog/schedule-week-of-youtube-shorts", "/blog/word-by-word-video-captions"],
+    related: ["/demo", "/youtube-shorts-planner", "/blog/word-by-word-video-captions"],
   },
   {
     href: "/open-source-video-clipper",
@@ -95,7 +119,7 @@ export const marketingLinks: MarketingLink[] = [
     title: "Open-source video clipper you can control",
     label: "Open-source clipper",
     description: "What self-hosting changes about control, model providers, and infrastructure.",
-    related: ["/blog/open-source-video-clippers", SELF_HOSTING_GUIDE_HREF, OPUSCLIP_COMPARISON_HREF],
+    related: ["/blog/open-source-video-clippers", SELF_HOSTING_GUIDE_HREF, "/blog/open-source-opusclip-alternatives"],
   },
   {
     href: SELF_HOSTING_GUIDE_HREF,

@@ -9,6 +9,8 @@ export const MARKDOWN_STATIC_PATHS = [
   "/ai-video-clipper",
   "/open-source-video-clipper",
   "/youtube-shorts-clipper",
+  "/free-ai-clipper-no-watermark",
+  "/youtube-shorts-planner",
   "/blog",
   "/downloads",
   "/faq",

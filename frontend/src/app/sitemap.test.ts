@@ -2,6 +2,8 @@ import { resolveSitemap } from "next/dist/build/webpack/loaders/metadata/resolve
 import { afterEach, expect, it, vi } from "vitest";
 
 import { blogPosts, getBlogPostMetadata } from "@/lib/blog-posts";
+import { marketingLinks } from "@/lib/marketing-links";
+import { getSiteUrl } from "@/lib/site";
 import fixture from "@/test/fixtures/examples-manifest.json";
 import { metadata as inviteMetadata } from "./invite/layout";
 import sitemap from "./sitemap";
@@ -22,6 +24,9 @@ it("keeps video text and query strings intact in the serialized sitemap", async 
   expect(values("video:content_loc")).toContain(clip.video_url);
   const urls = values("loc");
   expect(new Set(urls).size).toBe(urls.length);
+  for (const { href } of marketingLinks) {
+    expect(urls).toContain(getSiteUrl() + href);
+  }
   for (const post of blogPosts) {
     expect(urls).toContain(getBlogPostMetadata(post).alternates?.canonical);
   }

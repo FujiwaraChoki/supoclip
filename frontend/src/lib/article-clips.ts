@@ -41,6 +41,15 @@ export function getArticleClip(id: string) {
 }
 
 export const articleClipGalleries: Record<string, ArticleClipGallery> = {
+  "best-ai-clipper-2027": {
+    afterSection: "review",
+    heading: "Watch an interview and a conference talk side by side",
+    intro: "We made both clips with SupoClip and reviewed the cuts and captions. Each player links to the original moment so you can judge what the shorter edit leaves out.",
+    examples: [
+      { clipId: "ton-1", note: "Start at 00:22 in the interview. Would you keep a few words from the question to explain which project the speaker means?" },
+      { clipId: "price-3", note: "Start at 23:08 in the talk. Check whether the example still makes sense without seeing the full stage, then mute the clip and follow the captions." },
+    ],
+  },
   "how-much-time-does-ai-clipping-actually-save": {
     afterSection: "editing",
     heading: "Review two earlier edits of the same interview",
